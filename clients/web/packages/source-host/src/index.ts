@@ -1458,7 +1458,7 @@ export class SourceHost {
 
   constructor(
     private readonly runnerPath: string,
-    private readonly appVersion = '0.17.5',
+    private readonly appVersion = '0.18.0',
     private readonly options: SourceHostOptions = {},
   ) {
     this.browserExecutor = options.browserExecutor;
@@ -1748,10 +1748,13 @@ export class SourceHost {
    * Uninstall a plugin (custom or withdrawn official plugin): cleans up runtime, browser session,
    * registry entry, and source private state/cookies while preserving user library, history, and downloads.
    */
-  async uninstall(source: string) {
+  async uninstall(source: string, expectedSha256?: string) {
     const action = this.mutation.then(async () => {
       const existing = this.registry.get(source);
       if (!existing) throw new HostError('NOT_FOUND', 'source not installed');
+      if (expectedSha256 !== undefined && existing.sha256 !== expectedSha256) {
+        throw new HostError('CONFLICT', 'source changed');
+      }
       await this.dispose(source);
       this.registry.remove(source);
       await this.registry.flush();

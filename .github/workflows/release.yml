@@ -49,6 +49,11 @@ jobs:
     uses: ./.github/workflows/linux-release.yml
   web-build:
     if: github.event_name == 'push' || inputs.action == 'build'
+    # The reusable workflow declares package access for its publishing jobs.
+    # Both jobs are skipped in this metadata-only call.
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/web-docker.yml
     with:
       publish: false
@@ -151,6 +156,9 @@ jobs:
           retention-days: 1
   web-publish:
     needs: verify
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/web-docker.yml
     with:
       publish: true
@@ -161,6 +169,7 @@ jobs:
     secrets: inherit
   publish:
     needs: [verify, web-publish]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.web-publish.result == 'success' }}
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -170,6 +179,10 @@ jobs:
       RELEASE_TAG: ${{ needs.verify.outputs.tag }}
       PRERELEASE: ${{ inputs.prerelease }}
     steps:
+      - name: 确认两个镜像仓库均已发布
+        env:
+          PUBLISHED: ${{ needs.web-publish.outputs.published }}
+        run: test "$PUBLISHED" = true
       - uses: actions/download-artifact@v4
         with: {name: verified-distribution, path: test}
       - name: 发布已签收的原文件

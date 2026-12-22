@@ -39,7 +39,7 @@ internal fun SiteBatchBar(
                 if (action == "remove") {
                     for (site in personal) {
                         try {
-                            sourceCall(context, prefs.proxy) { service, request ->
+                            sourceCall(context) { service, request ->
                                 service.previewInstalledPlugin(site.toString(), "uninstall", null, version, request).use {
                                     service.applyPluginChange(context, it, request)
                                 }
@@ -50,7 +50,7 @@ internal fun SiteBatchBar(
                 } else {
                     val keys = chosen.map { it.getString("key") }
                     try {
-                        sourceCall(context, prefs.proxy) { service, request ->
+                        sourceCall(context) { service, request ->
                             service.editPlugins(keys, action, category, request)
                             keys.forEach { HomeSnapshots.invalidate(context, it) }
                         }

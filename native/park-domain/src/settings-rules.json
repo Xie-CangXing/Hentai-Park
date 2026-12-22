@@ -114,6 +114,8 @@
   "updateOnlyMultiChapter": "bool",
   "updateSkipNotStarted": "bool",
   "updateSkipUnread": "bool",
+  "videoDoubleTapSeekSeconds": {"choices": [5, 10, 15, 30]},
+  "videoLongPressSpeed": {"choices": [2, 3, 4]},
   "voiceBackgroundPlayback": "bool",
   "volumeKeyPaging": "bool"
 }

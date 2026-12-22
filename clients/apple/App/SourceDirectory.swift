@@ -129,7 +129,7 @@ enum InstalledSources {
             }
           }
         } else {
-          ProgressView().frame(maxWidth: .infinity)
+          ParkPageLoading()
         }
       }.onReceive(NotificationCenter.default.publisher(for: .parkHomeSiteVisibilityChanged)) { _ in
         retry += 1
@@ -215,8 +215,8 @@ enum InstalledSources {
         ReferenceResources(session:session,library:library,site:site,item:reference,tr:tr).id([site.key,reference.id])
       } else if let failure {
         Text(tr(failure)); Button(tr("重试")) { attempt += 1 }
-      } else { ProgressView() }
-    }.task(id: attempt) {
+      }
+    }.parkPageLoading(reference == nil && failure == nil).task(id: attempt) {
       failure = nil
       do {
         let result = try await prompt.perform { ticket in
@@ -369,7 +369,7 @@ enum InstalledSources {
         }
       } else if failed {
         Text(tr("图片加载失败"));Button(tr("重试")){failed=false;attempt+=1}
-      }else{ProgressView()}
+      }else{ParkPageLoading()}
     }.task(id:[index,attempt]){
       let requested=index
       guard urls.indices.contains(requested) else{failed=true;return}
@@ -889,6 +889,10 @@ enum SourceResultsMerge {
     referenceDomain == nil && site.browseLayout != "list" && site.mediaType != "novel" && site.mediaType != "article"
   }
   @State private var scrollToTopToken = 0
+  @State private var showPageJump = false
+  @State private var pageInput = ""
+  @State private var jumpTarget: Int?
+  @State private var hidePreviewItems = false
   @State private var revealBlocked = false
   @State private var problem: String?
   @State private var attempt = 0
@@ -953,6 +957,11 @@ enum SourceResultsMerge {
 
       Menu {
         if referenceDomain == nil && !awaitingSearch {
+          Button(tr("跳转指定页")) {
+            pageInput = String(page)
+            showPageJump = true
+          }.disabled(loading)
+          Button(tr(hidePreviewItems ? "显示预览内容" : "隐藏预览内容")) { hidePreviewItems.toggle() }
           Button {
             if revealBlocked {
               revealBlocked = false
@@ -1088,7 +1097,10 @@ enum SourceResultsMerge {
 
   @ViewBuilder private func resultsList(width: CGFloat) -> some View {
     let filterVoice = site.mediaType == "voice" && referenceDomain == nil && !awaitingSearch && (searching || feed != nil)
-    let visible = filterVoice ? works.filter { $0.matchesVoiceFilters(form: voiceForm, language: voiceLanguage) } : works
+    let visible = works.filter { item in
+      (!hidePreviewItems || !item.onlyPreviews) &&
+        (!filterVoice || item.matchesVoiceFilters(form: voiceForm, language: voiceLanguage))
+    }
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 12) {
@@ -1120,7 +1132,7 @@ enum SourceResultsMerge {
             } else {
               let aspect = ParkAspect.batchAspect(for: visible, mediaType: site.mediaType, category: site.category)
               let columns = ParkAspect.gridColumns(for: width, aspect: aspect, accessibility: textSize.isAccessibilityCategory)
-              LazyVGrid(columns: columns, spacing: 14) {
+              LazyVGrid(columns: columns, spacing: ParkGap.l) {
                 ForEach(visible) { item in
                   ParkWorkCard(session: session, library: library, site: site, work: item, aspect: aspect,
                     locale: locale, tr: tr, translationPage: translationPage,
@@ -1139,11 +1151,13 @@ enum SourceResultsMerge {
                 Button(tr("去登录")) { showLogin = true }.buttonStyle(ParkPrimaryPillButtonStyle())
               }
               Button(tr("重试")) { attempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
+              if jumpTarget != nil { Button(tr("取消")) { cancelJump() } }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 24)
           } else if loading {
-            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+            if !visible.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24) }
+            if jumpTarget != nil { Button(tr("取消")) { cancelJump() } }
           } else if awaitingSearch {
             ParkEmptyStateView(icon: "magnifyingglass", title: tr(site.search == true ? "请先输入搜索关键词" : "此站点不支持搜索"))
           } else if next {
@@ -1164,9 +1178,10 @@ enum SourceResultsMerge {
               .padding(.vertical, 16)
           }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, ParkGap.page)
+        .padding(.vertical, ParkGap.s)
       }
+      .parkPageLoading(loading && visible.isEmpty && problem == nil)
       .onChange(of: scrollToTopToken) { _ in
         withAnimation { proxy.scrollTo("results-top", anchor: .top) }
       }
@@ -1197,6 +1212,23 @@ enum SourceResultsMerge {
         }
         .parkPageSurface()
       }
+    }
+    .sheet(isPresented: $showPageJump) {
+      VStack(spacing: ParkGap.page) {
+        Text(tr("跳转指定页")).font(.headline)
+        TextField(tr("页码"), text: $pageInput).textFieldStyle(.roundedBorder)
+        HStack {
+          Button(tr("取消")) { showPageJump = false }
+          Spacer()
+          Button(tr("跳转")) {
+            guard let target = Int(pageInput), target > 0 else { return }
+            showPageJump = false
+            jumpTarget = target
+            loading = true
+            attempt += 1
+          }.buttonStyle(ParkPrimaryPillButtonStyle()).disabled((Int(pageInput) ?? 0) < 1)
+        }
+      }.padding(ParkGap.page)
     }
     .onChange(of:scope){_ in voiceForm="all";voiceLanguage="all"}
     .task(id: attempt) { [attempt] in
@@ -1258,34 +1290,57 @@ enum SourceResultsMerge {
           delivered = attempt
           return
         }
-        let result = try await prompt.perform { ticket in
-          try await session.sitePage(
-            library, site: site, keyword: requestKeyword, page: page, cursor: cursor, feedKey: feed,
-            values: requestValues, filterSearch: requestFilterSearch, link: startingLink, referenceDomain: referenceDomain,
-            common: try SiteCommonRule.validated(limits[scope] ?? [:], rules: commonRules),
-            confirmation: ticket, revealBlocked: revealBlocked)
+        // Stage pagination locally. Cancellation must leave the last successful cursor usable.
+        let target = jumpTarget
+        var requestedPage = target == nil ? page : 1
+        var requestedCursor = target == nil ? cursor : nil
+        var jumpCursors = Set<String>()
+        var result: SiteWorkPage
+        while true {
+          result = try await prompt.perform { ticket in
+            try await session.sitePage(
+              library, site: site, keyword: requestKeyword, page: requestedPage, cursor: requestedCursor, feedKey: feed,
+              values: requestValues, filterSearch: requestFilterSearch, link: startingLink, referenceDomain: referenceDomain,
+              common: try SiteCommonRule.validated(limits[scope] ?? [:], rules: commonRules),
+              confirmation: ticket, revealBlocked: revealBlocked)
+          }
+          try Task.checkCancellation()
+          guard self.attempt == attempt, scope == requestedScope else { return }
+          guard let target, result.hasNext else { break }
+          if let token = result.cursor, !token.isEmpty, !jumpCursors.insert(token).inserted {
+            problem = "分页链接重复，请重试重新加载。"
+            loading = false
+            return
+          }
+          guard requestedPage < target else { break }
+          requestedCursor = result.cursor
+          requestedPage += 1
         }
-        try Task.checkCancellation()
-        guard self.attempt == attempt, scope == requestedScope else { return }
         let matching = SiteWork.withinDays(result.items, dateRanges[requestedScope])
-        let before = works.count
-        // Keep the previous successful page visible when a manual refresh returns
-        // an empty page. A later non-empty response replaces it atomically.
-        if !(replacingResults && matching.isEmpty) {
-          works = SourceResultsMerge.page(works, matching, replace: replacingResults, id: \.id)
-        }
-        if works.count == before {
-          emptyPages = replacingResults ? 1 : emptyPages + 1
-        } else {
-          emptyPages = 0
-          paused = false
-        }
+        let replace = target != nil || replacingResults
+        let updated = target == nil && replacingResults && matching.isEmpty ? works :
+          SourceResultsMerge.page(works, matching, replace: replace, id: \.id)
         if !incognito {
-          let fresh = try? await session.workCardStatuses(source: site.key, works: works.map(\.id), includeHistory: true)
+          let fresh = try? await session.workCardStatuses(source: site.key, works: updated.map(\.id), includeHistory: true)
           try Task.checkCancellation()
           guard self.attempt == attempt, scope == requestedScope else { return }
           statuses = fresh ?? [:]
         } else { statuses = [:] }
+        if replace {
+          emptyPages = updated.isEmpty ? 1 : 0
+          paused = false
+        } else if updated.count == works.count {
+          emptyPages += 1
+        } else {
+          emptyPages = 0
+          paused = false
+        }
+        works = updated
+        if target != nil {
+          page = requestedPage
+          jumpTarget = nil
+          scrollToTopToken += 1
+        }
         replacingResults = false
         cursor = result.cursor
         next = result.hasNext
@@ -1401,7 +1456,16 @@ enum SourceResultsMerge {
     requestFirstPage()
   }
 
+  private func cancelJump() {
+    jumpTarget = nil
+    loading = false
+    problem = nil
+    attempt += 1
+    delivered = attempt
+  }
+
   private func requestFirstPage() {
+    jumpTarget = nil
     preparingFilters = false
     cursor = nil
     next = false
@@ -1436,7 +1500,7 @@ enum SourceResultsMerge {
         VStack {
           Button(tr("返回"), action: back)
           Text(title).font(.headline)
-          if failed { Button(tr("站点加载失败，请重试")) { retry += 1 } } else { ProgressView() }
+          if failed { Button(tr("站点加载失败，请重试")) { retry += 1 } } else { ParkPageLoading() }
         }
       }
     }.task(id: retry) {
@@ -1526,6 +1590,7 @@ private enum DetailDestination: Hashable, Identifiable {
 }
 
 @MainActor struct SiteDetails: View {
+  @Environment(\.sizeCategory) private var detailTextSize
   @EnvironmentObject private var recorder: BroadcastRecorder
   @Environment(\.blurCovers) private var blurCovers
   let session: ProgressSession
@@ -1564,7 +1629,10 @@ private enum DetailDestination: Hashable, Identifiable {
   @State private var destination: DetailDestination?
   @State private var dictionary: SearchDictionary?
   @State private var dictionaryRevision = 0
-  @State private var tagsExpanded = false
+  @State private var selectingTags = false
+  @State private var chosenTags: [DetailSearchTag] = []
+  @State private var tagWidth: CGFloat = 0
+  @State private var labelWidth: CGFloat = 48
   @State private var playingGame = false
   @State private var browsingGameResources = false
   @State private var browsingVoice = false
@@ -1625,7 +1693,9 @@ private enum DetailDestination: Hashable, Identifiable {
         ).id(chapter)
       }
     } else {
-      details
+      GeometryReader { area in
+        details(width: area.size.width)
+      }
     }
   }
 
@@ -1664,7 +1734,156 @@ private enum DetailDestination: Hashable, Identifiable {
       }
   }
 
-  private var details: some View {
+  private struct TagLabelWidth: PreferenceKey {
+    static let defaultValue: CGFloat = 48
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+  }
+
+  private struct TagGroup {
+    let name: String
+    let author: Bool
+    var tags: [DetailSearchTag]
+  }
+
+  private func groups(_ detail: SiteWork) -> [TagGroup] {
+    var result: [TagGroup] = []
+    let entries = detail.searchTags
+    if !selectingTags, let authors = detail.authors, !authors.isEmpty,
+       !entries.contains(where: { authors.contains($0.name) }) {
+      result.append(TagGroup(name: tr("作者"), author: true, tags: authors.map {
+        DetailSearchTag(name: $0, keyword: detail.authorSearch?.keyword, filters: detail.authorSearch?.filters ?? [:])
+      }))
+    }
+    for tag in entries where !selectingTags || tag.searchTerm != nil {
+      let name = tag.groupLabel ?? tag.namespace
+      let title = tr(name.isEmpty ? "标签" : name)
+      if let index = result.firstIndex(where: { !$0.author && $0.name == title }) {
+        result[index].tags.append(tag)
+      } else {
+        result.append(TagGroup(name: title, author: false, tags: [tag]))
+      }
+    }
+    return result
+  }
+
+  @ViewBuilder private func tagValues(_ group: TagGroup, detail: SiteWork) -> some View {
+    ParkFlowLayout(spacing: 4, lineSpacing: 4) {
+      ForEach(Array(group.tags.enumerated()), id: \.offset) { _, tag in
+        if selectingTags, let term = tag.searchTerm {
+          let active = chosenTags.contains { $0.searchTerm == term }
+          let next = active ? chosenTags.filter { $0.searchTerm != term } : chosenTags + [tag]
+          let length = next.compactMap(\.searchTerm).joined(separator: " ").utf16.count
+          Button { chosenTags = next } label: {
+            HStack(spacing: 4) {
+              if active { Image(systemName: "checkmark") }
+              Text(dictionary?.translation(name: tag.name, namespace: tag.namespace) ?? tag.name)
+            }
+            .font(.caption.weight(.medium)).padding(.horizontal, 8).frame(minHeight: 28)
+            .background(active ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
+          }
+          .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+          .disabled(!active && (next.count > (detail.tagSearchMaxTerms ?? Int.max) || length > (detail.tagSearchMaxLength ?? Int.max)))
+        } else {
+          tagRow(tag, link: group.author ? detail.authorSearch?.url : nil, isAuthor: group.author)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func detailTags(_ detail: SiteWork) -> some View {
+    let rows = groups(detail)
+    let stacked = labelWidth > tagWidth / 3
+    if !rows.isEmpty {
+      VStack(alignment: .leading, spacing: 4) {
+        if site.search == true && Set(detail.searchTags.compactMap(\.searchTerm)).count >= 2 {
+          ParkFlowLayout(spacing: 8) {
+            if selectingTags {
+              Button(tr("搜索（{count}）").replacingOccurrences(of: "{count}", with: String(chosenTags.count))) {
+                guard let first = chosenTags.first else { return }
+                let keyword = chosenTags.compactMap(\.searchTerm).joined(separator: " ")
+                searchDetail(DetailSearchTag(name: keyword, filters: first.filters))
+                selectingTags = false
+                chosenTags = []
+              }.disabled(chosenTags.count < 2)
+            }
+            Button(tr(selectingTags ? "取消" : "多选标签")) { chosenTags = []; selectingTags.toggle() }
+          }
+        }
+        ForEach(Array(rows.enumerated()), id: \.offset) { _, group in
+          let heading = Text(group.name).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            .background(Text(group.name).font(.caption.weight(.medium)).fixedSize().hidden()
+              .background(GeometryReader { geo in
+                Color.clear.preference(key: TagLabelWidth.self, value: geo.size.width + 12)
+              }))
+          if stacked {
+            heading
+            tagValues(group, detail: detail)
+          } else {
+            HStack(alignment: .top, spacing: 0) {
+              heading.frame(width: labelWidth, alignment: .leading).padding(.top, 4)
+              tagValues(group, detail: detail)
+            }
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(GeometryReader { geo in
+        Color.clear.onAppear { tagWidth = geo.size.width }.onChange(of: geo.size.width) { tagWidth = $0 }
+      })
+      .onPreferenceChange(TagLabelWidth.self) { labelWidth = $0 }
+    }
+  }
+
+  private func detailHeading(_ detail: SiteWork, stacked: Bool) -> some View {
+    VStack(alignment: .leading, spacing: ParkGap.s) {
+      remote(detail.title)
+        .font(.system(stacked ? .title2 : .title3, design: .serif).weight(.semibold))
+        .fixedSize(horizontal: false, vertical: true)
+      if let subtitle = detail.subtitle, subtitle != detail.title {
+        remote(subtitle).font(.subheadline).foregroundStyle(.secondary)
+      }
+      HStack(spacing: 6) {
+        ParkSiteBadge(name: site.name ?? site.key, size: 20)
+        Text(site.name ?? site.key).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private func detailHeader(_ detail: SiteWork, width: CGFloat) -> some View {
+    let isLandscape = (detail.coverAspect ?? preview?.coverAspect).map { $0 > 1.0 }
+      ?? (cover.map { Double($0.width) > Double($0.height) } ?? (site.mediaType == "video"))
+    if isLandscape || detailTextSize.isAccessibilityCategory || width < 300 {
+      if let cover {
+        Image(decorative: cover, scale: 1)
+          .resizable()
+          .scaledToFit()
+          .frame(maxHeight: 300)
+          .blur(radius: blurCovers ? 18 : 0)
+          .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+          .frame(maxWidth: .infinity)
+      } else if imageFailed {
+        Button(tr("重试")) { imageAttempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
+      }
+      detailHeading(detail, stacked: true)
+    } else {
+      HStack(alignment: .top, spacing: ParkGap.l) {
+        if let cover {
+          Image(decorative: cover, scale: 1)
+            .resizable()
+            .scaledToFit()
+            .frame(width: min(184, width * 0.30))
+            .blur(radius: blurCovers ? 18 : 0)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else if imageFailed {
+          Button(tr("重试")) { imageAttempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
+        }
+        detailHeading(detail, stacked: false)
+      }
+    }
+  }
+
+  private func details(width: CGFloat) -> some View {
     VStack(alignment: .leading) {
       HStack {
         Button(action: close) {
@@ -1677,53 +1896,10 @@ private enum DetailDestination: Hashable, Identifiable {
       }.padding(.horizontal, 16).padding(.vertical, 8)
       if let detail {
         ScrollView {
-          VStack(alignment: .leading, spacing: 14) {
-            let isLandscape = (detail.coverAspect ?? preview?.coverAspect).map { $0 > 1.0 }
-              ?? (cover.map { Double($0.width) > Double($0.height) } ?? (site.mediaType == "video"))
-            if isLandscape {
-              if let cover {
-                Image(decorative: cover, scale: 1)
-                  .resizable()
-                  .scaledToFit()
-                  .frame(maxWidth: .infinity, maxHeight: 300)
-                  .blur(radius: blurCovers ? 18 : 0)
-                  .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-              } else if imageFailed {
-                Button(tr("重试")) { imageAttempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
-              }
-              remote(detail.title).font(.title2.bold())
-              if let subtitle = detail.subtitle, subtitle != detail.title { remote(subtitle).font(.subheadline).foregroundStyle(.secondary) }
-              HStack(spacing: 6) {
-                ParkSiteBadge(name: site.name ?? site.key, size: 20)
-                Text(site.name ?? site.key).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-              }
-            } else {
-              HStack(alignment: .top, spacing: 14) {
-                if let cover {
-                  Image(decorative: cover, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 118)
-                    .blur(radius: blurCovers ? 18 : 0)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else if imageFailed {
-                  Button(tr("重试")) { imageAttempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                  remote(detail.title).font(.title3.bold())
-                  if let subtitle = detail.subtitle, subtitle != detail.title {
-                    remote(subtitle).font(.subheadline).foregroundStyle(.secondary)
-                  }
-                  HStack(spacing: 6) {
-                    ParkSiteBadge(name: site.name ?? site.key, size: 20)
-                    Text(site.name ?? site.key).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                  }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-              }
-            }
+          VStack(alignment: .leading, spacing: ParkGap.l) {
+            detailHeader(detail, width: width)
             if let description = detail.description, !description.isEmpty {
-              remote(description).font(.subheadline).foregroundStyle(.secondary)
+              remote(description).font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             }
             if !detail.variants.isEmpty || detail.workCode?.isEmpty == false {
               Text(tr("其他版本")).font(.headline)
@@ -1741,31 +1917,11 @@ private enum DetailDestination: Hashable, Identifiable {
                 }
               }
             }
-            if let authors = detail.authors, !authors.isEmpty, !detail.searchTags.contains(where: { authors.contains($0.name) }) {
-              Text(tr("作者")).font(.headline)
-              ForEach(Array(authors.enumerated()), id: \.offset) { _, name in
-                let tag = DetailSearchTag(name: name, keyword: detail.authorSearch?.keyword,
-                  filters: detail.authorSearch?.filters ?? [:])
-                tagRow(tag, link: detail.authorSearch?.url, isAuthor: true)
-              }
+            if !detail.searchTags.isEmpty && (translationPage.override ?? automaticTranslation) && !translationObscured {
+              TagPackGuide(session: session, library: library, key: TagPackKey(source: site.key, locale: locale),
+                           name: site.name ?? site.key, tr: tr)
             }
-            if !detail.searchTags.isEmpty {
-              VStack(alignment: .leading, spacing: 8) {
-                Text(tr("标签")).font(.headline)
-                if (translationPage.override ?? automaticTranslation) && !translationObscured {
-                  TagPackGuide(session: session, library: library, key: TagPackKey(source: site.key, locale: locale),
-                               name: site.name ?? site.key, tr: tr)
-                }
-                ParkFlowLayout(spacing: 8, lineSpacing: 8) {
-                  ForEach(Array(detail.searchTags.enumerated()), id: \.offset) { _, tag in
-                    tagRow(tag)
-                      .padding(.horizontal, 10)
-                      .padding(.vertical, 6)
-                      .parkSurfaceCard(cornerRadius: 14)
-                  }
-                }
-              }
-            }
+            detailTags(detail)
             if !article.isEmpty {
               ArticleBody(session: session, library: library, site: site.key, title: detail.title,
                 blocks: article, tr: tr, select: { selectedBlock = $0 })
@@ -1943,7 +2099,10 @@ private enum DetailDestination: Hashable, Identifiable {
               DetailEntriesPanel(session: session, library: library, site: site, work: detail, kind: .related,
                 locale: locale, incognito: incognito, tr: tr, select: { relatedWork = $0 })
             }
-          }.frame(maxWidth: .infinity, alignment: .leading).padding()
+          }
+          .frame(maxWidth: 880, alignment: .leading)
+          .padding(ParkGap.page)
+          .frame(maxWidth: .infinity)
         }
         .task(id: "\(site.key)/\(locale)/\(dictionaryRevision)") {
           let result = try? await session.tagDictionary(source: site.key, locale: locale)
@@ -1969,7 +2128,7 @@ private enum DetailDestination: Hashable, Identifiable {
           Button(tr("重试")) { attempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        ParkPageLoading()
       }
     }
     .parkPageSurface()
@@ -2084,18 +2243,23 @@ private enum DetailDestination: Hashable, Identifiable {
 
   var body: some View {
     VStack(alignment: .leading) {
-      HStack {
+      HStack(spacing: 4) {
         let label = Group {
           if isAuthor { Text(tag.name) }
           else { RemoteText(original: tag.name, dictionary: localText, session: session, library: library, locale: locale, page: translationPage) }
         }
         if canOpen { Button(action: open) { label } }
         else { label }
+        if let count = tag.count { Text(count.formatted()).font(.caption2).foregroundStyle(.secondary) }
         Menu { actions } label: {
-          Image(systemName: "ellipsis.circle")
+          Image(systemName: "ellipsis").frame(minWidth: 18, minHeight: 24)
             .accessibilityLabel(tr("更多") + " · " + tag.name)
         }.fixedSize()
-      }.contextMenu { actions }.disabled(saving)
+      }
+      .font(.caption.weight(.medium)).buttonStyle(.plain)
+      .padding(.horizontal, 8).frame(minHeight: 28)
+      .background(Color.secondary.opacity(0.12), in: Capsule())
+      .contextMenu { actions }.disabled(saving)
       if saving { ProgressView() }
       if let status { Text(status).font(.caption) }
       if checkFailed {
@@ -2263,7 +2427,7 @@ private enum DetailDestination: Hashable, Identifiable {
           if let problem {
             Text(tr(problem))
             Button(tr("重试")) { attempt += 1 }
-          } else { ProgressView() }
+          } else { ParkPageLoading() }
         }
       }
     }.task(id: attempt) {
@@ -2338,7 +2502,7 @@ private struct AuthorPlayRequest: Identifiable {
               Button { open(row) } label: { AuthorCurrentItem(session: session, list: row) }
                 .disabled(opening != nil)
             }
-          } else if !problem { ProgressView() }
+          } else if !problem { ParkPageLoading() }
         }
       }
     }.task(id: attempt) {
@@ -2485,7 +2649,7 @@ private struct AuthorPlayRequest: Identifiable {
         VStack {
           Button(tr("返回"), action: close)
           if let error { Text(tr(error)); Button(tr("重试")) { retry += 1 } }
-          else { ProgressView() }
+          else { ParkPageLoading() }
         }
       }
     }.siteConfirmation(prompt, tr: tr)
@@ -2572,6 +2736,7 @@ private struct AuthorPlayRequest: Identifiable {
   let tr: (String) -> String
   let select: (SiteWork) -> Void
   var parent: SiteComment? = nil
+  @Environment(\.sizeCategory) private var textSize
   @State private var selectedReply: SiteComment?
   @State private var sort = "default"
   @State private var orders: [SiteCommentOrder] = []
@@ -2620,7 +2785,8 @@ private struct AuthorPlayRequest: Identifiable {
           let relatedWorks: [SiteWork] = entries.compactMap { if case .work(let w) = $0 { return w } else { return nil } }
           if !relatedWorks.isEmpty {
             let aspect = ParkAspect.batchAspect(for: relatedWorks, mediaType: site.mediaType, category: site.category)
-            let cardWidth: CGFloat = aspect > 1 ? 168 : 112
+            let cardWidth: CGFloat = textSize.isAccessibilityCategory
+              ? (aspect > 1 ? 224 : 164) : (aspect > 1 ? 168 : 112)
             ScrollView(.horizontal, showsIndicators: false) {
               LazyHStack(alignment: .top, spacing: 10) {
                 ForEach(relatedWorks) { row in
@@ -2636,9 +2802,9 @@ private struct AuthorPlayRequest: Identifiable {
                         maxDecodeSize: 320
                       )
                       Text(row.title)
-                        .font(.caption.weight(.medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
-                        .lineLimit(2)
+                        .lineLimit(textSize.isAccessibilityCategory ? 4 : 2)
                         .multilineTextAlignment(.leading)
                     }
                     .frame(width: cardWidth, alignment: .leading)
@@ -2658,6 +2824,7 @@ private struct AuthorPlayRequest: Identifiable {
                   Text(name).font(.subheadline.weight(.semibold))
                 }
                 SiteCommentBody(row: row, session: session, library: library, site: site, locale: locale, incognito: incognito, tr: tr)
+                  .lineSpacing(3)
                 if row.repliesAvailable == true || row.replies?.isEmpty == false {
                   Button(tr("查看回复")) { selectedReply = row }
                     .font(.caption.weight(.medium))

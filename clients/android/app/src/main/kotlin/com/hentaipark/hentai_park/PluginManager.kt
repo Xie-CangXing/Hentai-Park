@@ -35,9 +35,9 @@ internal suspend fun <T> nativeRequest(run:(Request)->T):T = coroutineScope {
     finally {withContext(NonCancellable){watcher.cancelAndJoin();request.close()}}
 }
 
-internal suspend fun <T> sourceCall(context:Context,proxy:String,run:(SourceService,Request)->T):T =
+internal suspend fun <T> sourceCall(context:Context,run:(SourceService,Request)->T):T =
     nativeRequest { request ->
-        val service = try { AndroidSources.get(context,proxy) }
+        val service = try { AndroidSources.get(context) }
         catch (e: Exception) { RuntimeJournal.sourceFailure(RuntimeJournal.Event.SourceHost,e); throw e }
         run(service, request)
     }
@@ -51,7 +51,7 @@ internal fun SourceService.applyPluginChange(context: Context, offer: PluginOffe
 }
 
 internal suspend fun checkInstalledPlugins(context: Context, prefs: ReaderPreferences): Pair<List<PluginChange>, String?> =
-    sourceCall(context, prefs.proxy) { service, request ->
+    sourceCall(context) { service, request ->
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         service.checkAllPluginUpdates(version, request).use { result ->
             val changes = result.items()
@@ -106,14 +106,14 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
     }
     LaunchedEffect(revision) {
         try {
-            rows=JSONObject(sourceCall(context,prefs.proxy){s,r->s.pluginRegistry(r)})
+            rows=JSONObject(sourceCall(context){s,r->s.pluginRegistry(r)})
                 .getJSONArray("sources").rows().sortedBy { it.optInt("order") }
         } catch(e:CancellationException){throw e}
         catch(_:Exception){message="站点加载失败，请重试"}
     }
     val file=rememberLauncherForActivityResult(OpenDocument()){uri->
         if(uri!=null) work {
-            offer=sourceCall(context,prefs.proxy){s,r->
+            offer=sourceCall(context){s,r->
                 val bytes=requireNotNull(context.contentResolver.openInputStream(uri)).use { input->
                     val out=ByteArrayOutputStream()
                     val buffer=ByteArray(16*1024)
@@ -136,7 +136,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
             key(key) { SourceOptions(key,prefs,disabled=!row.optBoolean("enabled",true)) { selected=null; revision++ } }
         } else {
             BackHandler { selected=null }
-            if (message == null) CircularProgressIndicator()
+            if (message == null) PageLoading()
             else Failure(message.orEmpty(),prefs::tr) { selected=null; revision++ }
         }
         return
@@ -201,7 +201,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
                         val applied = mutableSetOf<PluginChange>()
                         for (change in updates) {
                             try {
-                                sourceCall(context,prefs.proxy) { service,request ->
+                                sourceCall(context) { service,request ->
                                     service.previewPluginChange(change,version,request).use { candidate ->
                                         service.applyPluginChange(context, candidate, request)
                                     }
@@ -229,7 +229,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
                             if(old.optString("origin")=="url") " · "+prefs.tr("第三方站点") else "")
                     },
                     trailingContent={TextButton(enabled=!busy,onClick={work {
-                        offer=sourceCall(context,prefs.proxy){s,r->s.previewPluginChange(change,version,r)}
+                        offer=sourceCall(context){s,r->s.previewPluginChange(change,version,r)}
                     }}){Text(prefs.tr(if(next==null)"移除" else "预览"))}})
             }
             items(rows,key={it.getString("key")}) {row->
@@ -246,7 +246,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
                             "builtin"->"内置站点";"official"->"官方站点仓库";else->"第三方站点"
                         }),prefs.tr("已停用").takeIf{!row.optBoolean("enabled",true)}).joinToString(" · "))
                     },trailingContent={if (!managing) Switch(checked=row.optBoolean("enabled",true),enabled=!busy,onCheckedChange={enabled->work {
-                        sourceCall(context, prefs.proxy) { s, r ->
+                        sourceCall(context) { s, r ->
                             val source = row.getString("key")
                             s.setPluginEnabled(source, enabled, r)
                             HomeSnapshots.invalidate(context, source)
@@ -277,7 +277,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
     offer?.let {candidate->
         PluginReview(prefs,candidate,busy,message,{offer=null}) {
             work {
-                sourceCall(context,prefs.proxy){s,r->s.applyPluginChange(context, candidate, r)}
+                sourceCall(context){s,r->s.applyPluginChange(context, candidate, r)}
                 prefs.displayOrder.clear()
                 offer=null;changes=emptyList();revision++
             }
@@ -345,7 +345,7 @@ internal fun PluginMaintenance(source:String,prefs:ReaderPreferences,leave:()->U
     LaunchedEffect(source,attempt) {
         error=null
         try {
-            record=JSONObject(sourceCall(context,prefs.proxy){s,r->s.pluginRegistry(r)}).getJSONArray("sources").objects().find {it.optString("key")==source}
+            record=JSONObject(sourceCall(context){s,r->s.pluginRegistry(r)}).getJSONArray("sources").objects().find {it.optString("key")==source}
             file=withContext(Dispatchers.IO){
                 val text=context.assets.open("sources/index.json").bufferedReader().use {it.readText()}
                 JSONObject(text).getJSONArray("sources").objects().find {it.getString("key")==source}?.getString("file")
@@ -366,7 +366,7 @@ internal fun PluginMaintenance(source:String,prefs:ReaderPreferences,leave:()->U
                     require(name==name.substringAfterLast('/') && name==name.substringAfterLast('\\') && name.endsWith(".js"))
                     context.assets.open("sources/"+name).use {it.readBytes()}
                 } else null
-                offer=sourceCall(context,prefs.proxy){s,r->s.previewInstalledPlugin(row.toString(),action,bytes,version,r)}
+                offer=sourceCall(context){s,r->s.previewInstalledPlugin(row.toString(),action,bytes,version,r)}
             } catch(e:CancellationException){throw e}
             catch(_:Exception){error="站点加载失败，请重试"}
             finally{active=false}
@@ -386,7 +386,7 @@ internal fun PluginMaintenance(source:String,prefs:ReaderPreferences,leave:()->U
             scope.launch {
                 try {
                     val removing=JSONObject(chosen.description()).optBoolean("personal")
-                    sourceCall(context,prefs.proxy){s,r->s.applyPluginChange(context, chosen, r)}
+                    sourceCall(context){s,r->s.applyPluginChange(context, chosen, r)}
                     prefs.displayOrder.clear();offer=null
                     if(removing) leave() else {attempt++;updated()}
                 } catch(e:CancellationException){throw e}

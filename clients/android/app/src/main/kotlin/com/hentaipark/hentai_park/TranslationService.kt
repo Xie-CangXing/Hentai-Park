@@ -63,7 +63,6 @@ internal object TranslationService {
 
     suspend fun save(
         context: Context,
-        proxy: String,
         enabled: Boolean,
         endpoint: String,
         model: String,
@@ -106,6 +105,6 @@ internal object TranslationService {
             }
             if (old.isNotEmpty() && old != ref) backend?.delete(backend.addPrefixToKey(old))
         }
-        sync(context, AndroidSources.get(context, proxy))
+        sync(context, AndroidSources.get(context))
     }
 }

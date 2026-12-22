@@ -47,7 +47,7 @@ internal fun TavernConversation(store:ProgressStore,prefs:ReaderPreferences,id:S
     }
     BackHandler {leave()}
     val handle=chat
-    if(handle==null){if(failed)Failure("加载失败",prefs::tr){retry++} else CircularProgressIndicator();return}
+    if(handle==null){if(failed)Failure("加载失败",prefs::tr){retry++} else PageLoading();return}
     ChatPane(store,prefs,handle,leave)
 }
 
@@ -320,7 +320,7 @@ private fun ChatPane(store:ProgressStore,prefs:ReaderPreferences,chat:TavernChat
         }}) {Text(prefs.tr("重试"))}
         if(writer.failed) TextButton(onClick={scope.launch{writer.flush()}}){Text(prefs.tr("保存失败，请重试"))}
         if(fault.isNotEmpty()) Text(prefs.tr(fault))
-        OutlinedTextField(input,{input=it;writer.change(it)},Modifier.fillMaxWidth(),enabled=!busy,label={Text(prefs.tr("输入消息"))})
+        OutlinedTextField(input,{input=it;writer.change(it)},Modifier.fillMaxWidth(),maxLines=3,enabled=!busy,label={Text(prefs.tr("输入消息"))})
         Row {
             if(job!=null) TextButton(onClick={job?.cancel()}){Text(prefs.tr("取消"))}
             else if (!busy) {

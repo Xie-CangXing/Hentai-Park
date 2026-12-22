@@ -261,7 +261,7 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 ### 网络
 
 - `network.mode: 'auto'`（默认）：先使用原生 HTTP；HTTPS 同源 GET / HEAD 且无请求体的请求遇到 Cloudflare、HTTP 403、429 或可恢复的连接错误时，自动重试一次浏览器请求。DNS、TLS、超时、响应流和普通 5xx 不触发浏览器回退，避免把不可恢复的故障放大为额外等待。目标必须属于源声明的域名，浏览器回退仍受同源和重定向限制。
-- `network.mode: 'native'`: 强制使用原生 HTTP、持久化 Cookie 和用户代理。检测到 Cloudflare 时返回 `CLOUDFLARE`，应用内提供重试；错误带有站内验证地址时，可通过“去确认”打开页面。
+- `network.mode: 'native'`: 强制使用原生 HTTP 和持久化 Cookie。原生端按目标地址跟随系统代理及绕过规则，Web 端使用服务端部署配置。检测到 Cloudflare 时返回 `CLOUDFLARE`，应用内提供重试；错误带有站内验证地址时，可通过“去确认”打开页面。
 
   文档可在声明范围内进行同协议、同端口导航。未显式传入请求 `origin` 时，共享运行时使用目标站点 URL 的 origin。响应 `url` 保留最终地址。
 
@@ -307,7 +307,7 @@ media: { mode: 'native', origin: 'https://example.com', domains: ['media.example
 
 - `media.mode` 为 `'native'` 或 `'browser'`。`media.origin` 必须属于插件声明的站点，使用 HTTPS 默认端口 443，不含用户凭据、查询或片段。
 - 所有实现 `videos()` 的插件都必须声明 `media`。播放媒体使用 `scope: session`，不声明固定 CDN `domains`；框架按本次接口返回的确切 URL、清单及逐跳重定向授权公网 HTTPS 资源。播放格式通过 `format` 声明，不要求地址包含文件扩展名。浏览器媒体同样支持会话授权，文档导航仍与媒体资源分离；不支持逐跳拦截的平台不会隐式跟随浏览器重定向。
-- MP4 必须声明 `media.mode: 'native'`。播放器通过独立的本地流式会话访问远端文件，使用应用内代理并支持 `GET`、`HEAD` 和单段 `Range`；已下载的区间保存在本次播放会话的临时文件中（单会话上限 1 GiB），往回拖动直接读取，关闭播放即删除。每次重定向须经过当前会话授权，关闭播放会话会终止上游请求。HLS 点播分段同样在会话内落盘缓存。`media.mode: 'browser'` 用于 HLS。
+- MP4 必须声明 `media.mode: 'native'`。播放器通过独立的本地流式会话访问远端文件，原生端按目标地址跟随系统代理及绕过规则，Web 端使用服务端部署配置，支持 `GET`、`HEAD` 和单段 `Range`；已下载的区间保存在本次播放会话的临时文件中（单会话上限 1 GiB），往回拖动直接读取，关闭播放即删除。每次重定向须经过当前会话授权，关闭播放会话会终止上游请求。HLS 点播分段同样在会话内落盘缓存。`media.mode: 'browser'` 用于 HLS。
 - `'native'`：使用独立、无凭据的客户端，不读写站点 Cookie、Authorization 或代理认证，每次重定向前先校验目标。只允许 `Referer`、`Origin`、`Accept`、`Accept-Language`；前两者须属于声明的站点域（含语言子域），`Origin` 只能包含来源 origin。
 - `media.referrerDomains` 可选，仅限原生视频媒体，最多 16 个有效公网域名（含子域）。它仅为 `Referer` 增加允许的来源，作为上述站点域限制的明确例外；不扩大 `Origin`、媒体地址、文档导航或 Cookie 权限，不允许用于 `imageNetwork` 或浏览器媒体。
 - 原生会话媒体可通过 `media.requestHeaders` 声明专用请求头，例如 `{'x-cdn-auth': {scope: 'playback-origin'}}`。最多 8 个小写 `x-` 请求头；值由当次 `videos().headers` 提供，每值最多 4096 字符且不得包含换行。请求头绑定本次媒体 URL 的 origin，仅发送给当前会话已授权的同源资源，不按文件后缀过滤，也不维护 CDN 名单；跨源跳转不携带专用凭据。

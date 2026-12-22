@@ -48,7 +48,7 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
     LaunchedEffect(attempt) {
         loadError = null
         try {
-            receiveHandle(context, prefs.proxy, { service, request ->
+            receiveHandle(context, { service, request ->
                 val seed = preview?.toString() ?: store.storedWork(source, id) ?: "{}"
                 service.tavernResource(store, source, id, seed, request)
             }) { candidate ->
@@ -67,13 +67,13 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
     }
     val asset = resource
     if (asset == null) {
-        loadError?.let { SourceReadFailure(source, it, prefs) { attempt++ } } ?: CircularProgressIndicator()
+        loadError?.let { SourceReadFailure(source, it, prefs) { attempt++ } } ?: PageLoading()
         return
     }
     LaunchedEffect(asset) {
         if (original.isBlank() && !asset.saved()) {
             try {
-                val detail = reader.read(context, prefs.proxy) { service, request ->
+                val detail = reader.read(context) { service, request ->
                     service.browse(source, BrowseMethod.DETAIL, JSONArray().put(id).put(summary).toString(), request)
                 }
                 original = JSONObject(detail).optString("url")
@@ -99,7 +99,7 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
         }
     }
     suspend fun newChat() {
-        receiveHandle(context, prefs.proxy, { _, _ -> asset.startChat(store, prefs.incognito, greeting.toUInt()) }) {
+        receiveHandle(context, { _, _ -> asset.startChat(store, prefs.incognito, greeting.toUInt()) }) {
             enter(it)
             if (!prefs.incognito) saved = true
         }

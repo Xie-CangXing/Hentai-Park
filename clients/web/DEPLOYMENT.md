@@ -4,6 +4,10 @@
 
 Web 仍处于 Beta 阶段。一个实例供一人使用，知道实例凭据的人可访问同一份书库、站点会话和下载。请使用支持 Linux 容器的 NAS 或主机，CPU 架构以所选镜像标签的清单为准。**局域网 HTTP 需要包含此功能的新版镜像**，旧版仍要求 HTTPS。
 
+## 选择镜像
+
+Compose 默认从 Docker Hub 拉取稳定版 `drdon1234/hentai-park:latest`。也可以把 `image` 设为 `ghcr.io/twobirdsfly/hentai-park:latest`，或通过 `WEB_IMAGE` 指定完整地址。要固定版本，可用 `drdon1234/hentai-park:0.18.0` 或 `ghcr.io/twobirdsfly/hentai-park:0.18.0`。版本标签不带 `v`。体验版不更新 `latest`。
+
 ## 用一份 Compose 文件启动
 
 1. 在设备上新建一个固定目录，将 [compose.yaml](compose.yaml) 的原始内容保存为 `compose.yaml`，或粘贴到 NAS 的 Compose 项目编辑器。只需这一个文件，无需 Git、源码、构建或 `.env`。
@@ -95,7 +99,7 @@ docker compose ps
 docker compose logs --tail 100 web
 ```
 
-- **无法拉取镜像**。检查标签、CPU 架构和 Docker Hub 网络连接。开发者可按[源码构建说明](../../docs/web/DEVELOPMENT.md)构建本地镜像。
+- **无法拉取镜像**。检查标签、CPU 架构和镜像仓库的网络连接及访问权限，也可以切换到另一仓库的同版本镜像。开发者可按[源码构建说明](../../docs/web/DEVELOPMENT.md)构建本地镜像。
 - **启动失败**。`INVALID_AUTH_TOKEN` 表示凭据缺失、过短、超过 4096 字符或仍在使用旧示例值。`INVALID_ALLOWED_ORIGIN` 表示来源格式或网络范围不允许。`INVALID_SESSION_MODE`、`INVALID_HOST` 提示检查模式和监听地址，容器请保留镜像默认值。其他初始化错误先检查数据卷完整性、权限和空间。
 - **健康但无法访问或登录**。`/health` 只检查内部服务。检查防火墙、端口映射、浏览器地址和端口是否正确（指定来源时需完全匹配）、代理和证书是否有效。Safari 本机 HTTP 若无法保持登录，请使用受信的 HTTPS。分享排障信息前请隐藏凭据、Cookie 和私人内容，避免贴出完整的 `docker compose config` 输出。
 - **网络代理或本地 AI**。在 `environment` 中设置 `WEB_HTTP_PROXY`（HTTP 或 SOCKS5）。内网代理还需 `WEB_HTTP_PROXY_ALLOW_LOCAL: 'true'`。TUN Fake-IP 可按需启用 `WEB_ALLOW_FAKE_IP: 'true'`。回环 HTTP AI 需要 `WEB_ALLOW_LOCAL_AI: 'true'`。容器里的 `127.0.0.1` 指向容器自身。

@@ -296,7 +296,7 @@ import SwiftUI
                     }.buttonStyle(.plain)
                 }
                 if loading {
-                    ProgressView()
+                    if !items.isEmpty { ProgressView().frame(maxWidth: .infinity) }
                 } else if let error {
                     Text(tr(error))
                     if error == "登录后可使用原站收藏" {
@@ -306,7 +306,7 @@ import SwiftUI
                 } else if next {
                     Button(tr("加载更多")) { request(append: true) }
                 } else if items.isEmpty { Text(tr("暂无内容")) }
-            }
+            }.parkPageLoading(loading && items.isEmpty)
         }
         .onChange(of: folder) { _ in
             clearPage()
@@ -408,6 +408,8 @@ enum HistoryVisible {
     let tr: (String) -> String
     let resume: (LibraryWork, String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sizeCategory) private var textSize
+    @Environment(\.colorScheme) private var scheme
     @State private var works = [LibraryWork]()
     @State private var positions = [LibraryWorkID: HistoryPosition]()
     @State private var scope: Scope
@@ -535,7 +537,7 @@ enum HistoryVisible {
                     }
                     else if grid {
                         ScrollView {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 14) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 220 : 140), alignment: .topLeading)], alignment: .leading, spacing: 14) {
                                 ForEach(visible, id: \.libraryID) { work in row(work) }
                             }
                         }
@@ -600,13 +602,11 @@ enum HistoryVisible {
                         ZStack(alignment: .topLeading) {
                             DownloadArtwork(session: session, work: work, allowRemote: true, aspect: aspect)
                             if selecting {
-                                Image(systemName: selected.contains(work.libraryID) ? "checkmark.circle.fill" : "circle")
-                                    .font(.title3)
-                                    .foregroundColor(selected.contains(work.libraryID) ? Color(parkRGB: 0xD97757) : .white)
+                                ParkCoverSelection(selected: selected.contains(work.libraryID))
                                     .padding(6)
                             }
                         }
-                        Text(work.title).font(.subheadline.weight(.medium)).lineLimit(2).foregroundStyle(.primary)
+                        Text(work.title).font(.subheadline.weight(.medium)).lineLimit(textSize.isAccessibilityCategory ? nil : 2).foregroundStyle(.primary)
                         Text(work.source).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -615,12 +615,12 @@ enum HistoryVisible {
                     HStack(spacing: 12) {
                         if selecting {
                             Image(systemName: selected.contains(work.libraryID) ? "checkmark.circle.fill" : "circle")
-                                .foregroundColor(selected.contains(work.libraryID) ? Color(parkRGB: 0xD97757) : .secondary)
+                                .foregroundColor(selected.contains(work.libraryID) ? ParkPalette.defaultAccent(scheme) : .secondary)
                         }
                         DownloadArtwork(session: session, work: work, allowRemote: true, aspect: aspect)
                             .frame(width: aspect > 1 ? 88 : 54)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(work.title).font(.subheadline.weight(.medium)).lineLimit(2).foregroundStyle(.primary)
+                            Text(work.title).font(.subheadline.weight(.medium)).lineLimit(textSize.isAccessibilityCategory ? nil : 2).foregroundStyle(.primary)
                             Text(work.source).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

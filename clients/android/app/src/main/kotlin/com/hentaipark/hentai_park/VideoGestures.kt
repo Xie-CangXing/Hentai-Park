@@ -28,7 +28,7 @@ import kotlin.math.abs
 
 /**
  * 视频手势层，作为 PlayerView 的子 View 覆盖画面：
- * 单击显隐控件；双击左右各 20% 区域快退、快进 5 秒，中部播放或暂停；横滑拖进度；长按 2 倍速，松手恢复；
+ * 单击显隐控件；双击左右各 20% 区域按设置快退、快进，中部播放或暂停；横滑拖进度；长按按设置倍速，松手恢复；
  * 左半屏竖滑调亮度、右半屏竖滑调音量。全屏额外允许双指缩放、旋转与平移。
  * 控件可见且手指落在按钮或进度条上时，整串事件交给控制层。
  */
@@ -38,10 +38,15 @@ internal class VideoGestures(
     private val player: ExoPlayer,
     private val audio: AudioManager,
     private val tr: (String) -> String,
+    private val trParams: (String, Map<String, String>) -> String,
     private val onTogglePlay: () -> Unit,
     private val onSeekScrub: (Boolean) -> Unit,
     private val getUserSpeed: () -> Float,
+    private val getBoostSpeed: () -> Float,
+    private val getJumpMs: () -> Long,
     private val isFullscreen: () -> Boolean,
+    private val isLive: () -> Boolean = { false },
+    private val isPageHorizontally: () -> Boolean = { false },
 ) {
     private val ui = Handler(Looper.getMainLooper())
     private val density = activity.resources.displayMetrics.density
@@ -50,6 +55,7 @@ internal class VideoGestures(
     private var playerView: PlayerView? = null
     private var gestureView: View? = null
     private var boostPill: View? = null
+    private var boostText: TextView? = null
     private var boostIcons: Array<ImageView>? = null
     private var boostPhase = 0
     var boosting = false
@@ -60,16 +66,19 @@ internal class VideoGestures(
     private var watchedLayer: View? = null
     private var resetPill: View? = null
     private var jumpTip: TextView? = null
+    private var vertTipView: TextView? = null
     private var controllerShown = false
     private var controlsRoot: View? = null
     private var controlsWantVisible = true
     private var held = 0
     private var targetsExpanded = false
+    private var safeTopPx = 0
     // 亮度首次覆盖前的窗口值；退出全屏或释放时据此还原。null 表示本次未覆盖过。
     private var originalBrightness: Float? = null
 
     private val hideControls = Runnable { fadeControlsOut() }
     private val hideJumpTip = Runnable { jumpTip?.visibility = View.GONE }
+    private val hideVertTip = Runnable { vertTipView?.visibility = View.GONE }
     private val boostIconTick = object : Runnable {
         override fun run() {
             if (boostPill?.visibility != View.VISIBLE) return
@@ -93,6 +102,58 @@ internal class VideoGestures(
     }
 
     fun setAllowZoom(allow: Boolean) { allowZoom = allow }
+
+    fun setSafeTop(px: Int) {
+        if (safeTopPx == px) return
+        safeTopPx = px
+        (boostPill?.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            lp.topMargin = (BOOST_PILL_TOP_DP * density).toInt() + safeTopPx
+            boostPill?.layoutParams = lp
+        }
+        (resetPill?.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            lp.topMargin = (72 * density).toInt() + safeTopPx
+            resetPill?.layoutParams = lp
+        }
+    }
+
+    fun startKeyboardBoost() {
+        val pill = boostPill ?: return
+        if (boosting || isLive() || player.currentMediaItem == null || player.isCurrentMediaItemLive) return
+        boosting = true
+        val speed = getBoostSpeed()
+        player.setPlaybackSpeed(speed)
+        showBoostPill(pill, speed)
+    }
+
+    fun stopKeyboardBoost() = resetBoost()
+
+    fun showJumpHud(deltaMs: Long) {
+        val tip = jumpTip ?: return
+        val seconds = (abs(deltaMs) / 1000L).toString()
+        tip.text = trParams(if (deltaMs < 0) "快退 {seconds} 秒" else "快进 {seconds} 秒", mapOf("seconds" to seconds))
+        (tip.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            lp.gravity = Gravity.CENTER_VERTICAL or if (deltaMs < 0) Gravity.START else Gravity.END
+            lp.marginStart = (32 * density).toInt()
+            lp.marginEnd = (32 * density).toInt()
+            tip.layoutParams = lp
+        }
+        tip.visibility = View.VISIBLE
+        ui.removeCallbacks(hideJumpTip)
+        ui.postDelayed(hideJumpTip, JUMP_TIP_MS)
+    }
+
+    fun showVolumeHud(percent: Int) {
+        val tip = vertTipView ?: return
+        showVertTip(tip, R.drawable.video_volume, percent)
+        ui.removeCallbacks(hideVertTip)
+        ui.postDelayed(hideVertTip, JUMP_TIP_MS)
+    }
+
+    /** 播放状态变化时同步自动隐藏计时：暂停或结束时不自动隐藏控制层（对齐 v0.15.6）。 */
+    fun onPlaybackStateUpdated() {
+        if (!controllerShown) return
+        if (player.isPlaying) scheduleAutoHide() else ui.removeCallbacks(hideControls)
+    }
 
     /** 菜单与选择面板打开期间保持控制层可见，关闭后重新计时。 */
     fun holdControls(hold: Boolean) {
@@ -120,15 +181,18 @@ internal class VideoGestures(
         onSeekScrub(false)
         ui.removeCallbacks(hideControls)
         ui.removeCallbacks(hideJumpTip)
+        ui.removeCallbacks(hideVertTip)
         controlsRoot?.animate()?.cancel()
         playerView?.setControllerVisibilityListener(null as PlayerView.ControllerVisibilityListener?)
         gestureView?.let { (it.parent as? ViewGroup)?.removeView(it) }
         gestureView = null
         boostPill = null
+        boostText = null
         boostIcons = null
         resetPill?.let { (it.parent as? ViewGroup)?.removeView(it) }
         resetPill = null
         jumpTip = null
+        vertTipView = null
         allowZoom = false
         xf.reset()
         layerSizeWatcher?.let { watchedLayer?.removeOnLayoutChangeListener(it) }
@@ -139,7 +203,8 @@ internal class VideoGestures(
 
     private fun scheduleAutoHide() {
         ui.removeCallbacks(hideControls)
-        if (held == 0) ui.postDelayed(hideControls, AUTO_HIDE_DELAY_MS)
+        // 仅在实际播放期间自动隐藏控制层；暂停、结束或打开弹层时保持显示（对齐 v0.15.6）
+        if (held == 0 && player.isPlaying) ui.postDelayed(hideControls, AUTO_HIDE_DELAY_MS)
     }
 
     private fun fadeControlsOut() {
@@ -213,7 +278,22 @@ internal class VideoGestures(
             compoundDrawablePadding = (6 * density).toInt()
             compoundDrawableTintList = ColorStateList.valueOf(Color.WHITE)
         }
+        vertTipView = vertTip
         jumpTip = makePill(pv, Gravity.CENTER, 0)
+        // 拖动底部时间轴期间保持控制层可见，避免 3.5 秒后半途消失
+        pv.findViewById<androidx.media3.ui.DefaultTimeBar>(R.id.exo_progress)?.addListener(
+            object : androidx.media3.ui.TimeBar.OnScrubListener {
+                override fun onScrubStart(timeBar: androidx.media3.ui.TimeBar, position: Long) {
+                    holdControls(true)
+                    onSeekScrub(true)
+                }
+                override fun onScrubMove(timeBar: androidx.media3.ui.TimeBar, position: Long) {}
+                override fun onScrubStop(timeBar: androidx.media3.ui.TimeBar, position: Long, canceled: Boolean) {
+                    onSeekScrub(false)
+                    holdControls(false)
+                }
+            }
+        )
 
         var dragMode = DRAG_NONE
         var seekStart = 0L
@@ -242,20 +322,22 @@ internal class VideoGestures(
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 val w = pv.width.coerceAtLeast(1)
-                val seekable = player.isCurrentMediaItemSeekable && player.duration > 0
+                val seekable = !isLive() && player.isCurrentMediaItemSeekable && player.duration > 0
+                val jumpMs = getJumpMs()
                 when {
-                    seekable && e.x <= w * EDGE_ZONE -> jump(-JUMP_MS)
-                    seekable && e.x >= w * (1 - EDGE_ZONE) -> jump(JUMP_MS)
+                    seekable && e.x <= w * EDGE_ZONE -> jump(-jumpMs)
+                    seekable && e.x >= w * (1 - EDGE_ZONE) -> jump(jumpMs)
                     else -> onTogglePlay()
                 }
                 return true
             }
 
             override fun onLongPress(e: MotionEvent) {
-                if (player.currentMediaItem == null || player.isCurrentMediaItemLive) return
+                if (isLive() || player.currentMediaItem == null || player.isCurrentMediaItemLive) return
                 boosting = true
-                player.setPlaybackSpeed(2f)
-                showBoostPill(pill)
+                val speed = getBoostSpeed()
+                player.setPlaybackSpeed(speed)
+                showBoostPill(pill, speed)
                 VideoMotion.longPress(pv)
             }
 
@@ -263,9 +345,18 @@ internal class VideoGestures(
                 if (e1 == null) return false
                 val totalX = e2.x - e1.x
                 val totalY = e2.y - e1.y
-                val canSeek = player.isCurrentMediaItemSeekable && player.duration > 0
+                // 长按倍速期间容忍手指轻微晃动（24dp 内），不误取消倍速
+                if (boosting && kotlin.math.hypot(totalX.toDouble(), totalY.toDouble()) < 24 * density) {
+                    return true
+                }
+                val canSeek = !isLive() && !(isPageHorizontally() && !isFullscreen()) &&
+                    player.isCurrentMediaItemSeekable && player.duration > 0
                 if (dragMode == DRAG_NONE) {
                     val horizontal = abs(totalX) >= abs(totalY)
+                    if (horizontal && isPageHorizontally() && !isFullscreen()) {
+                        pv.parent?.requestDisallowInterceptTouchEvent(false)
+                        return false
+                    }
                     // 平移只在该方向确实溢出时接管：旋转 90° 的横视频只纵向溢出，横滑仍是拖进度。
                     val lim = xf.panLimits(vid.width.toFloat(), vid.height.toFloat())
                     dragMode = when {
@@ -361,9 +452,15 @@ internal class VideoGestures(
 
         gv.setOnTouchListener { _, ev ->
             val action = ev.actionMasked
-            // 全屏顶缘留给系统下拉通知栏，不吃成亮度或音量。
-            if (action == MotionEvent.ACTION_DOWN && isFullscreen() && ev.y < TOP_DEAD_ZONE_DP * density) {
-                return@setOnTouchListener false
+            // 留出系统边缘返回手势与通知栏/导航条安全死区
+            if (action == MotionEvent.ACTION_DOWN) {
+                val topZone = (if (isFullscreen()) TOP_DEAD_ZONE_DP else 16f) * density
+                val edgeZone = 20f * density
+                val bottomZone = (if (isFullscreen()) 32f else 12f) * density
+                if (ev.y < topZone || (pv.height > 0 && ev.y > pv.height - bottomZone && !pv.isControllerFullyVisible) ||
+                    (isFullscreen() && pv.width > 0 && (ev.x < edgeZone || ev.x > pv.width - edgeZone))) {
+                    return@setOnTouchListener false
+                }
             }
             if (action == MotionEvent.ACTION_DOWN && pv.isControllerFullyVisible && hitInteractive(pv, ev.rawX, ev.rawY)) {
                 scheduleAutoHide()
@@ -371,7 +468,10 @@ internal class VideoGestures(
             }
             if (action == MotionEvent.ACTION_DOWN) {
                 twoFinger = false
-                pv.parent?.requestDisallowInterceptTouchEvent(true)
+                // 嵌在横向翻页器中且非全屏时，不预先拦截横向滑动，交由 onScroll 判定方向
+                if (!isPageHorizontally() || isFullscreen()) {
+                    pv.parent?.requestDisallowInterceptTouchEvent(true)
+                }
             }
             if (allowZoom) {
                 // 第二指落下即整串交给双指变换，并撤销单指已开始的拖进度、亮度或音量。
@@ -407,17 +507,7 @@ internal class VideoGestures(
     private fun jump(deltaMs: Long) {
         val dur = player.duration.takeIf { it > 0 } ?: return
         player.seekTo((player.currentPosition + deltaMs).coerceIn(0L, dur))
-        val tip = jumpTip ?: return
-        tip.text = tr(if (deltaMs < 0) "快退 5 秒" else "快进 5 秒")
-        (tip.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            lp.gravity = Gravity.CENTER_VERTICAL or if (deltaMs < 0) Gravity.START else Gravity.END
-            lp.marginStart = (32 * density).toInt()
-            lp.marginEnd = (32 * density).toInt()
-            tip.layoutParams = lp
-        }
-        tip.visibility = View.VISIBLE
-        ui.removeCallbacks(hideJumpTip)
-        ui.postDelayed(hideJumpTip, JUMP_TIP_MS)
+        showJumpHud(deltaMs)
     }
 
     /** 长按加速复位。手势层被移除时抬手事件可能永远不到，释放与重建处都会兜底调用。 */
@@ -492,12 +582,13 @@ internal class VideoGestures(
             }
         }
         icons.forEach { pill.addView(it, LinearLayout.LayoutParams((10 * density).toInt(), (18 * density).toInt())) }
-        pill.addView(TextView(activity).apply {
-            text = tr("2 倍速播放中")
+        val label = TextView(activity).apply {
             setTextColor(Color.WHITE)
             textSize = 13f
             includeFontPadding = false
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        boostText = label
+        pill.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { marginStart = (6 * density).toInt() })
         container.addView(pill, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -558,7 +649,9 @@ internal class VideoGestures(
         }
     }
 
-    private fun showBoostPill(pill: View) {
+    private fun showBoostPill(pill: View, speed: Float) {
+        val label = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()
+        boostText?.text = trParams("{speed} 倍速播放中", mapOf("speed" to label))
         pill.visibility = View.VISIBLE
         pill.alpha = 1f
         boostPhase = 0
@@ -754,7 +847,6 @@ internal class VideoGestures(
         const val BOOST_PILL_TOP_DP = 48f
         const val BOOST_ICON_DIM = 0.38f
         const val EDGE_ZONE = 0.2f
-        const val JUMP_MS = 5000L
         const val JUMP_TIP_MS = 700L
     }
 }

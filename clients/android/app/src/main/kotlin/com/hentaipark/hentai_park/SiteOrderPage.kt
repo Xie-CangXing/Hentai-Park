@@ -86,7 +86,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
             val key = identity(site)
             if (key in descriptions) continue
             try {
-                descriptions[key] = JSONObject(sourceCall(context, prefs.proxy) { service, request ->
+                descriptions[key] = JSONObject(sourceCall(context) { service, request ->
                     service.pluginDescription(key.first, request)
                 })
             } catch (e: CancellationException) { throw e }
@@ -98,7 +98,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
     LaunchedEffect(revision) {
         loading = true
         try {
-            sites = JSONObject(sourceCall(context,prefs.proxy) { s,r -> s.pluginRegistry(r) })
+            sites = JSONObject(sourceCall(context) { s,r -> s.pluginRegistry(r) })
                 .getJSONArray("sources").objects().sortedBy { it.optLong("order") }
             if (bundled.isEmpty()) bundled = withContext(Dispatchers.IO) {
                 context.assets.open("sources/index.json").bufferedReader().use { JSONObject(it.readText()) }
@@ -122,7 +122,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
         val before = sites.indexOfFirst { it.getString("key")==id }
         val after = sites.indexOfFirst { it.getString("key")==destination }
         if (before == after || before < 0 || after < 0) return
-        write { sourceCall(context,prefs.proxy) { s,r -> s.movePlugin(id,destination,after > before,r) } }
+        write { sourceCall(context) { s,r -> s.movePlugin(id,destination,after > before,r) } }
     }
     selected?.let { id ->
         val site = sites.firstOrNull { it.getString("key") == id }
@@ -161,7 +161,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
                     ParkTool(prefs.tr("测速并自动排序"), R.drawable.settings_network, canEdit && sites.isNotEmpty()) {
                         failed = false
                         probe = scope.launch {
-                            try { order.measure(context, prefs.proxy) }
+                            try { order.measure(context) }
                             catch (e: CancellationException) { throw e }
                             catch (_: Exception) { failed = true }
                             finally { probe = null }
@@ -264,7 +264,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
                 LaunchedEffect(identity, revision) {
                     if (identity !in descriptions) {
                         try {
-                            descriptions[identity] = JSONObject(sourceCall(context, prefs.proxy) { service, request ->
+                            descriptions[identity] = JSONObject(sourceCall(context) { service, request ->
                                 service.pluginDescription(id, request)
                             })
                         } catch (e: CancellationException) { throw e }
@@ -287,7 +287,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(enabled, onCheckedChange={ value ->
                                 write {
-                                    sourceCall(context, prefs.proxy) { service, request ->
+                                    sourceCall(context) { service, request ->
                                         service.setPluginEnabled(id, value, request)
                                         HomeSnapshots.invalidate(context, id)
                                     }
@@ -344,7 +344,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
         confirmButton={TextButton(onClick={
             confirmReset=false
             write {
-                sourceCall(context,prefs.proxy) { s,r ->
+                sourceCall(context) { s,r ->
                     val index=context.assets.open("sources/index.json").bufferedReader().use { JSONObject(it.readText()) }
                     s.resetPluginOrder(index.getJSONArray("sources").objects().map { it.getString("key") },r)
                 }

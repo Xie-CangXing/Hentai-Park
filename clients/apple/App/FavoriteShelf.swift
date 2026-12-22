@@ -57,7 +57,7 @@ private extension View {
                         }
                     }
                 }
-            } else if message == nil { ProgressView() }
+            } else if message == nil { ParkPageLoading() }
             else { Button(tr("重试")) { revision += 1 } }
         }
         .disabled(busy)
@@ -324,7 +324,8 @@ private extension View {
     let tr: (String) -> String
     let details: (LibraryWork) -> Void
     let open: (LibraryWork, String) -> Void
-    var containerWidth: CGFloat = 390
+    @State private var containerWidth: CGFloat = 0
+    @ScaledMetric(relativeTo: .subheadline) private var titleHeight: CGFloat = 36
     @State private var expanded: LibraryWorkID?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.sizeCategory) private var textSize
@@ -342,6 +343,12 @@ private extension View {
         if options.grid {
             LazyVGrid(columns: columns, alignment: .leading, spacing: ParkGap.l) { entries }
                 .padding(.horizontal, ParkGap.page)
+                .frame(maxWidth: .infinity)
+                .background(GeometryReader { area in
+                    Color.clear
+                        .onAppear { containerWidth = area.size.width }
+                        .onChange(of: area.size.width) { containerWidth = $0 }
+                })
         } else {
             LazyVStack(alignment: .leading, spacing: 0) { entries }
                 .padding(.horizontal, ParkGap.page)
@@ -376,33 +383,30 @@ private extension View {
                                     aspect: ParkAspect.portrait,
                                     placeholder: placeholder
                                 )
-                                if options.selecting {
-                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                        .font(.title3)
-                                        .foregroundColor(selected ? .accentColor : .white)
-                                        .padding(6)
-                                        .background(Circle().fill(ParkPalette.scrim))
-                                        .padding(6)
-                                }
-                                if options.display.badgeUnread, let info, !info.oneShot, info.unread > 0 {
-                                    HStack {
-                                        Spacer()
+                                HStack(alignment: .top, spacing: ParkGap.xs) {
+                                    if options.selecting {
+                                        ParkCoverSelection(selected: selected).layoutPriority(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                    if options.display.badgeUnread, let info, !info.oneShot, info.unread > 0 {
                                         Text(String(info.unread))
                                             .font(.caption2.weight(.semibold).monospacedDigit())
-                                            .foregroundColor(.white)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Capsule().fill(Color.accentColor))
-                                            .padding(6)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+                                            .foregroundColor(ParkPalette.onAccent(scheme))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 3)
+                                            .background(Capsule().fill(ParkPalette.defaultAccent(scheme)))
                                     }
                                 }
+                                .padding(6)
                             }
                             Text(work.title)
                                 .font(.system(.subheadline, design: .serif).weight(.medium))
                                 .foregroundColor(ParkPalette.onSurface(scheme))
-                                .lineLimit(2)
+                                .lineLimit(textSize.isAccessibilityCategory ? nil : 2)
                                 .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
+                                .frame(maxWidth: .infinity, minHeight: titleHeight, alignment: .topLeading)
                             HStack(spacing: 4) {
                                 if options.display.badgeSource {
                                     Text(work.source)
@@ -413,7 +417,7 @@ private extension View {
                                 if options.display.badgeDownloaded, info?.downloaded == true {
                                     Image(systemName: "arrow.down.circle.fill")
                                         .font(.caption2)
-                                        .foregroundColor(.accentColor)
+                                        .foregroundColor(ParkPalette.defaultAccent(scheme))
                                 }
                             }
                         }
@@ -423,7 +427,7 @@ private extension View {
                         HStack(alignment: .center, spacing: ParkGap.m) {
                             if options.selecting {
                                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(selected ? .accentColor : ParkPalette.onSurfaceVariant(scheme))
+                                    .foregroundColor(selected ? ParkPalette.defaultAccent(scheme) : ParkPalette.onSurfaceVariant(scheme))
                             }
                             ParkCoverImage(
                                 session: session,
@@ -439,7 +443,7 @@ private extension View {
                                 Text(work.title)
                                     .font(.system(.body, design: .serif).weight(.medium))
                                     .foregroundColor(ParkPalette.onSurface(scheme))
-                                    .lineLimit(2)
+                                    .lineLimit(textSize.isAccessibilityCategory ? nil : 2)
                                     .multilineTextAlignment(.leading)
                                 HStack(spacing: 6) {
                                     if options.display.badgeSource {
@@ -456,10 +460,10 @@ private extension View {
                                     if options.display.badgeDownloaded, info?.downloaded == true {
                                         Text(tr("已下载"))
                                             .font(.caption2.weight(.medium))
-                                            .foregroundColor(.accentColor)
+                                            .foregroundColor(ParkPalette.defaultAccent(scheme))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                                            .background(Capsule().fill(ParkPalette.defaultAccent(scheme).opacity(0.10)))
                                     }
                                 }
                             }
@@ -467,10 +471,10 @@ private extension View {
                             if options.display.badgeUnread, let info, !info.oneShot, info.unread > 0 {
                                 Text(String(info.unread))
                                     .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundColor(.white)
+                                    .foregroundColor(ParkPalette.onAccent(scheme))
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
-                                    .background(Capsule().fill(Color.accentColor))
+                                    .background(Capsule().fill(ParkPalette.defaultAccent(scheme)))
                             }
                         }
                         .padding(.vertical, 8)

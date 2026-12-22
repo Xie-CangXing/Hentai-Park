@@ -1,14 +1,16 @@
 package com.hentaipark.hentai_park
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -19,7 +21,7 @@ import org.json.JSONObject
 import uniffi.park_ffi.PluginChange
 import uniffi.park_ffi.PluginOffer
 
-// 添加站点流程：地址输入 → 源仓库列表 → 安装确认。页面和弹窗共用同一套状态，
+// 添加站点流程：地址输入 → 源仓库列表（可勾选多个）→ 逐个确认安装。页面和弹窗共用同一套状态，
 // 避免为了加一个站点跳转到其它页面。
 @Composable
 internal fun SiteInstallFlow(
@@ -34,24 +36,56 @@ internal fun SiteInstallFlow(
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     var address by rememberSaveable { mutableStateOf("") }
     var repository by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var installedOrigins by remember { mutableStateOf(emptyMap<String, String>()) }
+    var selected by remember { mutableStateOf(emptySet<Int>()) }
     var offer by remember { mutableStateOf<PluginOffer?>(null) }
+    var changed by remember { mutableStateOf(false) }
+    // 仓库可能有重复 key 或无 key 条目。只保留当前脚本，按列表位置逐个校验和确认。
+    var batch by remember { mutableStateOf(emptyList<Int>()) }
+    var position by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf<String?>(null) }
     DisposableEffect(offer) { val saved = offer; onDispose { saved?.close() } }
+    suspend fun previewNext() {
+        val entries = repository ?: return
+        while (position < batch.size) {
+            val entry = entries[batch[position]]
+            progress = "${prefs.tr("正在下载并检查站点脚本…")} ${position + 1} / ${batch.size}"
+            try {
+                offer = sourceCall(context) { s, r ->
+                    s.previewRepositoryPlugin(entry.getString("url"), entry.optText("sha256"),
+                        entry.getString("repositoryUrl"), entry.optText("key"), version, r)
+                }
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                position++
+            }
+        }
+        if (selected.isEmpty()) {
+            onInstalled(emptyList(), null)
+        } else {
+            val failed = selected.map { entries[it].optText("name") ?: entries[it].optString("key") }
+            message = prefs.tr("未完成：{items}", mapOf("items" to failed.joinToString("、")))
+        }
+    }
     fun work(action: suspend () -> Unit) {
         if (busy) return
         busy = true
         message = null
+        progress = null
         scope.launch {
             try { action() }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { message = "站点加载失败，请重试" }
-            finally { busy = false }
+            finally { busy = false; progress = null }
         }
     }
     fun close() {
         if (busy) return
-        onDismiss()
+        if (changed) onInstalled(emptyList(), null) else onDismiss()
     }
     if (offer == null && repository == null) {
         var pasteFailed by remember { mutableStateOf(false) }
@@ -79,24 +113,48 @@ internal fun SiteInstallFlow(
                 val target = address.trim()
                 work {
                     if (android.net.Uri.parse(target).lastPathSegment?.endsWith(".json", true) == true) {
-                        repository = JSONArray(sourceCall(context, prefs.proxy) { s, r -> s.pluginRepository(target, r) }).objects()
-                    } else offer = sourceCall(context, prefs.proxy) { s, r -> s.previewPluginUrl(target, null, version, r) }
+                        val entries = JSONArray(sourceCall(context) { s, r -> s.pluginRepository(target, r) }).objects()
+                        installedOrigins = JSONObject(sourceCall(context) { s, r -> s.pluginRegistry(r) })
+                            .getJSONArray("sources").objects().associate { it.getString("key") to it.optString("origin") }
+                        repository = entries
+                    } else offer = sourceCall(context) { s, r -> s.previewPluginUrl(target, null, version, r) }
                 }
             }) { Text(prefs.tr("预览")) }
         })
     }
     if (offer == null) repository?.let { entries ->
         val linked = entries.filterNot { it.isNull("linkVersion") }.mapNotNull { it.optText("key") }
+        val available = entries.indices.filter { entries[it].optText("key") !in installedOrigins }
+        val allSelected = available.isNotEmpty() && available.all { it in selected }
         AlertDialog(onDismissRequest = ::close, title = { Text(prefs.tr("添加站点")) }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (entries.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(prefs.tr("已选 {count}", mapOf("count" to selected.size.toString())),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (available.isNotEmpty() || selected.isNotEmpty()) {
+                            val clear = allSelected || available.isEmpty()
+                            TextButton(enabled = !busy, onClick = {
+                                selected = if (clear) emptySet() else selected + available
+                            }) { Text(prefs.tr(if (clear) "取消全选" else "全选")) }
+                        }
+                    }
+                }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                message?.let { Text(prefs.tr(it), color = MaterialTheme.colorScheme.error) }
+                progress?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                message?.let { Text(prefs.tr(it), color = MaterialTheme.colorScheme.error,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis) }
                 LazyColumn(Modifier.weight(1f, fill = false)) {
                     if (linked.isNotEmpty()) item {
                         Text(linked.joinToString(" · "))
                         Button(enabled = !busy, onClick = {
                             work {
-                                sourceCall(context, prefs.proxy) { service, request ->
+                                sourceCall(context) { service, request ->
                                     service.linkPluginRepository(entries.first().getString("repositoryUrl"), linked, request)
                                 }
                                 val (changes, notice) = try { checkInstalledPlugins(context, prefs) }
@@ -109,42 +167,69 @@ internal fun SiteInstallFlow(
                     if (entries.isEmpty()) item {
                         Text(prefs.tr("暂无内容"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    items(entries) { entry ->
-                        Box(
+                    itemsIndexed(entries) { id, entry ->
+                        val checked = id in selected
+                        val origin = entry.optText("key")?.let { installedOrigins[it] }
+                        // 外部仓库不能覆盖内置和官方站点。
+                        val selectable = !busy && (origin == null || origin == "url")
+                        Row(
                             Modifier.fillMaxWidth()
-                                .clickable(enabled = !busy) {
-                                    work {
-                                        val next = sourceCall(context, prefs.proxy) { s, r ->
-                                            s.previewRepositoryPlugin(entry.getString("url"),
-                                                entry.optText("sha256"), entry.getString("repositoryUrl"),
-                                                entry.optText("key"), version, r)
-                                        }
-                                        offer = next
-                                    }
+                                .toggleable(value = checked, enabled = selectable, role = Role.Checkbox) {
+                                    selected = if (checked) selected - id else selected + id
                                 }
-                                .padding(horizontal = 4.dp, vertical = 10.dp)
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            RepositoryEntrySummary(prefs, entry)
+                            Box(Modifier.weight(1f)) {
+                                RepositoryEntrySummary(prefs, entry, origin = origin)
+                            }
+                            Checkbox(checked = checked, onCheckedChange = null, enabled = selectable)
                         }
                     }
                 }
             }
-        }, confirmButton = { TextButton(enabled = !busy, onClick = ::close) { Text(prefs.tr("取消")) } })
+        }, dismissButton = {
+            TextButton(enabled = !busy, onClick = ::close) { Text(prefs.tr("取消")) }
+        }, confirmButton = {
+            Button(enabled = !busy && selected.isNotEmpty(), onClick = {
+                work {
+                    batch = selected.sorted()
+                    position = 0
+                    previewNext()
+                }
+            }) { Text(prefs.tr("安装")) }
+        })
     }
     offer?.let { candidate ->
-        PluginReview(prefs, candidate, busy, message, cancel = { offer = null; message = null }) {
-            work {
-                sourceCall(context, prefs.proxy) { s, r -> s.applyPluginChange(context, candidate, r) }
-                prefs.displayOrder.clear()
+        key(candidate) {
+            PluginReview(prefs, candidate, busy, message, cancel = {
                 offer = null
-                onInstalled(emptyList(), null)
+                message = null
+                batch = emptyList()
+            }) {
+                work {
+                    val pluginKey = JSONObject(candidate.description()).getJSONObject("manifest").getString("key")
+                    sourceCall(context) { s, r -> s.applyPluginChange(context, candidate, r) }
+                    prefs.displayOrder.clear()
+                    changed = true
+                    offer = null
+                    if (repository == null) {
+                        onInstalled(emptyList(), null)
+                    } else {
+                        installedOrigins = installedOrigins + (pluginKey to "url")
+                        selected = selected - batch[position]
+                        position++
+                        previewNext()
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun RepositoryEntrySummary(prefs: ReaderPreferences, entry: JSONObject) {
+internal fun RepositoryEntrySummary(prefs: ReaderPreferences, entry: JSONObject, origin: String?) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(entry.optText("name") ?: entry.optText("key").orEmpty(),
             modifier = Modifier.fillMaxWidth(),
@@ -154,7 +239,13 @@ internal fun RepositoryEntrySummary(prefs: ReaderPreferences, entry: JSONObject)
         val detail = listOfNotNull(
             entry.optText("category")?.let { prefs.tr(domainNames[it] ?: it) },
             entry.optText("version")?.let { "v$it" },
-            entry.optText("type")?.let { type -> prefs.tr(typeName(type)) }
+            entry.optText("type")?.let { type -> prefs.tr(typeName(type)) },
+            if (origin != null) prefs.tr("已安装") else null,
+            when (origin) {
+                "builtin" -> prefs.tr("内置")
+                "official" -> prefs.tr("官方")
+                else -> null
+            },
         ).joinToString(" · ")
         if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
