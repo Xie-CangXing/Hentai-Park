@@ -142,7 +142,7 @@ export interface ImageNetworkPermissions {
 }
 export type ImageDecrypt =
   | { type: 'aes-cbc'; key: string; iv: string }
-  | { type: 'xor'; key: string }
+  | { type: 'xor'; key: string; bytes?: number }
   | { type: 'base-envelope' };
 export interface AccountField {
   key: string;

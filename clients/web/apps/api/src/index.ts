@@ -533,6 +533,12 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
         });
         router.get('/downloads', async (request) => {
           const {limit, offset} = pageArgs(request);
+          const q = queryObject(request);
+          const filtered = [q.source, q.workId, q.chapterId, q.variant].some(value => value !== undefined);
+          const identity = filtered ? [
+            sourceKey(q.source), stringValue(q.workId, 'workId', 512),
+            stringValue(q.chapterId, 'chapterId', 512), stringValue(q.variant, 'variant', 128),
+          ] : [];
           const rows = db.db.prepare(`SELECT t.*, w.media_kind, w.title AS work_title, w.cover, w.metadata_json,
               c.title AS chapter_title, c.sort AS chapter_sort,
               COALESCE(h.updated_at,c.progress_updated_at) AS last_read_at
@@ -540,7 +546,8 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
             LEFT JOIN works w ON w.source=t.source AND w.work_id=t.work_id
             LEFT JOIN chapters c ON c.source=t.source AND c.work_id=t.work_id AND c.chapter_id=t.chapter_id
             LEFT JOIN history h ON h.source=t.source AND h.work_id=t.work_id AND h.chapter_id=t.chapter_id
-            ORDER BY t.created_at DESC, t.task_id LIMIT ? OFFSET ?`).all(limit, offset) as Row[];
+            ${filtered ? 'WHERE t.source=? AND t.work_id=? AND t.chapter_id=? AND t.variant=?' : ''}
+            ORDER BY t.created_at DESC, t.task_id LIMIT ? OFFSET ?`).all(...identity, limit, offset) as Row[];
           const sid = sessions.id(request);
           const items = rows.map(row => {
             const meta = storedObject(row.metadata_json) ?? {};

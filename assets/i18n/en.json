@@ -2300,5 +2300,7 @@
   "内容已更改，无法撤销": "The item changed and can no longer be restored",
   "进度已保存，清理失败，请在下载中重试": "Progress saved. Cleanup failed. Retry in Downloads.",
   "阅读进度尚未保存": "Reading progress not saved",
-  "不保存，继续": "Continue without saving"
+  "不保存，继续": "Continue without saving",
+  "加载中": "Loading",
+  "不支持此操作": "This action is not supported"
 }

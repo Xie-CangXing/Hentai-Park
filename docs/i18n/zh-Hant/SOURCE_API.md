@@ -227,7 +227,7 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 ### 圖片
 
 - `imageNetwork: { mode: 'browser', origin, domains }`：圖片域及子域獨立於站點 Cookie 權限，`origin` 可屬於站點域或圖片域。使用 HTTPS 443 和允許的標頭，當 origin 屬於站點宣告域時，同源圖片沿用瀏覽器站點工作階段，跨域請求不帶憑據；外部圖片域與影片請求始終省略憑據，允許授權圖片域之間的重新導向。保留單圖 20 MiB 上限、解密、格式檢查、解碼及站點分區快取；未宣告時使用原生傳輸。 瀏覽器重新導向的平台限制見媒體權限。
-- `imageDecrypt` 不維護網域名單，目前支援三種方式：固定 UTF-8 `key`/`iv` 的 AES-CBC（嚴格 PKCS#7 填充）、Base64 文字逐位元組循環 XOR（`type: 'xor'`，UTF-8 `key` 1–256 位元組），以及 `base:<key>:<mime>:<urlsafe-base64-ct>` 文字信封（`type: 'base-envelope'`，以 `SHA-256(<key>)` 作 AES-256-ECB/PKCS#7 金鑰）。明文圖片直接通過，其他內容解密後必須通過圖片格式驗證才快取。
+- `imageDecrypt` 不維護網域名單，目前支援三種方式：固定 UTF-8 `key`/`iv` 的 AES-CBC（嚴格 PKCS#7 填充）、循環 XOR（`type: 'xor'`，UTF-8 `key` 1–256 位元組；省略 `bytes` 時對 Base64 文字整段循環異或，出現 `bytes` 時對原始二進位前 N 位元組循環異或），以及 `base:<key>:<mime>:<urlsafe-base64-ct>` 文字信封（`type: 'base-envelope'`，以 `SHA-256(<key>)` 作 AES-256-ECB/PKCS#7 金鑰）。`bytes` 出現時（包括 `null`）必須是 1–20971520 的整數，非整數、非數字類型或越界視為無效設定。明文圖片直接通過，其他內容解密後必須通過圖片格式驗證才快取。
 
 ```js
 imageDecrypt: {

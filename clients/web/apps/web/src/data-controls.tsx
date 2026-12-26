@@ -274,6 +274,9 @@ export function OfflinePage({ taskId }: { taskId: string }) {
             <p>{state.data?.incomplete ? t('正在边下边读，新页面下载完成后可点击刷新加载。') : t('使用本机已完成的下载文件。')}</p>
           </div>
           <div className="action-row" style={{ margin: 0 }}>
+            {state.data && !state.error && !state.data.incomplete && (
+              <a className="chip" download href={api.downloadExportUrl(taskId, 'raw')}>{t('保存文件')}</a>
+            )}
             {state.data?.incomplete && (
               <button type="button" className="chip" onClick={state.reload}>{t('刷新已下载页')}</button>
             )}

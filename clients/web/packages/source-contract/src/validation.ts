@@ -448,6 +448,12 @@ export function validateManifest(input: unknown): asserts input is PluginManifes
       string(input.imageDecrypt.key, 'imageDecrypt.key', 256);
       const keyBytes = new TextEncoder().encode(input.imageDecrypt.key).byteLength;
       if (keyBytes < 1 || keyBytes > 256) fail('imageDecrypt.key must be 1..=256 UTF-8 bytes');
+      if (input.imageDecrypt.bytes !== undefined) {
+        const bytes = input.imageDecrypt.bytes;
+        if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 20 * 1024 * 1024) {
+          fail('imageDecrypt.bytes must be a positive integer up to 20971520');
+        }
+      }
     } else if (decryptType !== 'base-envelope') {
       fail('imageDecrypt.type is invalid');
     }

@@ -2300,5 +2300,7 @@
   "内容已更改，无法撤销": "El elemento ha cambiado y ya no se puede deshacer la acción",
   "进度已保存，清理失败，请在下载中重试": "Progreso guardado. La limpieza falló. Vuelve a intentarlo en Descargas.",
   "阅读进度尚未保存": "No se ha guardado el progreso de lectura",
-  "不保存，继续": "Continuar sin guardar"
+  "不保存，继续": "Continuar sin guardar",
+  "加载中": "Cargando",
+  "不支持此操作": "Esta acción no es compatible"
 }

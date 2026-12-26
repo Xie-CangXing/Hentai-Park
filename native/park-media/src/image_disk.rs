@@ -110,7 +110,10 @@ impl ImageCacheEntry {
                 format!("{address}:decrypt:{:x}", Sha256::digest(key.to_string()))
             }
             Some("xor") => {
-                let key = serde_json::json!(["xor", cipher["key"]]);
+                let key = match cipher.get("bytes") {
+                    Some(bytes) => serde_json::json!(["xor", cipher["key"], bytes]),
+                    _ => serde_json::json!(["xor", cipher["key"]]),
+                };
                 format!("{address}:decrypt:{:x}", Sha256::digest(key.to_string()))
             }
             Some("base-envelope") => {

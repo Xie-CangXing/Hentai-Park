@@ -131,7 +131,7 @@ public sealed record SourceCapabilities(
 
 public sealed record SiteInteraction(string Type, bool? Enabled, double? Rating, bool CanUnset);
 
-public sealed record ImageDecryptSpec(string Type, string Key, string Iv);
+public sealed record ImageDecryptSpec(string Type, string Key, string Iv, int? Bytes = null);
 
 public sealed record SourceManifest(
     string Key,
@@ -215,9 +215,17 @@ public sealed record SourceManifest(
             var dt = decObj["type"]?.GetValue<string>() ?? string.Empty;
             var dk = decObj["key"]?.GetValue<string>() ?? string.Empty;
             var div = decObj["iv"]?.GetValue<string>() ?? string.Empty;
+            int? dbytes = null;
+            if (string.Equals(dt, "xor", StringComparison.OrdinalIgnoreCase) && decObj.TryGetPropertyValue("bytes", out var bytesNode))
+            {
+                if (bytesNode is JsonValue bytesValue && bytesValue.TryGetValue<int>(out var parsedBytes) && parsedBytes is >= 1 and <= 20971520)
+                    dbytes = parsedBytes;
+                else
+                    throw new JsonException("Invalid imageDecrypt.bytes");
+            }
             if (string.Equals(dt, "base-envelope", StringComparison.OrdinalIgnoreCase)
                 || (!string.IsNullOrEmpty(dt) && !string.IsNullOrEmpty(dk)))
-                decrypt = new ImageDecryptSpec(dt, dk, div);
+                decrypt = new ImageDecryptSpec(dt, dk, div, dbytes);
         }
 
         var feeds = new List<FeedDefinition>();

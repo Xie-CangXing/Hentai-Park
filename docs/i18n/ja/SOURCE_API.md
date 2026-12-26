@@ -238,7 +238,7 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 ### 画像
 
 - `imageNetwork: { mode: 'browser', origin, domains }`：画像ドメインとサブドメインはサイトの Cookie 権限から独立しています。`origin` はサイトまたは画像ドメインに属します。HTTPS 443 と許可ヘッダーを使い、origin がサイトの宣言ドメインに属する場合、同一オリジンの画像でブラウザーのサイトセッションを使用し、別オリジンの画像、外部画像オリジン、動画では認証情報を送らず、許可された画像ドメイン間のリダイレクトに対応します。上限 20 MiB、復号、形式検査、デコード、サイト別キャッシュを維持します。未指定ならネイティブ転送です。 ブラウザーのリダイレクト対応のプラットフォーム制限はメディア権限を参照してください。
-- `imageDecrypt` はドメイン一覧を使わず、固定 UTF-8 `key`/`iv` の AES-CBC（厳密な PKCS#7）、Base64 テキストの巡回 XOR（`type: 'xor'`、1〜256 バイト鍵）、および `base:<key>:<mime>:<urlsafe-base64-ct>` エンベロープ（`type: 'base-envelope'`、SHA-256 導出 AES-256-ECB/PKCS#7）に対応します。通常の画像はそのまま扱い、それ以外は復号後に画像形式を検証してからキャッシュします。
+- `imageDecrypt` はドメイン一覧を使わず、固定 UTF-8 `key`/`iv` の AES-CBC（厳密な PKCS#7）、巡回 XOR（`type: 'xor'`、1〜256 バイトの UTF-8 鍵。`bytes` 省略時は Base64 テキスト全体を巡回 XOR、`bytes` 指定時は生バイナリの先頭 N バイトのみ巡回 XOR）、および `base:<key>:<mime>:<urlsafe-base64-ct>` エンベロープ（`type: 'base-envelope'`、SHA-256 導出 AES-256-ECB/PKCS#7）に対応します。`bytes` を指定する場合（`null` を含む）は 1〜20971520 の整数である必要があり、非整数・数値以外の型・範囲外は無効な設定です。通常の画像はそのまま扱い、それ以外は復号後に画像形式を検証してからキャッシュします。
 
 ```js
 imageDecrypt: {

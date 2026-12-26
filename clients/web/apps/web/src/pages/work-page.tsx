@@ -19,6 +19,7 @@ import { TranslateText } from '../language-tools.js';
 import { useBackDismissable } from '../native.js';
 import { StateView, errorMessage, useAsync, useServerVersion } from '../page-ui.js';
 import { FavoriteButton } from '../shared/favorite-button.js';
+import { MediaDownloadButton } from '../shared/media-download-button.js';
 import { TagPackReminder } from '../tag-pack-reminder.js';
 import { useOpenedSubscription } from '../subscription-navigation.js';
 import {
@@ -118,8 +119,6 @@ export function WorkPage({
   );
   const historyVersion = useServerVersion(undefined, true);
   const resume = useAsync(() => api.history({ source, workId: id, resume: true, limit: 1 }), [source, id, historyVersion]);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
   const [extra, setExtra] = useState<ApiChapter[]>([]);
   const [cursor, setCursor] = useState<string | null>();
   const [moreError, setMoreError] = useState<unknown>();
@@ -199,19 +198,6 @@ export function WorkPage({
     if (requestedHref) navigate(requestedHref, true);
   }, [requestedHref, navigate]);
 
-  const operate = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setMessage(t('正在提交…'));
-    try {
-      await action();
-      setMessage(t('操作已完成'));
-    } catch (error) {
-      setMessage(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const tags = work && <DetailTags key={workIdentityKey({source,id})} tags={work.tags ?? []}
     maxTerms={work.tagSearchMaxTerms} maxLength={work.tagSearchMaxLength} navigate={navigate} more={setActiveTag}
     authors={(Array.isArray(work.authors) && work.authors.length > 0) || work.authorSearch
@@ -243,7 +229,7 @@ export function WorkPage({
       <span role="status">{errorMessage(moreError)}</span>
       <ReadVerification source={source} error={moreError} onRetry={() => void more()} />
     </> : null}
-    <button className="chip" disabled={busy || loadingMore} onClick={more}>
+    <button className="chip" disabled={loadingMore} onClick={more}>
       {t(loadingMore ? '正在加载' : moreError ? '重试' : '加载更多章节')}
     </button>
   </div> : null;
@@ -270,22 +256,17 @@ export function WorkPage({
           >
             {t('站点主页')}
           </a>
-          <FavoriteButton key={workIdentityKey({ source, id })} work={work} className="chip" navigate={navigate} disabled={busy} />
+          <FavoriteButton key={workIdentityKey({ source, id })} work={work} className="chip" navigate={navigate} />
           {canDownload ? (
-            <button
-              className="chip"
-              disabled={busy}
-              onClick={() =>
-                void operate(() =>
-                  api.createDownload({ source, workId: id, chapterId: firstReadable.chapterId, variant: 'original' }),
-                )
-              }
-            >
-              {t('下载')}
-            </button>
+            <MediaDownloadButton
+              source={source}
+              workId={id}
+              chapterId={firstReadable.chapterId}
+              mediaKind="article"
+              navigate={navigate}
+            />
           ) : null}
         </div>
-        {message ? <p role="status">{message}</p> : null}
         {updateRead.error ? <button className="chip" onClick={updateRead.retry}>{t('标为已读')}</button> : null}
         {tagSheet}
         {tags}
@@ -441,7 +422,7 @@ export function WorkPage({
                     </a>
                   ) : null}
                   {!work.capabilities.metadataOnly ? (
-                    <FavoriteButton key={workIdentityKey({ source, id })} work={work} className="secondary-link" navigate={navigate} disabled={busy} />
+                    <FavoriteButton key={workIdentityKey({ source, id })} work={work} className="secondary-link" navigate={navigate} />
                   ) : (
                     <span>{t('资料条目 · 仅供查询原站信息')}</span>
                   )}
@@ -457,7 +438,6 @@ export function WorkPage({
                         : ''}
                   </p>
                 ) : null}
-                {message ? <p role="status">{message}</p> : null}
                 {updateRead.error ? <button className="chip" onClick={updateRead.retry}>{t('标为已读')}</button> : null}
 
                 {work.capabilities.onlineGame || work.capabilities.gameResources ? (

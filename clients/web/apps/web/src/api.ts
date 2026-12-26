@@ -967,8 +967,8 @@ export const api = {
       '/api/v1/history/' + enc(source) + '/' + enc(workId) + '/' + enc(chapterId),
       { method: 'PATCH', body: JSON.stringify({ ...body, requestKey: requestKey() }), keepalive: true },
     ),
-  downloads: (params: { cursor?: string; limit?: number } = {}) =>
-    request<ApiEnvelope<DownloadTask>>('/api/v1/downloads' + query(params)),
+  downloads: (params: { cursor?: string; limit?: number } | Required<DownloadIdentity> = {}, signal?: AbortSignal) =>
+    request<ApiEnvelope<DownloadTask>>('/api/v1/downloads' + query(params), { signal }),
   createDownload: (input: DownloadIdentity) =>
     request<DownloadTask>('/api/v1/downloads', {
       method: 'POST',

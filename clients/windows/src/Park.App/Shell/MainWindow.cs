@@ -10,6 +10,7 @@ using Park.App.Services;
 using Park.App.Theme;
 using Park.App.Views;
 using Park.Core.Configuration;
+using Park.Core.Diagnostics;
 using Park.Core.Localization;
 using Park.Core.Models;
 using Park.Library;
@@ -94,6 +95,8 @@ public sealed class MainWindow : Window
     private Border _primaryStageHost = null!;
     private Border _toastHost = null!;
     private InfoBar? _activeToast;
+    private InfoBar? _browserNotice;
+    private bool _browserNoticeDismissed;
     private DispatcherTimer? _toastTimer;
     private Grid _onboardingOverlay = null!;
     private Grid _lockOverlay = null!;
@@ -264,6 +267,7 @@ public sealed class MainWindow : Window
         };
         _rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(46) });
         _rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         _rootGrid.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         void ScaleShortcut(VirtualKey key, int step, VirtualKeyModifiers modifiers = VirtualKeyModifiers.Control)
@@ -408,6 +412,18 @@ public sealed class MainWindow : Window
         Grid.SetRow(_toastHost, 1);
         _rootGrid.Children.Add(_toastHost);
 
+        // 站点全部无法加载的原因占窗口底部一行，不遮挡页面上的重试按钮。
+        _browserNotice = new InfoBar
+        {
+            Severity = InfoBarSeverity.Error,
+            Background = c.ContainerHigh,
+            BorderBrush = c.OutlineVariant,
+            CornerRadius = new CornerRadius(0),
+        };
+        _browserNotice.CloseButtonClick += (_, _) => _browserNoticeDismissed = true;
+        Grid.SetRow(_browserNotice, 2);
+        _rootGrid.Children.Add(_browserNotice);
+
         // Overlays: Onboarding (18+ gate), AppLock (Windows Hello), Graceful Shutdown
         _onboardingOverlay = BuildOnboardingOverlay(c);
         Grid.SetRowSpan(_onboardingOverlay, 2);
@@ -427,6 +443,40 @@ public sealed class MainWindow : Window
         RefreshOverlaysVisibility();
         if (_standaloneWork is null) SelectPrimarySection("discover", domainFilter: null);
         else NavigatePrimary(() => WorkDestination.Create(_standaloneWork, this, CreateCallbacks()), recordHistory: false);
+    }
+
+    // 每个站点失败都会报告一次。原因为空表示组件已恢复。
+    internal static void ReportBrowserStatus(string? reason, bool missing)
+    {
+        foreach (var window in OpenWindows)
+        {
+            if (window._browserNotice is not { } notice) continue;
+            if (reason is null)
+            {
+                notice.IsOpen = window._browserNoticeDismissed = false;
+                continue;
+            }
+            if (window._browserNoticeDismissed) continue;
+            notice.Message = L.Tr(reason);
+            notice.ActionButton = missing
+                ? notice.ActionButton ?? ParkKit.TonalButton(L.Tr("下载 WebView2"), onClick: () => _ = window.DownloadWebView2Async())
+                : null;
+            notice.IsOpen = true;
+        }
+    }
+
+    private async Task DownloadWebView2Async()
+    {
+        // 微软提供的常青版安装程序固定地址。
+        try
+        {
+            if (await Launcher.LaunchUriAsync(new Uri("https://go.microsoft.com/fwlink/p/?LinkId=2124703"))) return;
+        }
+        catch (Exception error)
+        {
+            AppLog.Instance.Error(error);
+        }
+        if (OpenWindows.Contains(this)) ShowToast(L.Tr("无法打开链接"), severity: InfoBarSeverity.Error);
     }
 
     internal void ShowToast(
@@ -1254,6 +1304,7 @@ public sealed class MainWindow : Window
         foreach (var child in _rootGrid.Children.Take(2))
             child.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
         if (_toastHost is not null && IsGated) _toastHost.Visibility = Visibility.Collapsed;
+        if (_browserNotice is not null) _browserNotice.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
         if (_compactPlayer is not null) _compactPlayer.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
     }
 

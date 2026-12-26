@@ -425,7 +425,7 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
         private set
     suspend fun changeTranslateEngine(engine: String) {
         val next = if (engine == "custom") "custom" else "google"
-        save("translateEngine", next)
+        save("translateEngine", JSONObject.quote(next))
         translateEngine = next
     }
     var autoTranslate by mutableStateOf(data.optBoolean("autoTranslateContent"))

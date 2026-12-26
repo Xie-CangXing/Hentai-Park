@@ -121,6 +121,7 @@ public sealed class ImagePipeline
         var decryptSpec = source?.ImageDecrypt;
         // 相同地址在不同 Referer 或 Accept 下可能返回不同图片。已有无请求头缓存仍保持原身份。
         var cacheIdentity = $"{partition}|{url}|{decryptSpec?.Type}:{decryptSpec?.Key}:{decryptSpec?.Iv}";
+        if (decryptSpec?.Bytes is int prefixLength) cacheIdentity += $"|bytes={prefixLength}";
         if (anonymous) cacheIdentity = "anonymous|" + cacheIdentity;
         if (headers.Count > 0)
             cacheIdentity += "|" + JsonSerializer.Serialize(headers.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase));
@@ -281,21 +282,31 @@ public sealed class ImagePipeline
             else if (string.Equals(decryptSpec.Type, "xor", StringComparison.OrdinalIgnoreCase))
             {
                 var keyBytes = Encoding.UTF8.GetBytes(decryptSpec.Key);
-                if (keyBytes.Length is < 1 or > 256)
+                if (keyBytes.Length is < 1 or > 256 || decryptSpec.Bytes is <= 0 or > MaxImageBytes)
                     throw new SourceError("CONFIG", "图片解密配置无效");
-                try
+                if (decryptSpec.Bytes is int limit)
                 {
-                    var text = Encoding.UTF8.GetString(raw);
-                    var clean = string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
-                    if (clean.Length == 0)
-                        throw new FormatException();
-                    plain = Convert.FromBase64String(clean);
-                    for (var i = 0; i < plain.Length; i++)
+                    plain = raw.ToArray();
+                    var length = Math.Min(limit, plain.Length);
+                    for (var i = 0; i < length; i++)
                         plain[i] ^= keyBytes[i % keyBytes.Length];
                 }
-                catch (FormatException)
+                else
                 {
-                    throw new SourceError("PARSE", "图片解密失败");
+                    try
+                    {
+                        var text = Encoding.UTF8.GetString(raw);
+                        var clean = string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
+                        if (clean.Length == 0)
+                            throw new FormatException();
+                        plain = Convert.FromBase64String(clean);
+                        for (var i = 0; i < plain.Length; i++)
+                            plain[i] ^= keyBytes[i % keyBytes.Length];
+                    }
+                    catch (FormatException)
+                    {
+                        throw new SourceError("PARSE", "图片解密失败");
+                    }
                 }
             }
             else if (string.Equals(decryptSpec.Type, "base-envelope", StringComparison.OrdinalIgnoreCase))

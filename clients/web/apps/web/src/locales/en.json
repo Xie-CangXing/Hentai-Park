@@ -2224,5 +2224,13 @@
   "显示已屏蔽内容": "Show blocked content",
   "已显示屏蔽内容": "Blocked content shown",
   "已隐藏屏蔽内容": "Blocked content hidden",
-  "可更换关键词或资料来源": "Try another keyword or metadata source"
+  "可更换关键词或资料来源": "Try another keyword or metadata source",
+  "下载全部内容": "Download All",
+  "已加入后台下载队列": "Added to download queue",
+  "已恢复后台下载": "Download resumed",
+  "已离线": "Offline",
+  "继续下载": "Resume download",
+  "离线资源已就绪": "Offline copy ready",
+  "保存文件到本地": "Save file to device",
+  "管理账号": "Manage Account"
 }

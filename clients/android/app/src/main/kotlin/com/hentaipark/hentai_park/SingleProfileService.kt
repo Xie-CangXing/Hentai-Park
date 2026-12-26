@@ -44,14 +44,16 @@ private const val CANCELLED = "{\"error\":\"CANCELLED\"}"
 private const val UNSUPPORTED = "{\"error\":\"UNSUPPORTED\"}"
 private const val PREFIX = "park_single_"
 
-internal fun Context.isSiteBrowserProcess(): Boolean {
+internal fun Context.isSiteBrowserProcess() = inBrowserProcess("site_browser")
+
+internal fun Context.inBrowserProcess(process: String): Boolean {
     val name = if (Build.VERSION.SDK_INT >= 28) Application.getProcessName()
         else getSystemService(ActivityManager::class.java).runningAppProcesses
             ?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
-    return name == "$packageName:site_browser"
+    return name == "$packageName:$process"
 }
 
-private fun Context.profileDirs(suffix: String) = listOf(
+internal fun Context.profileDirs(suffix: String) = listOf(
     File(dataDir, "app_webview_$suffix"), File(cacheDir, "webview_$suffix"),
 )
 

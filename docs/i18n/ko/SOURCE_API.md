@@ -227,7 +227,7 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 ### 이미지
 
 - `imageNetwork: { mode: 'browser', origin, domains }`: 이미지 도메인과 하위 도메인은 사이트 Cookie 권한과 독립적입니다. `origin`은 사이트 또는 이미지 도메인에 속합니다. HTTPS 443과 허용 헤더를 사용하고 origin이 선언된 사이트 도메인에 속하면 동일 출처 이미지에 브라우저 사이트 세션을 사용하고, 교차 출처 이미지, 외부 이미지 출처 및 동영상은 인증 정보를 보내지 않으며 허용된 이미지 도메인 간 리디렉션을 지원합니다. 이미지당 20 MiB, 복호화, 형식 검사, 디코딩, 사이트별 캐시는 유지합니다. 미지정 시 네이티브 전송입니다. 브라우저 리디렉션의 플랫폼 제한은 미디어 권한을 참고하세요.
-- `imageDecrypt`는 도메인 목록 없이 세 가지 방식을 지원합니다: 고정 UTF-8 `key`/`iv` AES-CBC(엄격한 PKCS#7), Base64 텍스트 순환 XOR(`type: 'xor'`, 1–256바이트 키), `base:<key>:<mime>:<urlsafe-base64-ct>` 봉투(`type: 'base-envelope'`, SHA-256 파생 AES-256-ECB/PKCS#7). 일반 이미지는 그대로 처리하고 나머지는 복호화 후 이미지 형식을 검증한 뒤 캐시합니다.
+- `imageDecrypt`는 도메인 목록 없이 세 가지 방식을 지원합니다: 고정 UTF-8 `key`/`iv` AES-CBC(엄격한 PKCS#7), 순환 XOR(`type: 'xor'`, UTF-8 키 1–256바이트; `bytes` 생략 시 Base64 텍스트 전체를 순환 XOR하고, `bytes` 지정 시 원시 바이너리 앞 N바이트만 순환 XOR), `base:<key>:<mime>:<urlsafe-base64-ct>` 봉투(`type: 'base-envelope'`, SHA-256 파생 AES-256-ECB/PKCS#7). `bytes`가 있는 경우(`null` 포함) 1–20971520 범위의 정수여야 하며 정수가 아니거나 숫자 타입이 아니거나 범위를 벗어나면 잘못된 설정입니다. 일반 이미지는 그대로 처리하고 나머지는 복호화 후 이미지 형식을 검증한 뒤 캐시합니다.
 
 ```js
 imageDecrypt: {

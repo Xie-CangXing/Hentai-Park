@@ -493,7 +493,10 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initialSearch))
     }
     var query by rememberSaveable { mutableStateOf(initialSearch) }
-    var needsFocus by rememberSaveable { mutableStateOf(dedicatedSearch) }
+    var needsFocus by rememberSaveable {
+        mutableStateOf(dedicatedSearch && initialSearch.isBlank() &&
+            JSONObject(initialFilters).length() == 0 && initialResults == null)
+    }
     var keywords by rememberSaveable { mutableStateOf(ArrayList(initialResults?.terms.orEmpty())) }
     var firstPage by remember { mutableStateOf(initialResults) }
     var board by rememberSaveable { mutableStateOf(false) }

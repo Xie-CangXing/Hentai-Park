@@ -1,6 +1,7 @@
 import { uuid } from './uuid.js';
 import { useEffect, useState } from 'react';
 import { confirmAction } from '@hentai-park/design-system';
+import type { SiteAccount } from './shared/source-account-sheet.js';
 import { request } from './api.js';
 import { pluginText, t } from './i18n.js';
 import { SourceLoginControls } from './source-login-controls.js';
@@ -17,44 +18,53 @@ type Setting = {
 
 const failure = (error: unknown) => (error instanceof Error ? error.message : t('操作未能完成。'));
 
-export function SourceManagement({ source, manifest, enabled }: { source: string; manifest: Row; enabled: boolean }) {
+export function SourceManagement({
+  source,
+  manifest,
+  enabled,
+  onOpenAccount,
+  account,
+  managedVersion,
+}: {
+  source: string;
+  manifest: Row;
+  enabled: boolean;
+  onOpenAccount?: () => void;
+  account: SiteAccount;
+  managedVersion: number;
+}) {
   const path = '/api/v1/sources/' + encodeURIComponent(source);
   const declarations = (Array.isArray(manifest.settings) ? (manifest.settings as Setting[]) : []).filter(
     (item) => !((manifest.account as Row | undefined)?.managedAccount === true && item.key === 'managedAccount'),
   );
-  const [settings, setSettings] = useState<Row>({});
+  const [saved, setSaved] = useState<Row>({});
+  const [draft, setDraft] = useState<Row>({});
+  const settings = { ...saved, ...draft };
+  const dirty = Object.keys(draft).length > 0;
   const [hasRequestHeaders, setHasRequestHeaders] = useState(false);
   const [version, setVersion] = useState(0);
-  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const [account, setAccount] = useState<Row>();
+  const [reload, setReload] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const hasSettings = declarations.length > 0;
 
-  const reload = async (signal?: AbortSignal) => {
-    if (declarations.length || (manifest.account as Row | undefined)?.managedAccount === true) {
-      const result = await request<{ settings: Row; version: number; hasRequestHeaders: boolean }>(path + '/settings', { signal });
-      if (!signal?.aborted) {
-        setHasRequestHeaders(result.hasRequestHeaders);
-        setSettings(result.settings);
-        setVersion(result.version);
-        setDirty(false);
-      }
-    }
-    if (enabled && manifest.account) {
-      const result = await request<Row>(path + '/account', { signal });
-      if (!signal?.aborted) {
-        setAccount(result.account && typeof result.account === 'object' && !Array.isArray(result.account) ? (result.account as Row) : result);
-      }
-    }
-  };
-
+  // A managed-account change also advances the settings version. Keep edited fields over the new snapshot.
   useEffect(() => {
+    if (!hasSettings) return;
     const abort = new AbortController();
-    void reload(abort.signal).catch((error) => {
-      if (!abort.signal.aborted) setNotice(failure(error));
-    });
+    setLoading(true);
+    void request<{ settings: Row; version: number; hasRequestHeaders: boolean }>(path + '/settings', { signal: abort.signal })
+      .then(result => {
+        if (abort.signal.aborted) return;
+        setHasRequestHeaders(result.hasRequestHeaders);
+        setSaved(result.settings);
+        setVersion(result.version);
+      })
+      .catch(error => { if (!abort.signal.aborted) setNotice(failure(error)); })
+      .finally(() => { if (!abort.signal.aborted) setLoading(false); });
     return () => abort.abort();
-  }, [source, enabled]);
+  }, [path, hasSettings, managedVersion, reload]);
 
   const save = async () => {
     setBusy(true);
@@ -64,30 +74,13 @@ export function SourceManagement({ source, manifest, enabled }: { source: string
         method: 'PATCH',
         body: JSON.stringify({ settings, version, requestKey: uuid() }),
       });
-      setSettings(result.settings);
+      setSaved(result.settings);
       setHasRequestHeaders(result.hasRequestHeaders);
       setVersion(result.version);
-      setDirty(false);
+      setDraft({});
       setNotice(t('站点设置已保存。'));
     } catch (error) {
       setNotice(failure(error) + t(' 当前草稿已保留，可重新读取后再保存。'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const operation = async (action: string, enableFlag = true) => {
-    setBusy(true);
-    try {
-      await request(path + '/' + action, {
-        method: 'POST',
-        body: JSON.stringify({ ...(action === 'managed' ? { confirmed: enableFlag, enabled: enableFlag } : {}), requestKey: uuid() }),
-      });
-      await reload();
-      setNotice(t('账号状态已更新。'));
-    } catch (error) {
-      await reload().catch(() => {});
-      setNotice(failure(error));
     } finally {
       setBusy(false);
     }
@@ -102,79 +95,21 @@ export function SourceManagement({ source, manifest, enabled }: { source: string
         verification
         onCompleted={() => setNotice(t('站点验证已完成，请返回内容页面重试。'))}
       /> : null}
-      {enabled && manifest.account ? (
-        <section className="settings-panel" aria-label={t('站点账号状态')}>
-          <h2>{t('账号状态')}</h2>
-          <p role="status">
-            {account?.loggedIn === true
-              ? t('已登录')
-              : account?.configured === true && account.verified === false
-                ? t('Cookie已保存，账号状态尚未验证')
-                : account
-                  ? t('未登录')
-                  : t('正在读取账号状态')}
-            {typeof account?.name === 'string' ? ' · ' + account.name : ''}
-          </p>
-          <div className="action-row">
-            <button className="chip" disabled={busy} onClick={() => void reload().catch((error) => setNotice(failure(error)))}>
-              {t('刷新账号状态')}
-            </button>
-            <button
-              className="chip"
-              disabled={busy}
-              onClick={async () => {
-                if (await confirmAction({ title: t('退出站点账号并清理会话') + '？', danger: true })) {
-                  void operation('logout');
-                }
-              }}
-            >
-              {t('退出站点账号并清理会话')}
-            </button>
-            {(manifest.account as Row).managedAccount === true ? (
-              <button
-                className="chip"
-                disabled={busy}
-                onClick={async () => {
-                  if (
-                    await confirmAction(
-                      t('确认向原站注册专用账号？凭据保存在本实例并用于自动重新登录；失败重试复用同一账号，已有手动账号不会被替换。'),
-                    )
-                  ) {
-                    void operation('managed');
-                  }
-                }}
-              >
-                {t(settings.managedAccount === true ? '重试专用账号' : '启用专用自动维护账号')}
-              </button>
-            ) : null}
-            {settings.managedAccount === true ? (
-              <button className="chip" disabled={busy} onClick={() => void operation('managed', false)}>
-                {t('关闭专用自动维护账号')}
-              </button>
-            ) : null}
-          </div>
-          {(manifest.account as Row).managedAccount === true ? (
-            <p>
-              {t(
-                settings.managedAccount === true
-                  ? '专用账号已启用；未就绪时请重试，已保存的凭据会被复用。'
-                  : '专用账号已关闭。关闭或退出不会删除已保存的专用凭据。',
-              )}
+      {enabled && manifest.account && onOpenAccount ? (
+        <section className="settings-panel source-account-summary-row" aria-label={t('站点账号状态')}>
+          <div>
+            <h2 style={{ margin: 0 }}>{t('账号状态')}</h2>
+            <p role="status" style={{ margin: '4px 0 0' }}>
+              {account.label}
             </p>
-          ) : null}
-          {typeof (manifest.account as Row).registerUrl === 'string' ? (
-            <a className="secondary-link" href={String((manifest.account as Row).registerUrl)} target="_blank" rel="noreferrer">
-              {t('前往原站注册自己的账号')}
-            </a>
-          ) : null}
-          {typeof (manifest.account as Row).loginUrl === 'string' ? (
-            <SourceLoginControls
-              source={source}
-              onCompleted={() => {
-                void reload().catch((error) => setNotice(failure(error)));
-              }}
-            />
-          ) : null}
+          </div>
+          <button
+            type="button"
+            className={account.loggedIn ? 'secondary-link' : 'primary-link'}
+            onClick={onOpenAccount}
+          >
+            {account.loggedIn ? t('管理账号') : t('站点登录')}
+          </button>
         </section>
       ) : null}
 
@@ -182,6 +117,7 @@ export function SourceManagement({ source, manifest, enabled }: { source: string
         <section className="settings-panel" aria-label={t('站点设置')}>
           <h2>{t('站点设置')}</h2>
           <form
+            inert={busy || loading}
             onSubmit={(event) => {
               event.preventDefault();
               void save();
@@ -191,8 +127,7 @@ export function SourceManagement({ source, manifest, enabled }: { source: string
               const options = item.values ?? item.options ?? [];
               const value = settings[item.key];
               const change = (next: unknown) => {
-                setSettings((current) => ({ ...current, [item.key]: next }));
-                setDirty(true);
+                setDraft(current => ({ ...current, [item.key]: next }));
               };
               if (item.type === 'multi') {
                 const selectedArr = Array.isArray(value) ? value.map((v) => JSON.stringify(v)) : [];
@@ -280,7 +215,9 @@ export function SourceManagement({ source, manifest, enabled }: { source: string
                 disabled={busy}
                 onClick={async () => {
                   if (!dirty || (await confirmAction(t('重新读取将丢弃此标签页尚未保存的站点设置，继续？')))) {
-                    void reload().catch((error) => setNotice(failure(error)));
+                    setDraft({});
+                    setNotice('');
+                    setReload(value => value + 1);
                   }
                 }}
               >

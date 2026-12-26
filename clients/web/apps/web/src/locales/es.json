@@ -2224,5 +2224,13 @@
   "显示已屏蔽内容": "Mostrar contenido bloqueado",
   "已显示屏蔽内容": "Contenido bloqueado visible",
   "已隐藏屏蔽内容": "Contenido bloqueado oculto",
-  "可更换关键词或资料来源": "Prueba con otra palabra clave o fuente de datos"
+  "可更换关键词或资料来源": "Prueba con otra palabra clave o fuente de datos",
+  "下载全部内容": "Descargar todo",
+  "已加入后台下载队列": "Añadido a la cola de descargas",
+  "已恢复后台下载": "Descarga reanudada",
+  "已离线": "Sin conexión",
+  "继续下载": "Reanudar descarga",
+  "离线资源已就绪": "Copia sin conexión lista",
+  "保存文件到本地": "Guardar archivo en el dispositivo",
+  "管理账号": "Gestionar cuenta"
 }

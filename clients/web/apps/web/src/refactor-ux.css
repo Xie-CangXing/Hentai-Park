@@ -2170,4 +2170,68 @@
       max-width: none;
     }
   }
+
+  /* Dedicated site login sheet & concise account summary row */
+  .source-account-summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+  }
+
+  .account-sheet-body {
+    display: grid;
+    gap: 14px;
+  }
+
+  .account-sheet-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--browse-border);
+  }
+
+  .account-sheet-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .account-sheet-manual {
+    padding-top: 12px;
+    border-top: 1px solid var(--browse-border);
+  }
+
+  .account-sheet-manual > summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .account-sheet-manual-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .account-sheet-manual-head p {
+    margin: 0;
+  }
+
+  .account-sheet-form {
+    display: grid;
+    gap: 12px;
+    margin-top: 10px;
+  }
+
+  .account-sheet-form label {
+    display: grid;
+    gap: 6px;
+  }
 }

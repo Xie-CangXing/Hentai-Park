@@ -63,6 +63,10 @@ const CODE_TO_MIME: Record<number, string> = {
   3: 'image/webp',
   4: 'image/gif',
 };
+const MISREPORTED_HLS_MIME = 'text/vnd.trolltech.linguist';
+function isMisreportedHlsMime(type: string) {
+  return type.split(';', 1)[0]!.trim().toLowerCase() === MISREPORTED_HLS_MIME;
+}
 
 export class MediaProxy {
   imageConcurrency = () => 16;
@@ -106,6 +110,7 @@ export class MediaProxy {
   private readonly sourceEpochs = new Map<string, number>();
   private readonly grants = new Map<string, MediaGrant>();
   private readonly resourceSets = new Map<string, Set<string>>();
+  private readonly transportSegments = new Map<string, Set<string>>();
   private readonly playlists = new Map<string, Set<string>>();
   private readonly resourceIds = new Map<string, Map<string, string>>();
   private readonly urlToResourceId = new Map<string, Map<string, string>>();
@@ -445,6 +450,7 @@ export class MediaProxy {
     this.resourceSets.delete(token);
     this.resourceIds.delete(token);
     this.urlToResourceId.delete(token);
+    this.transportSegments.delete(token);
     this.playlists.delete(token);
   }
 
@@ -845,7 +851,7 @@ export class MediaProxy {
             isKnownPlaylist ? 2_000_000 : 32 * 1024 * 1024,
             Boolean(resourceId && !isKnownPlaylist),
           );
-    const type = (decodedResponse.headers.get('content-type') ?? '').replace(
+    let type = (decodedResponse.headers.get('content-type') ?? '').replace(
       /^binary\/octet-stream\b/i,
       'application/octet-stream',
     );
@@ -857,8 +863,13 @@ export class MediaProxy {
         type,
       )
     ) {
-      await decodedResponse.body?.cancel();
-      throw Object.assign(new Error('media content type blocked'), { statusCode: 502 });
+      if (grant.playlist && resourceId && this.transportSegments.get(token)?.has(resourceId) && isMisreportedHlsMime(type)) {
+        // 仅兼容已确认的 CDN 误报 MIME（TS 文件被映射为 Qt 翻译类型），仅允许清单内的 .ts 分片。
+        type = 'application/octet-stream';
+      } else {
+        await decodedResponse.body?.cancel();
+        throw Object.assign(new Error('media content type blocked'), { statusCode: 502 });
+      }
     }
     const outHeaders = new Headers(decodedResponse.headers);
     if (type) outHeaders.set('content-type', type);
@@ -894,7 +905,9 @@ export class MediaProxy {
       const reverse = this.urlToResourceId.get(token)!;
       const resSet = this.resourceSets.get(token)!;
 
-      const authorize = async (uri: string, childPlaylist = false) => {
+      const segments = this.transportSegments.get(token) ?? new Set<string>();
+      if (grant.playlist) this.transportSegments.set(token, segments);
+      const authorize = async (uri: string, childPlaylist = false, segment = false) => {
         const url = (
           await this.validate(new URL(uri, playlistBase).toString(), grant.scope === 'session' ? undefined : grant.domains)
         ).toString();
@@ -916,6 +929,7 @@ export class MediaProxy {
               const evictedId = reverse.get(evictedUrl);
               if (evictedId) {
                 reverse.delete(evictedUrl);
+                segments.delete(evictedId);
                 ids.delete(evictedId);
               }
             }
@@ -930,6 +944,7 @@ export class MediaProxy {
             grant.resources.push(url);
           }
         }
+        if (segment && /\.ts$/i.test(new URL(url).pathname)) segments.add(id);
         return `/api/v1/media/${token}?resource=${id}`;
       };
 
@@ -951,7 +966,7 @@ export class MediaProxy {
           }
           lines.push(rewritten);
         } else {
-          lines.push(await authorize(line.trim(), nextPlaylist));
+          lines.push(await authorize(line.trim(), nextPlaylist, !nextPlaylist));
           nextPlaylist = false;
         }
       }

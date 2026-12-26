@@ -277,7 +277,7 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 
 - 封面与图片地址只要求是公网 HTTPS（拒绝 IP、端口、用户信息、localhost 与 `.local`）。CDN 会更换主机，插件不要按图片主机名过滤封面，也不要因为封面缺失或无效丢弃作品，返回 `cover: ''` 即可；作品 ID 与详情链接仍按站点 `domains` 严格校验。为兼容旧版应用，可用 `Park.url.parse(url.href, base, [url.hostname])` 校验任意公网 HTTPS 地址（先用 `new URL()` 规范化，保留空格等需编码的字符）。
 - `imageNetwork: { mode: 'browser', origin, domains }`：图片域（含子域）独立于站点 Cookie 权限，`origin` 可属于站点域或图片域。使用 HTTPS 443 和允许的请求头，当 origin 属于站点声明域时，同源图片复用浏览器站点会话，跨域请求不携带凭据；外部图片域和视频请求始终省略凭据，允许授权图片域之间的重定向。保留单图 20 MiB 上限、解密、格式检查、解码和站点分区缓存；未声明时使用原生图片传输。 浏览器重定向的平台限制见“媒体权限”。声明后应用仍先尝试原生请求，失败（含返回非图片内容）再走浏览器，并在本次运行内按站点与主机记住可用方式；不在 `domains` 内的图片主机直接使用原生请求，因此浏览器来源页或图片主机变化不会让全部封面失效。
-- **加密图片**：声明 `imageDecrypt`，框架在格式检查和缓存之前解密，解密策略参与缓存身份，失败结果不缓存。当前支持三种方式：固定 UTF-8 `key`/`iv` 的 AES-CBC（严格 PKCS#7 填充）、Base64 文本逐字节循环 XOR（`type: 'xor'`，UTF-8 `key` 1–256 字节），以及 `base:<key>:<mime>:<urlsafe-base64-ct>` 文本信封（`type: 'base-envelope'`，以 `SHA-256(<key>)` 作 AES-256-ECB/PKCS#7 密钥，明文按内容格式嗅探）。框架按内容格式区分明文图片与密文，不声明图片 CDN 名单。
+- **加密图片**：声明 `imageDecrypt`，框架在格式检查和缓存之前解密，解密策略参与缓存身份，失败结果不缓存。当前支持三种方式：固定 UTF-8 `key`/`iv` 的 AES-CBC（严格 PKCS#7 填充）、循环 XOR（`type: 'xor'`，UTF-8 `key` 1–256 字节；省略 `bytes` 时对 Base64 文本整段循环异或，出现 `bytes` 时对原始二进制前 N 字节循环异或），以及 `base:<key>:<mime>:<urlsafe-base64-ct>` 文本信封（`type: 'base-envelope'`，以 `SHA-256(<key>)` 作 AES-256-ECB/PKCS#7 密钥，明文按内容格式嗅探）。`bytes` 出现时（包括 `null`）必须是 1–20971520 的整数，非整数、非数字类型或越界视为无效配置。框架按内容格式区分明文图片与密文，不声明图片 CDN 名单。
 
 ```js
 imageDecrypt: {
@@ -287,6 +287,8 @@ imageDecrypt: {
 },
 // 或
 imageDecrypt: { type: 'xor', key: 'site-key' },
+// 或（原始二进制仅异或前 N 字节）
+imageDecrypt: { type: 'xor', key: 'site-key', bytes: 100 },
 // 或
 imageDecrypt: { type: 'base-envelope' },
 ```
