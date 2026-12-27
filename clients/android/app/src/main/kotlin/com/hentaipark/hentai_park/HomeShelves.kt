@@ -38,6 +38,7 @@ internal class HomeShelves {
     var catalog by mutableStateOf<List<JSONObject>?>(null)
     var failed by mutableStateOf(false)
     var revision by mutableIntStateOf(0)
+    var refreshAfter = 0L
     val previews = mutableStateMapOf<String,HomeFeed>()
     var showBlocked by mutableStateOf(false)
     var translation by mutableStateOf(PageTranslation.Default)
@@ -366,7 +367,7 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
     val context = LocalContext.current
     val session = remember(home, id, arguments, home.revision) {
         home.previews[id]?.takeIf { it.arguments == arguments }
-            ?: HomeFeed(arguments, store.takeUnless { prefs.incognito }).also { home.previews[id] = it }
+            ?: HomeFeed(arguments, store.takeUnless { prefs.incognito }, home.refreshAfter).also { home.previews[id] = it }
     }
     val position = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -391,19 +392,21 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
             val layout = position.layoutInfo
             val last = layout.visibleItemsInfo.lastOrNull()
             val shown = filtered.visible
-            val nearEnd = filtered.count == session.items.size && (shown.isEmpty() || (last != null &&
+            val nearEnd = (!session.deferredRefresh || shown.isEmpty() || position.canScrollBackward) &&
+                filtered.count == session.items.size && (shown.isEmpty() || (last != null &&
                 last.index >= shown.lastIndex && last.offset + last.size - layout.viewportEndOffset < layout.viewportSize.width / 2))
             // A whole page can be hidden by filters. Count raw progress so the
             // bounded fill below can still advance to the next visible page.
             Triple(position.firstVisibleItemIndex, filtered.count, nearEnd)
         }.collect { (index,_,nearEnd) ->
             if (index != first) { first=index; fills=0 }
-            // Refresh a restored snapshot once, independently of tail pagination.
+            // Restore once. The session decides whether this snapshot needs a network refresh.
             if (!refreshRequested && session.needsRefresh && !session.loading) {
                 refreshRequested = true
                 load()
                 return@collect
             }
+            // 纵向滚动重新挂载首屏时不重新请求；横向到尾部再取得实时分页游标。
             if (nearEnd && fills < 3) { fills++; load() }
         }
     }

@@ -241,6 +241,8 @@ searchCommonFilters: { pages: { range: ['min', 'max'] } },
 
 `filterOptions(request)` 返回候选数组。请求含 `scope: 'feed' | 'search'`、`filter`、`values`；浏览另传 `feed`，搜索可传 `keyword`。`values` 只包含声明的直接上级，不传账号、设置或其他筛选项。上级未选择或为空时不加载子项。
 
+频道可用 `feeds[].directory` 声明已有分类目录。例如 `{option: "category", mode: "page"}` 中的 `option` 必须引用同一频道的 `select` 或 `multi` 字段。`page` 先打开目录，选择后再加载作品。`shortcut` 在正常作品列表旁提供目录入口。依赖、候选和原始值沿用 `options` 与 `filterOptions`。不改变搜索、榜单或权限。未声明时和旧客户端继续使用原筛选。
+
 搜索候选依赖关键词时声明 `keywordDependent: true`；关键词变化会重置该项及其后代，其他筛选保持选择。`values` 的上级值只能是字符串、数值或布尔值，不能是多选数组。远端候选名称不作为固定界面文案翻译，可使用应用的内容与标签翻译功能。
 
 候选最多 500 项，每项为 `{value, label, color?}`；value 为唯一字符串或有限数字，label 为非空、无控制字符且不超过 256 字符的原站名称，color 为六位十六进制颜色。大型目录应分组后级联加载，不静默截断。原站候选名称不自动翻译。

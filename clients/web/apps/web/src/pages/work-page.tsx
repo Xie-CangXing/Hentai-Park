@@ -15,6 +15,7 @@ import { CoverImage } from '../cover-image.js';
 import { MetadataCodeSearch } from '../ranking-search.js';
 import { GameResources, TavernSourcePanel } from '../extended-pages.js';
 import { t } from '../i18n.js';
+import { DiscoveryTitle, isRemoteSource } from '../discovery-translation.js';
 import { TranslateText } from '../language-tools.js';
 import { useBackDismissable } from '../native.js';
 import { StateView, errorMessage, useAsync, useServerVersion } from '../page-ui.js';
@@ -140,7 +141,7 @@ export function WorkPage({
 
   const work = state.data?.[0];
   const chapters = [...(state.data?.[1]?.items ?? []), ...extra];
-  const voiceFilter = useResultFilters(JSON.stringify([source, id]), Boolean(work?.voiceRoot), false);
+  const voiceFilter = useResultFilters(JSON.stringify([source, id]), Boolean(work?.voiceRoot), false, false, true);
   const visibleChapters = voiceFilter.directory(chapters, work?.voiceLanguageStatus);
   const requested = requestedChapter ? chapters.find(row => row.chapterId === requestedChapter) : undefined;
   const confirmed = Boolean(work && work.source === source && work.workId === id && !state.refreshing && !state.error);
@@ -280,7 +281,7 @@ export function WorkPage({
               {chapters.map((chapter) => (
                 <li key={chapter.chapterId}>
                   <a href={chapterHref(chapter)} onClick={(event) => openChapter(event, chapter)}>
-                    {chapter.title}
+                    {!chapter.nodeType && chapter.title !== chapter.chapterId ? <DiscoveryTitle source={source} text={chapter.title} /> : chapter.title}
                   </a>
                 </li>
               ))}
@@ -372,7 +373,7 @@ export function WorkPage({
               </div>
 
               <div className="work-overview-content">
-                <WorkHeading title={work.title} subtitle={typeof work.subtitle === 'string' ? work.subtitle : undefined}>
+                <WorkHeading source={source} title={work.title} subtitle={typeof work.subtitle === 'string' ? work.subtitle : undefined}>
                   <p className="chapter-state" style={{ overflowWrap: 'anywhere' }}>
                     {t('来源：')}
                     <a
@@ -462,7 +463,7 @@ export function WorkPage({
                 <details className="detail-summary" open>
                   <summary>{t('简介')}</summary>
                   <p className="lead">{work.summary}</p>
-                  <TranslateText text={work.summary} />
+                  {isRemoteSource(source) && <TranslateText text={work.summary} />}
                 </details>
               ) : null}
 
@@ -511,7 +512,7 @@ export function WorkPage({
                           href={chapterHref(chapter)}
                           onClick={(event) => openChapter(event, chapter)}
                         >
-                          <span>{chapter.title}</span>
+                          <span>{!chapter.nodeType && chapter.title !== chapter.chapterId ? <DiscoveryTitle source={source} text={chapter.title} /> : chapter.title}</span>
                           <span className="chapter-state">
                             {t(
                               (
@@ -534,7 +535,7 @@ export function WorkPage({
                         </a>
                       ) : (
                         <span>
-                          {chapter.title}
+                          {!chapter.nodeType && chapter.title !== chapter.chapterId ? <DiscoveryTitle source={source} text={chapter.title} /> : chapter.title}
                           <small className="chapter-state">{t('当前来源能力不支持站内阅读或播放')}</small>
                         </span>
                       )

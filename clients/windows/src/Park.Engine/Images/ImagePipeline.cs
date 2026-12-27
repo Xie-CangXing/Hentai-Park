@@ -28,6 +28,7 @@ public sealed class ImagePipeline
     public Func<SourceManifest, Uri, IReadOnlyDictionary<string, string>, CancellationToken, Task<byte[]>>? BrowserImage { get; set; }
     private readonly SemaphoreSlim _disk = new(1, 1);
     private long _generation;
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _pendingImages = new();
 
     public ImagePipeline(ParkHttpService http, Func<SourceManifest, CancellationToken, Task<SourceManifest>> imageManifest)
     {
@@ -191,6 +192,29 @@ public sealed class ImagePipeline
         var cacheHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(cacheIdentity)));
         var cacheFile = Path.Combine(AppPaths.CacheDir, "images", partition, $"{cacheHash}.img");
 
+        // A concurrent list/detail read waits for the writer, then checks the
+        // same file. Each caller keeps its own cancellation and retry policy.
+        var writer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        while (true)
+        {
+            var current = _pendingImages.GetOrAdd(cacheFile, writer);
+            if (ReferenceEquals(current, writer)) break;
+            await current.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+        try
+        {
+            return await ReadOrLoadAsync(cacheFile, load, ct, refresh).ConfigureAwait(false);
+        }
+        finally
+        {
+            _pendingImages.TryRemove(cacheFile, out _);
+            writer.TrySetResult();
+        }
+    }
+
+    private async Task<byte[]> ReadOrLoadAsync(string cacheFile, Func<Task<byte[]>> load,
+        CancellationToken ct, bool refresh)
+    {
         long generation;
         await _disk.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -198,10 +222,22 @@ public sealed class ImagePipeline
             generation = _generation;
             if (!refresh && File.Exists(cacheFile))
             {
-                var cached = await File.ReadAllBytesAsync(cacheFile, ct).ConfigureAwait(false);
-                if (IsSupportedImageMagic(cached)) return cached;
-                try { File.Delete(cacheFile); } catch (IOException) { }
+                var file = new FileInfo(cacheFile);
+                if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    if (file.Length is > 0 and <= MaxImageBytes)
+                    {
+                        var cached = await File.ReadAllBytesAsync(cacheFile, ct).ConfigureAwait(false);
+                        if (IsSupportedImageMagic(cached)) return cached;
+                    }
+                    file.Delete();
+                }
             }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // A removed or unreadable cache entry is a miss, not a failed network load.
+            generation = _generation;
         }
         finally { _disk.Release(); }
 

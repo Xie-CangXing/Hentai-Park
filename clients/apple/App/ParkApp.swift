@@ -276,6 +276,23 @@ struct ParkApp: App {
     }
 }
 
+@MainActor private struct BrowserProgressBanner: View {
+    @ObservedObject private var progress = SiteBrowserProgress.shared
+    let tr: (String) -> String
+
+    var body: some View {
+        if let label = progress.label {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(tr(label)).font(.callout)
+            }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.bottom, 80).allowsHitTesting(false)
+        }
+    }
+}
+
 @MainActor private struct ProtectedWindow: View {
     @ObservedObject var access: LibraryAccess
     @EnvironmentObject private var downloads: DownloadQueue
@@ -319,6 +336,7 @@ struct ParkApp: App {
                     let hide = (inactive && (settings.secureScreen == true || settings.appLock == true))
                         || (captured && (settings.secureScreen == true || settings.appLock == true))
                     LibraryWindow(access: access, group: $group, destination: $destination)
+                        .overlay(alignment: .bottom) { BrowserProgressBanner(tr: access.tr) }
                         .environment(\.blurCovers, settings.blurCovers == true)
                         .environment(\.autoTranslateContent, settings.autoTranslateContent == true)
                         .environment(\.dataSavingMode, settings.savingMode)
@@ -881,7 +899,7 @@ private enum LibraryDestination {
             let damaged = index == 2 && (downloadSelection.status == nil || downloadSelection.status == 4)
                 ? rows.filter(\.invalidDownload) : []
             VStack(alignment: .leading, spacing: 0) {
-                if index == 1 {
+                if index == 1 && !shelf.selecting {
                     HStack(spacing: 12) {
                         VStack(spacing: 4) {
                             Text(access.tr("收藏")).font(.title2.bold())
@@ -895,6 +913,7 @@ private enum LibraryDestination {
                             Image(systemName: "play.square.stack")
                         }
                         .buttonStyle(ParkGlassPillButtonStyle())
+                        .accessibilityLabel(access.tr("播放列表"))
                         .accessibilityIdentifier("saved-author-playlists")
                         Menu {
                             Button { destination = .subscriptions } label: { Label(access.tr("订阅更新"), systemImage: "bell") }
@@ -902,11 +921,19 @@ private enum LibraryDestination {
                         } label: {
                             Image(systemName: "ellipsis")
                         }.buttonStyle(ParkGlassPillButtonStyle())
+                            .accessibilityLabel(access.tr("更多"))
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
                     .padding(.bottom, 8)
-                } else if let session = model.session {
+                }
+                if index == 1, let session = model.session {
+                    ShelfControls(options: shelf, session: session, visible: filtered,
+                        sources: Array(Set(rows.filter(\.favorite).map(\.source))).sorted(),
+                        incognito: access.privacy?.incognito == true, tr: access.tr,
+                        locale: access.locale)
+                        .padding(.vertical, ParkGap.s)
+                } else if index == 2, let session = model.session {
                     DownloadControls(selection: downloadSelection, works: filtered, allWorks: rows,
                                      untypedSources: Set(rows.filter { $0.downloaded && !$0.invalidDownload && $0.itemKind == nil }.map(\.source)),
                                      session: session, tr: access.tr, incognito: access.privacy?.incognito == true, showExports: { showingComicExports = true },
@@ -942,17 +969,6 @@ private enum LibraryDestination {
                         Text(access.tr("下载失败"))
                         Button(access.tr("重试")) { downloads.refresh(); retry += 1 }
                     }
-                    if index == 1 {
-                        if let session = model.session, let library = InstalledSources.library {
-                            SiteFavoritesEntry(session: session, library: library, locale: access.locale,
-                                incognito: access.privacy?.incognito == true, tr: access.tr)
-                        }
-                        if let session = model.session {
-                            ShelfControls(options: shelf, session: session, visible: filtered,
-                                sources: Array(Set(rows.filter(\.favorite).map(\.source))).sorted(),
-                                incognito: access.privacy?.incognito == true, tr: access.tr, manageCategories: { destination = .categories })
-                        }
-                    }
                     Section {
                         if index == 2, let session = model.session {
                             GameQueueRows(session: session, media: downloadSelection.kind, status: downloadSelection.status,
@@ -969,8 +985,9 @@ private enum LibraryDestination {
                             )
                             .listRowBackground(Color.clear)
                         } else if index == 1, let session = model.session {
-                            ShelfWorkGrid(options: shelf, works: filtered, session: session, tr: access.tr,
+                            ShelfWorkGrid(options: shelf, works: filtered, session: session, locale: access.locale, tr: access.tr,
                                 details: showDetails, open: open)
+                                .disabled(shelf.editingSelection)
                         } else if index == 2, let session = model.session {
                             if downloadMode == "grid" {
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 220 : 145), alignment: .topLeading)], alignment: .leading, spacing: 16) {
@@ -1001,9 +1018,22 @@ private enum LibraryDestination {
                     Button {
                         if selected { downloadSelection.selected.remove(work.libraryID) } else { downloadSelection.selected.insert(work.libraryID) }
                     } label: {
-                        Label(work.title, systemImage: selected ? "checkmark.circle.fill" : "circle")
-                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.accessibilityLabel(Text(work.title)).accessibilityAddTraits(selected ? [.isSelected] : [])
+                        let cover = DownloadArtwork(session: session, work: work)
+                            .frame(width: grid ? nil : 52, height: grid ? 114 : 62)
+                            .frame(maxWidth: grid ? .infinity : nil)
+                            .overlay(alignment: .topLeading) { ParkCoverSelection(selected: selected).padding(4) }
+                        let name = VStack(alignment: .leading, spacing: 4) {
+                            LibraryTitle(work: work, session: session, locale: access.locale)
+                                .font(.subheadline.weight(.medium)).lineLimit(textSize.isAccessibilityCategory ? nil : 3)
+                            Text(work.source).font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        if grid { VStack(alignment: .leading) { cover; name } }
+                        else { HStack(spacing: 10) { cover; name } }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(work.pendingDeletion != nil || downloadSelection.busy)
+                    .accessibilityLabel(Text(work.title + " · " + work.source))
+                    .accessibilityAddTraits(selected ? [.isSelected] : [])
                 } else {
                     let cover = Button {
                         followDownloadAction(coverAction, work: work)
@@ -1014,7 +1044,7 @@ private enum LibraryDestination {
                     }.buttonStyle(.borderless).disabled(coverAction == .unavailable)
                         .accessibilityLabel(Text(access.tr(grid ? "继续阅读" : "作品详情") + " " + work.title))
                         .accessibilityIdentifier("download-cover:" + work.source + ":" + work.workId)
-                    let name = Text(work.title).font(.subheadline.weight(.medium))
+                    let name = LibraryTitle(work: work, session: session, locale: access.locale).font(.subheadline.weight(.medium))
                         .multilineTextAlignment(.leading).lineLimit(textSize.isAccessibilityCategory ? nil : 3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     let title = Group {
@@ -2472,6 +2502,8 @@ private struct HomeShelfViewport: ViewModifier {
     @State private var pageNumber = 1
     @State private var appendRevision = 0
     @State private var showingSnapshot = false
+    @State private var completedAppend = -1
+    @State private var lastSuccess: Date?
     @State private var loadedScope: String?
     @State private var seenIDs = Set<String>()
     @State private var emptyPages = 0
@@ -2544,22 +2576,29 @@ private struct HomeShelfViewport: ViewModifier {
                 }
             }
         }.task(id: "\(revision)/\(retry)/\(appendRevision)/\(incognito)/\(locale)/\(site.entryFeed?.key ?? "")") {
-            let identity = "\(site.key)|\(site.entryFeed?.key ?? "")|\(locale)"
+            let partition: String? = incognito ? nil : (try? await session.previewPartition(library, source: site.key))
+            guard !Task.isCancelled else { return }
+            let identity = "\(site.key)|\(site.entryFeed?.key ?? "")|\(locale)|\(partition ?? "")"
             let scope = "\(identity)|\(incognito)|\(revision)"
-            let append = appendRevision > 0 && loadedScope == scope
-            if incognito {
+            if partition != nil, loadedScope == scope, !manualRetry, !failed,
+               completedAppend == appendRevision, let lastSuccess,
+               (0...900).contains(Date().timeIntervalSince(lastSuccess)) { return }
+            let append = appendRevision > 0 && appendRevision != completedAppend && loadedScope == scope && !manualRetry
+            if partition == nil {
                 await HomePreviewCache.shared.clear(site: site.key)
                 guard !Task.isCancelled else { return }
             }
             if append {
-                guard hasNext, !loadingMore else { return }
+                guard hasNext else { return }
                 loadingMore = true
             } else {
                 failed = false
                 loading = true
                 loadingMore = false
                 // Cached rows are placeholders, not a previous page of the new response.
-                if incognito {
+                completedAppend = -1
+                lastSuccess = nil
+                if partition == nil {
                     works = []
                 } else {
                     let preview = await HomePreviewCache.shared.load(site: site.key, identity: identity)
@@ -2586,6 +2625,7 @@ private struct HomeShelfViewport: ViewModifier {
                 func fetch(_ ticket: ManualRead?) async throws -> SiteWorkPage {
                     try await session.sitePage(library, site: site, keyword: "", page: append ? pageNumber + 1 : 1, cursor: append ? cursor : nil, confirmation: ticket)
                 }
+                if !manualRetry && !append { try await Task.sleep(nanoseconds: 250_000_000) }
                 // Automatic previews should not open verification sheets while scrolling.
                 let page: SiteWorkPage
                 if manualRetry {
@@ -2618,14 +2658,22 @@ private struct HomeShelfViewport: ViewModifier {
                     paused = emptyPages >= 3
                     cursor = page.cursor
                     hasNext = page.hasNext && !paused
-                    if !incognito, !works.isEmpty {
+                    completedAppend = appendRevision
+                    lastSuccess = Date()
+                    if partition != nil, !works.isEmpty {
                         await HomePreviewCache.shared.save(works: Array(works.prefix(40)), site: site.key, identity: identity)
                     }
                 }
             } catch {
                 if !Task.isCancelled {
-                    // A safe snapshot remains readable while the refresh can be retried.
                     failed = true
+                    switch error {
+                    case SourceFailure.LoginRequired, SourceFailure.AccessDenied:
+                        works = []
+                        hasNext = false
+                        await HomePreviewCache.shared.clear(site: site.key)
+                    default: break
+                    }
                 }
             }
         }.siteConfirmation(prompt, tr: tr)
@@ -2846,7 +2894,7 @@ private struct MissingRestoredSite:Identifiable {
                                 change { try await session.updateBackupInterval(value) }
                             })) {
                                 ForEach([0, 12, 24, 72, 168], id: \.self) { value in
-                                    Text(tr([0:"关闭", 12:"每 12 小时", 24:"每天", 72:"每 3 天", 168:"每周"][value]!)).tag(value)
+                                    Text(tr([0:"关", 12:"每 12 小时", 24:"每天", 72:"每 3 天", 168:"每周"][value]!)).tag(value)
                                 }
                             }.pickerStyle(.menu)
                             Picker(tr("保留份数"), selection: Binding(get: { copies }, set: { value in
@@ -3051,6 +3099,7 @@ private extension Notification.Name {
                 Button(tr(home ? "主页数据缓存" : "媒体缓存")) {
                     perform {
                         try await session.clearCache(home: home)
+                        if home { await HomePreviewCache.shared.clearAll() }
                         return tr("缓存已清除")
                     }
                 }
@@ -3280,7 +3329,7 @@ private struct AppleSettingsForm<Content: View>: View {
                         set: { (mode: DataSavingMode) in
                             Task { await access.updatePreference("dataSavingMode", json: "\"\(mode.rawValue)\"") }
                         })) {
-                        Text(access.tr("关闭")).tag(DataSavingMode.off)
+                        Text(access.tr("关")).tag(DataSavingMode.off)
                         Text(access.tr("普通省流")).tag(DataSavingMode.standard)
                         Text(access.tr("超级省流")).tag(DataSavingMode.searchOnly)
                     }.pickerStyle(.menu).disabled(access.busy)

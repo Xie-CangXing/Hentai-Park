@@ -11,7 +11,8 @@ import { CoverImage } from '../cover-image.js';
 import { t } from '../i18n.js';
 import { ImageReaderLayout } from '../image-reader-layout.js';
 import { cropComicMargins, restoreImage } from '../image-transform.js';
-import { SelectedTextTranslation, TranslateText } from '../language-tools.js';
+import { DiscoveryTitle } from '../discovery-translation.js';
+import { SelectedTextTranslation, TranslateText, TranslatedTag } from '../language-tools.js';
 import { LiveChat } from '../live-chat.js';
 import { loadHls, playerModuleError } from '../load-hls.js';
 import { useMediaGrant } from '../media-grant.js';
@@ -439,7 +440,7 @@ function ArticleContent({
 
   return (
     <article className="article-reader" aria-label={t('文章正文')}>
-      <h1>{reader.workTitle}</h1>
+      <h1>{visible && reader.workTitle ? <DiscoveryTitle source={reader.source} text={reader.workTitle} /> : reader.workTitle}</h1>
       {blocks.map((block, index) => (
         <div
           key={index}
@@ -450,7 +451,7 @@ function ArticleContent({
           }}
         >
           {block.type === 'text' ? (
-            <p className="article-text">{block.text}</p>
+            <p className="article-text">{visible && block.text ? <DiscoveryTitle source={reader.source} text={block.text} /> : block.text}</p>
           ) : block.type === 'image' ? (
             <button
               className="article-media-open"
@@ -507,7 +508,7 @@ function ArticleContent({
           const href = '/source/' + encodeURIComponent(reader.source) + '?link=' + encodeURIComponent(tag.url);
           return (
             <a className="chip" key={tag.url} href={href} onClick={(event) => navigateClick(event, navigate, href)}>
-              {tag.name}
+              {visible ? <TranslatedTag source={reader.source} label={tag.name} /> : tag.name}
             </a>
           );
         })}
@@ -853,7 +854,7 @@ export function ReaderContent({
         </MediaSurface>
 
         <div className="media-caption" hidden={audio}>
-          <h1>{reader.workTitle || (audio ? t('音声播放器') : t('视频播放器'))}</h1>
+          <h1>{reader.workTitle ? <DiscoveryTitle source={reader.source} text={reader.workTitle} /> : (audio ? t('音声播放器') : t('视频播放器'))}</h1>
           {reader.title && reader.title.trim() !== reader.workTitle?.trim() ? <p>{reader.title}</p> : null}
         </div>
         {!embedded && navigate && !reader.webPlayer && reader.category !== 'live' ? (

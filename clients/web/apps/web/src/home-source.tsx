@@ -47,11 +47,15 @@ export function HomeSource({ source, visible, directory, hiddenWorks = false, sa
   useEffect(() => {
     const element = root.current;
     if (!element || !visible || !canLoad || !foreground) { setActivated(false); return; }
+    // Ignore shelves flashed past while scrolling and brief viewport exits.
+    let timer: number | undefined;
     const observer = new IntersectionObserver(entries => {
-      setActivated(entries.some(entry => entry.isIntersecting));
+      const shown = entries.at(-1)?.isIntersecting === true;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setActivated(shown), shown ? 250 : 600);
     });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => { window.clearTimeout(timer); observer.disconnect(); };
   }, [visible, canLoad, foreground]);
 
   useEffect(() => {

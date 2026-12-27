@@ -480,7 +480,8 @@ public actor ProgressSession {
     public func clearCache(home: Bool) async throws {
         let cache = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
                                                appropriateFor: nil, create: true)
-        try await run { store, _ in try store.clearStorageCache(cacheDirectory: cache.path, home: home) }
+        let managed = SourceLibrary.persistentCache ?? cache
+        try await run { store, _ in try store.clearStorageCache(cacheDirectory: managed.path, home: home) }
     }
 
     public func deleteReadDownloads() async throws -> UInt64 {

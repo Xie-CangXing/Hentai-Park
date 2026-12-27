@@ -192,6 +192,8 @@ Android 瀏覽器請求會套用支援的站點自訂請求標頭，並拒絕自
 
 `filterOptions(request)` 回傳候選陣列。請求含 `scope: 'feed' | 'search'`、`filter`、`values`；瀏覽另傳 `feed`，搜尋可傳 `keyword`。`values` 只包含宣告的直接上級，不傳帳號、設定或其他篩選項。上級未選擇或為空時不載入子項。
 
+頻道可用 `feeds[].directory` 宣告現有分類目錄。例如 `{option: "category", mode: "page"}` 中的 `option` 必須參照同一頻道的 `select` 或 `multi` 欄位。`page` 先開啟目錄，選擇後再載入作品。`shortcut` 在一般作品清單旁提供目錄入口。相依關係、候選和原始值沿用 `options` 與 `filterOptions`。搜尋、排行榜及權限不變。未宣告時及舊版用戶端沿用原篩選。
+
 搜尋候選依賴關鍵字時宣告 `keywordDependent: true`；關鍵字變化會重設該項及其後代，其他篩選保持選擇。`values` 的上級值只能是字串、數值或布林值，不能是多選陣列。遠端候選名稱不作為固定介面文案翻譯，可使用應用的內容與標籤翻譯功能。
 
 候選最多 500 項，每項為 `{value, label, color?}`；value 為唯一字串或有限數字，label 為非空、無控制字元且不超過 256 字元的原站名稱，color 為六位十六進位顏色。大型目錄應分組後級聯載入，不靜默截斷。原站候選名稱不自動翻譯。

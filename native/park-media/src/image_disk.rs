@@ -55,18 +55,25 @@ pub fn cache_bytes(cache: &Path, home: bool, clear: bool) -> std::io::Result<u64
             GENERATION.fetch_add(1, Ordering::SeqCst);
         }
     }
+    let mut pending = Vec::new();
+    // The Linux shelf stores its own bounded previews beside the shared cache.
+    #[cfg(target_os = "linux")]
+    if home {
+        pending.push(cache.join("home-snapshots"));
+    }
     match fs::symlink_metadata(&root) {
-        Ok(meta) if meta.is_dir() => (),
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
+        Ok(meta) if meta.is_dir() => {
+            let names: &[&str] = if home {
+                &["home_metadata"]
+            } else {
+                &["img", "subscription_media"]
+            };
+            pending.extend(names.iter().map(|name| root.join(name)));
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
         Ok(_) => return Err(Error::new(ErrorKind::InvalidData, "cache_root")),
         Err(e) => return Err(e),
     }
-    let names: &[&str] = if home {
-        &["home_metadata"]
-    } else {
-        &["img", "subscription_media"]
-    };
-    let mut pending: Vec<_> = names.iter().map(|name| root.join(name)).collect();
     let mut bytes = 0u64;
     while let Some(path) = pending.pop() {
         let meta = match fs::symlink_metadata(&path) {
@@ -165,12 +172,25 @@ impl ImageCacheEntry {
         if token.is_cancelled() {
             return Err(Error::Cancelled);
         }
+        if self.limit == 0 {
+            return Ok(None);
+        }
         // Writers always replace the file. The handle pins the old contents
         // even if a concurrent eviction unlinks this path during the copy.
         let Some(path) = self.path(false) else {
             return Ok(None);
         };
-        let Ok(file) = fs::File::open(&path) else {
+        // On Windows a read-only handle cannot update the last-write time.
+        // Read-only files remain usable even when the touch is unavailable.
+        #[cfg(windows)]
+        let opened = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .or_else(|_| fs::File::open(&path));
+        #[cfg(not(windows))]
+        let opened = fs::File::open(&path);
+        let Ok(file) = opened else {
             return Ok(None);
         };
         if !file
@@ -190,13 +210,22 @@ impl ImageCacheEntry {
             return Ok(None);
         }
         let mut snapshot = tempfile::NamedTempFile::new_in(cache).map_err(|_| Error::Storage)?;
-        std::io::copy(&mut file.take(MAX_IMAGE + 1), &mut snapshot).map_err(|_| Error::Storage)?;
+        std::io::copy(&mut (&file).take(MAX_IMAGE + 1), &mut snapshot).map_err(|_| Error::Storage)?;
         if token.is_cancelled() {
             return Err(Error::Cancelled);
         }
         let fingerprint = checksum(snapshot.path())?;
         match prepare(PageFile::Temporary(snapshot), 0, false, cache, token) {
-            Ok(asset) => Ok(Some(asset)),
+            Ok(asset) => {
+                // Eviction uses mtime. Touch the pinned file, never a replacement
+                // written during validation. Limit metadata writes on hot covers.
+                if file.metadata().and_then(|m| m.modified()).is_ok_and(|stamp| {
+                    stamp.elapsed().is_ok_and(|age| age >= Duration::from_secs(3600))
+                }) {
+                    let _ = file.set_modified(SystemTime::now());
+                }
+                Ok(Some(asset))
+            }
             Err(Error::Cancelled) => Err(Error::Cancelled),
             Err(_) => {
                 self.remove_if(&fingerprint);

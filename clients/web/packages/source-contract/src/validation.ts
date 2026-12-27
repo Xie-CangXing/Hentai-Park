@@ -528,6 +528,15 @@ export function validateManifest(input: unknown): asserts input is PluginManifes
       if (feedKeys.has(feed.key)) fail('feeds has duplicate keys');
       feedKeys.add(feed.key);
       if (feed.options !== undefined) validateSettingList(feed.options, `feeds[${index}].options`);
+      if (feed.directory !== undefined) {
+        const directory = feed.directory;
+        const label = `feeds[${index}].directory`;
+        object(directory, label, 2);
+        string(directory.option, label + '.option', 128);
+        if (directory.mode !== 'page' && directory.mode !== 'shortcut') fail(label + '.mode is invalid');
+        const option = Array.isArray(feed.options) && feed.options.find(item => item.key === directory.option);
+        if (!option || !['select', 'multi'].includes(option.type)) fail(label + '.option must reference a choice');
+      }
       if (feed.commonFilters !== undefined) validateFilters(feed.commonFilters, `feeds[${index}].commonFilters`);
     }
   }

@@ -10,17 +10,20 @@ import uniffi.park_ffi.SourceFailure
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class HomeFeed(val arguments: String, private val store: ProgressStore?) {
+internal class HomeFeed(val arguments: String, private val store: ProgressStore?, private val refreshAfter: Long = 0L) {
     private var snapshot: HomeSnapshots.Ticket? = null
     var restoring by mutableStateOf(store != null)
         private set
-    val needsRefresh get() = page == 1 || previewing
+    val needsRefresh get() = (page == 1 || previewing) && !deferredRefresh
+    var deferredRefresh by mutableStateOf(false)
+        private set
     private var previewing = false
 
     private fun discardPreview() {
         if (!previewing) return
         resetItems()
         previewing = false
+        deferredRefresh = false
     }
     val items = mutableStateListOf<JSONObject>()
     var generation by mutableIntStateOf(0)
@@ -74,15 +77,32 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                 snapshot = ticket
                 if (!previewing && ticket != null) {
                     val cached = HomeSnapshots.read(context, ticket)
-                    if (cached.isNotEmpty()) {
-                        // 快照只参与展示，不能影响新一轮分页、过滤和去重。
-                        items.addAll(cached)
-                        firstBatchSize = cached.size
+                    if (cached != null) {
+                        // 旧快照和游标型站点只恢复展示数据，不复用临时凭据。
+                        items.addAll(cached.items)
+                        firstBatchSize = cached.items.size
                         previewing = true
+                        if (!retry && cached.savedAt >= refreshAfter && cached.fresh()) {
+                            // 仅完整、未截断、无游标的第一页可以直接续载。
+                            cached.hasNext?.let { next ->
+                                more = next
+                                page = 2
+                                offset = cached.items.size
+                                cached.items.mapTo(seen) { it.getString("id") }
+                                previewing = false
+                            }
+                            restoring = false
+                            deferredRefresh = true
+                            return
+                        }
                     }
                 }
                 restoring = false
             }
+            // 快速滚过不启动站点浏览器。已显示的快照在刷新取消后仍可点击。
+            if (!retry && page == 1) kotlinx.coroutines.delay(if (previewing) 750L else 250L)
+            val continueAtTail = deferredRefresh && previewing
+            deferredRefresh = false
             repeat(3) {
                 val args = JSONArray(arguments)
                 args.getJSONObject(1).put("page", page).put("offset", offset).put("cursor", cursor)
@@ -98,7 +118,7 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                     }
                     doc to rows
                 }
-                val fresh = raw.filter { it.optString("id").let { id -> id.isNotBlank() && seen.add(id) } }
+                val fresh = raw.filter { !it.isNull("id") && it.optString("id").let { id -> id.isNotBlank() && seen.add(id) } }
                 val firstBatch = firstBatchSize == 0 || previewing
                 if (previewing && (fresh.isNotEmpty() || !result.optBoolean("hasNext"))) {
                     replacingPreview()
@@ -117,12 +137,19 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                 offset += raw.size
                 page++
                 if (firstBatch && (!more || fresh.isNotEmpty())) {
-                    snapshot?.let { HomeSnapshots.save(context, it, fresh) }
+                    val canResume = page == 2 && cursor == null && raw.size == fresh.size && result.has("hasNext")
+                    snapshot?.let { ticket ->
+                        withContext(kotlinx.coroutines.NonCancellable) {
+                            HomeSnapshots.save(context, ticket, fresh, if (canResume) more else null)
+                        }
+                    }
                 }
-                if (!more || fresh.isNotEmpty()) return
+                // 到达快照尾部时，重取首屏游标后直接接着取下一页。
+                if (!more || (fresh.isNotEmpty() && !(continueAtTail && firstBatch))) return
             }
             automaticPaused = true
         } catch (e: CancellationException) {
+            if (previewing) deferredRefresh = true
             throw e
         } catch (_: ManualReadDismissed) {
             error = "需要确认访问"

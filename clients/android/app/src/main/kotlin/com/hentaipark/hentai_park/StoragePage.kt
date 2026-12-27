@@ -19,7 +19,7 @@ import uniffi.park_ffi.StorageUsage
 internal fun StoragePage(store: ProgressStore, prefs: ReaderPreferences, changed: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val cache = context.cacheDir.absolutePath
+    val cache = SiteCache.directory(context).absolutePath
     val covers = LocalDecodedCovers.current
     var usage by remember { mutableStateOf<StorageUsage?>(null) }
     var revision by remember { mutableIntStateOf(0) }

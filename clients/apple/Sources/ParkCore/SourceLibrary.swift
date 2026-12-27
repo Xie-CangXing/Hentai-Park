@@ -1,4 +1,5 @@
 import CoreFoundation
+import CryptoKit
 import Foundation
 
 public struct PlaybackPageError: Error {
@@ -7,6 +8,33 @@ public struct PlaybackPageError: Error {
 
 /// 同一应用的窗口共用站点服务。资源文件与脚本均来自当前安装包。
 public final class SourceLibrary: BundledScripts, @unchecked Sendable {
+  // Only bounded cover data and discovery metadata survive OS cache eviction.
+  // Resolve once so the service and storage settings always use the same root.
+  static let persistentCache: URL? = {
+    let manager = FileManager.default
+    do {
+      var root = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                 appropriateFor: nil, create: true)
+      #if os(macOS)
+      guard let id = Bundle.main.bundleIdentifier, !id.isEmpty else { return nil }
+      root.appendPathComponent(id, isDirectory: true)
+      #endif
+      root.appendPathComponent("SiteCache", isDirectory: true)
+      try manager.createDirectory(at: root, withIntermediateDirectories: true)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try root.setResourceValues(values)
+      let old = try manager.url(for: .cachesDirectory, in: .userDomainMask,
+                                appropriateFor: nil, create: true).appendingPathComponent("park_cache")
+      let target = root.appendingPathComponent("park_cache")
+      if manager.fileExists(atPath: old.path) && !manager.fileExists(atPath: target.path) {
+        guard try old.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { return nil }
+        try manager.moveItem(at: old, to: target)
+      }
+      return root
+    } catch { return nil }
+  }()
+
   let resources: URL
   private let cache: URL
   private let lock = NSLock()
@@ -64,6 +92,9 @@ public final class SourceLibrary: BundledScripts, @unchecked Sendable {
     let service = try SourceService.newWithBrowser(
       support: directory.path, cacheDirectory: cache.path, polyfills: script, proxy: AppleSystemProxy(),
       systemRoots: [], browser: AppleSourceBrowser())
+    if let directory = Self.persistentCache {
+      service.setPersistentCacheDirectory(directory: directory.path)
+    }
     service.setSiteDnsFallback(enabled: useFallback)
     try service.setAppVersion(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0")
     try service.loadBundledPlugins(index: index, assets: self, request: request)
@@ -1008,6 +1039,29 @@ extension ProgressSession {
     let args = String(decoding: try JSONEncoder().encode([reference]), as: UTF8.self)
     let target = try await siteRead(library, site: site.key, method: .resolveLink, arguments: args, confirmation: confirmation)
     return try checkedReference(JSONDecoder().decode(String.self, from: Data(target.utf8)))
+  }
+
+  public func previewPartition(_ library: SourceLibrary, source: String) async throws -> String? {
+    let root = directory
+    return try await run { store, request in
+      let service = try library.service(directory: root, request: request)
+      guard let context = try service.homeFeedIdentity(store: store, source: source, request: request)
+      else { return nil }
+      let file = root.appendingPathComponent("park/settings.json")
+      let settings: [String: Any]
+      do {
+        guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+        else { return nil }
+        settings = object
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        settings = [:]
+      }
+      let keys = ["blockedWorks", "blockedAuthors", "blockedTags", "blockedTagAliases", "blockPresets"]
+      let filters = settings.filter { keys.contains($0.key) }
+      let data = try JSONSerialization.data(withJSONObject: [context, blockVocabulary(), filters] as [Any],
+                                            options: [.sortedKeys])
+      return Data(SHA256.hash(data: data)).base64EncodedString()
+    }
   }
 
   public func sitePage(

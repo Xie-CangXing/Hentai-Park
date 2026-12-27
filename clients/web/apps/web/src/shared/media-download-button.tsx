@@ -1,3 +1,4 @@
+import { DownloadLines } from './download-lines.js';
 import { useState } from 'react';
 import { AdaptiveSheet, showToast } from '@hentai-park/design-system';
 import { chapterIdentityKey } from '@hentai-park/domain-model';
@@ -33,6 +34,7 @@ export function MediaDownloadButton(props: MediaDownloadButtonProps) {
 }
 
 function DownloadControl({ source, workId, chapterId, mediaKind, navigate }: MediaDownloadButtonProps) {
+  const [choosing, setChoosing] = useState(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const version = useServerVersion(['download.statusChanged', 'backup.restored', 'sync.required']);
@@ -47,15 +49,16 @@ function DownloadControl({ source, workId, chapterId, mediaKind, navigate }: Med
   const manage = state.error || task?.damaged || (task && !completed && !running && !action);
   useBackDismissable(open && Boolean(completed), () => setOpen(false));
 
-  async function activate() {
+  async function activate(lines?: Map<string, string>) {
     if (busy || state.loading) return;
     if (manage || running) return navigate('/downloads');
     if (completed) return setOpen(true);
+    if (mediaKind === 'video' && !task && !lines) return setChoosing(true);
     setBusy(true);
     try {
       const updated = task && action
         ? await api.downloadAction(task.taskId, action)
-        : await dedupeDownload(identity, () => api.createDownload(identity));
+        : await dedupeDownload(identity, () => api.createDownload({...identity, lineKey: lines?.get(chapterId) || undefined}));
       if (updated.status === 'queued' || updated.status === 'running') {
         showToast(action ? t('已恢复后台下载') : t('已加入后台下载队列'), 'success', {
           actionLabel: t('查看下载'), onAction: () => navigate('/downloads'),
@@ -87,6 +90,8 @@ function DownloadControl({ source, workId, chapterId, mediaKind, navigate }: Med
       {completed ? <CheckIcon /> : <DownloadIcon />}
       <span>{label}</span>
     </button>
+    {choosing && <DownloadLines source={source} workId={workId} chapters={[{chapterId, title: t('线路与清晰度')}]}
+      cancel={() => setChoosing(false)} confirm={lines => { setChoosing(false); void activate(lines); }} />}
     {open && completed && <AdaptiveSheet open title={t('离线资源已就绪')} onClose={() => setOpen(false)}>
       <div className="action-row">
         <a className="chip" href={href} onClick={e => { setOpen(false); navigateClick(e, navigate, href); }}>

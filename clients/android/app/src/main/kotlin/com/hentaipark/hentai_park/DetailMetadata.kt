@@ -63,8 +63,8 @@ internal fun DetailVersions(detail: JSONObject, site: JSONObject, prefs: ReaderP
     }
 }
 
-private val properNameNamespaces = setOf("artist", "author", "actor", "character", "group", "circle", "creator",
-    "studio", "publisher", "director", "uploader", "model", "cosplayer", "performer")
+private val translatableTagNamespaces = setOf("", "tag", "tags", "genre", "category", "categories", "标签",
+    "female", "male", "mixed", "other", "language", "reclass")
 
 internal data class DetailTag(val name: String, val keyword: String, val filters: JSONObject?, val namespace: String,
                               val url: String? = null, val count: Int? = null, val author: Boolean = false, val searchTerm: String? = null)
@@ -76,7 +76,7 @@ private fun DetailActionTag(
     onSelection: (List<String>) -> Unit, navigate: (JSONObject) -> Unit, showMenu: () -> Unit,
 ) {
     val displayed = translatedTagName(source, tag.name, tag.namespace,
-        !tag.author && tag.namespace.lowercase() !in properNameNamespaces, translationOverride, prefs)
+        !tag.author && tag.namespace.trim().lowercase() in translatableTagNamespaces, translationOverride, prefs)
     val term = tag.searchTerm.takeIf { selecting }
     val chosen = term != null && term in selected
     val next = when {

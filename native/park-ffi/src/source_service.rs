@@ -218,9 +218,11 @@ impl From<park_runtime::Error> for SourceFailure {
 }
 #[derive(Object)]
 pub struct SourceService {
+    persistent_cache: std::sync::OnceLock<PathBuf>,
     catalog: Arc<SourceCatalog>,
     routes: Arc<RouteHost>,
     translations: std::sync::Mutex<translation::TranslationState>,
+    covers: std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<SourceImages>>>,
 }
 
 #[uniffi::export(callback_interface)]
@@ -230,6 +232,12 @@ pub trait TavernOutput: Send + Sync {
 
 #[uniffi::export]
 impl SourceService {
+    /// Configure managed images and discovery metadata before the first read.
+    /// Temporary downloads, image leases and playback stay in the OS cache.
+    pub fn set_persistent_cache_directory(&self, directory: String) {
+        let _ = self.persistent_cache.set(directory.into());
+    }
+
     pub fn set_app_version(&self, version: String) -> Result<()> {
         self.catalog
             .set_compatibility(&version, plugins::api())
@@ -605,9 +613,11 @@ fn open_source_service(
         None => SourceCatalog::new(&root, polyfills, sessions, routes.transport.clone()),
     };
     Ok(Arc::new(SourceService {
+        persistent_cache: Default::default(),
         catalog: Arc::new(catalog),
         routes,
         translations: Default::default(),
+        covers: Default::default(),
     }))
 }
 

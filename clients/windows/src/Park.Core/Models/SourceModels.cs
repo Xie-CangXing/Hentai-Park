@@ -84,7 +84,9 @@ public sealed record FilterOptionDef(
     double? Maximum = null,
     bool KeywordDependent = false)
 {
+    public bool Sensitive { get; init; }
     public JsonArray? DefaultSelections { get; init; }
+    public JsonValue? DefaultChoice { get; init; }
 
     public void RestoreSelection(JsonObject filters)
     {
@@ -97,7 +99,9 @@ public sealed record FilterOptionDef(
 public sealed record FeedDefinition(
     string Key,
     string Label,
-    IReadOnlyList<FilterOptionDef> Options);
+    IReadOnlyList<FilterOptionDef> Options,
+    string? DirectoryOption = null,
+    bool DirectoryFirst = false);
 
 public sealed record SourceCapabilities(
     bool Feed = false,
@@ -233,10 +237,14 @@ public sealed record SourceManifest(
         {
             foreach (var node in feedsArr.OfType<JsonObject>())
             {
+                var directory = node["directory"] as JsonObject;
+                var mode = directory?["mode"]?.ToString();
                 feeds.Add(new FeedDefinition(
                     node["key"]?.GetValue<string>() ?? string.Empty,
                     node["label"]?.GetValue<string>() ?? string.Empty,
-                    ReadFilterOptions(node["options"] as JsonArray)));
+                    ReadFilterOptions(node["options"] as JsonArray),
+                    mode is "page" or "shortcut" ? directory?["option"]?.ToString() : null,
+                    mode == "page"));
             }
         }
 
@@ -336,7 +344,10 @@ public sealed record SourceManifest(
                 ReadStringList(item["dependsOn"]), item["step"]?.GetValue<double>() ?? 1,
                 item["min"]?.GetValue<double>(), item["max"]?.GetValue<double>(),
                 item["keywordDependent"]?.GetValue<bool>() ?? false)
-                { DefaultSelections = item["default"] as JsonArray });
+                {
+                    Sensitive = item["type"]?.ToString() == "password" || item["secret"]?.ToString() == "true",
+                    DefaultSelections = item["default"] as JsonArray, DefaultChoice = item["default"] as JsonValue,
+                });
         }
         return result;
     }

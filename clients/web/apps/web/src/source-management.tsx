@@ -1,8 +1,11 @@
 import { uuid } from './uuid.js';
 import { useEffect, useState } from 'react';
-import { confirmAction } from '@hentai-park/design-system';
+import { AdaptiveSheet, confirmAction } from '@hentai-park/design-system';
 import type { SiteAccount } from './shared/source-account-sheet.js';
-import { request } from './api.js';
+import { request, type Source } from './api.js';
+import { categoryLabels, domainOrder } from './browse-ui.js';
+import { useBackDismissable } from './native.js';
+import { SelectionExit, useSelectionEscape } from './shared/shelf-tools.js';
 import { pluginText, t } from './i18n.js';
 import { SourceLoginControls } from './source-login-controls.js';
 
@@ -17,6 +20,106 @@ type Setting = {
 };
 
 const failure = (error: unknown) => (error instanceof Error ? error.message : t('操作未能完成。'));
+
+export function canUninstall(item: Source) {
+  return item.installed !== false && item.custom === true && /^[a-f0-9]{64}$/.test(item.installedSha256 ?? '');
+}
+
+// Reorder against the full installed catalogue, even when the selection is filtered.
+// Keep saved IDs for temporarily unavailable sites without counting them as movable rows.
+export function sourceMoves(installed: Source[], selected: Source[], saved: unknown) {
+  if (!selected.length) return { first: undefined, last: undefined };
+  const order = new Set<string>(Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : []);
+  const available = new Set([...installed].sort((a, b) => (a.defaultOrder ?? Number.MAX_SAFE_INTEGER) - (b.defaultOrder ?? Number.MAX_SAFE_INTEGER))
+    .map(item => item.source));
+  available.forEach(id => order.add(id));
+  const picked = new Set(selected.map(item => item.source));
+  const current = [...order].filter(id => available.has(id));
+  const moved = current.filter(id => picked.has(id));
+  const rest = [...order].filter(id => !picked.has(id));
+  return {
+    first: moved.some((id, index) => current[index] !== id) ? [...moved, ...rest] : undefined,
+    last: moved.some((id, index) => current[current.length - moved.length + index] !== id) ? [...rest, ...moved] : undefined,
+  };
+}
+
+export function SourceSelectionBar({ visible, selected, grouping, moves, busy, cancel, choose, organize, change, onReview, message }: {
+  visible: Source[];
+  selected: Source[];
+  grouping?: Record<string, string>;
+  moves: ReturnType<typeof sourceMoves>;
+  busy: boolean;
+  cancel: () => void;
+  choose: (sources: string[]) => void;
+  organize: (action: 'first' | 'last' | 'category', domain?: string) => void;
+  change: (action: boolean | 'uninstall') => void;
+  onReview: () => void;
+  message: string;
+}) {
+  const [more, setMore] = useState(false);
+  const [domain, setDomain] = useState('');
+  const count = selected.length;
+  const complete = count > 0 && count === visible.length;
+  const enabled = selected.filter(item => item.enabled).length;
+  const removable = selected.filter(canUninstall).length;
+  const changed = selected.filter(item => (grouping?.[item.source] ?? '') !== domain).length;
+  const open = more && count > 0;
+  const summary = t('已选 {count}', { count });
+  useEffect(() => { if (!count) setMore(false); }, [count]);
+  useBackDismissable(open, () => setMore(false));
+  useSelectionEscape(!busy && !open, cancel);
+
+  return <>
+    <div className="selection-toolbar source-selection" role="group" aria-label={t('批量操作')} aria-busy={busy}
+      onClickCapture={event => {
+        // Touch on WebKit does not focus the button opening a sheet.
+        if (event.target instanceof HTMLButtonElement) event.target.focus({ preventScroll: true });
+      }}>
+      <label className="select-visible-sources">
+        <input type="checkbox" autoFocus checked={complete} disabled={busy || !visible.length}
+          ref={node => { if (node) node.indeterminate = count > 0 && !complete; }}
+          onChange={() => choose(complete ? [] : visible.map(item => item.source))} />
+        <span>
+          <strong aria-live="polite">{summary} / {visible.length}</strong>
+          <span>{t(complete ? '取消全选' : '全选')}</span>
+        </span>
+      </label>
+      <SelectionExit busy={busy} cancel={cancel} />
+      <div className="source-selection-actions">
+        {enabled < count && <button type="button" className="chip" disabled={busy}
+          onClick={() => change(true)}>{t('启用站点')} · {count - enabled}</button>}
+        {enabled > 0 && <button type="button" className="chip" disabled={busy}
+          onClick={() => change(false)}>{t('停用站点')} · {enabled}</button>}
+        <button type="button" className="chip" disabled={busy || !count} aria-haspopup="dialog"
+          onClick={() => { onReview(); setDomain(''); setMore(true); }}>{t('更多')}</button>
+      </div>
+    </div>
+    <AdaptiveSheet open={open} side="right" title={t('批量操作') + ' · ' + summary} onClose={() => setMore(false)}>
+      <div className="source-batch-options">
+        {message && <p role="status">{message}</p>}
+        <div className="action-row">
+          <button type="button" className="chip" disabled={busy || !moves.first} onClick={() => organize('first')}>{t('置顶')}</button>
+          <button type="button" className="chip" disabled={busy || !moves.last} onClick={() => organize('last')}>{t('置底')}</button>
+        </div>
+        <div className="action-row">
+          <label className="reader-control-group">{t('站点分区')}
+            <select value={domain} disabled={busy} onChange={event => setDomain(event.target.value)}>
+              <option value="">{t('来源默认')}</option>
+              {domainOrder.map(id => <option key={id} value={id}>{t(categoryLabels[id] ?? id)}</option>)}
+            </select>
+          </label>
+          <button type="button" className="chip" disabled={busy || !changed}
+            onClick={() => organize('category', domain)}>{t('应用')} · {changed}</button>
+        </div>
+        {removable > 0 && <button type="button" className="chip danger-action" disabled={busy}
+          onClick={event => {
+            event.currentTarget.focus({ preventScroll: true });
+            change('uninstall');
+          }}>{t('卸载')} · {removable}</button>}
+      </div>
+    </AdaptiveSheet>
+  </>;
+}
 
 export function SourceManagement({
   source,

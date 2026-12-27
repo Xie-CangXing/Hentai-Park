@@ -925,6 +925,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+                                if (resumed && !locked && prefs.onboarded) BrowserProgressBanner(prefs)
                                 if (locked) {
                                     androidx.activity.compose.BackHandler(enabled = true) {}
                                     var prompted by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }

@@ -497,7 +497,20 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [checked, setSelected] = useState<string[]>([]);
+  const recent = history?.slice(0, 200) ?? [];
+  const visible = new Set(recent.map(historyScopeKey));
+  const selected = checked.filter(id => visible.has(id));
+  const selectedEntries = recent.filter(item => selected.includes(historyScopeKey(item)));
+  const selection = JSON.stringify(selectedEntries.map(item => [historyScopeKey(item), item.updatedAt]));
+  const current = useRef('');
+  useLayoutEffect(() => {
+    current.current = selection;
+    return () => { current.current = ''; };
+  }, [selection]);
+  useEffect(() => {
+    if (checked.length !== selected.length) setSelected(selected);
+  }, [history, checked]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   const run = async (action: () => Promise<unknown>) => {
@@ -615,7 +628,7 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
       <h2>{t('历史管理')}</h2>
       <p>{t('删除访问记录不会删除收藏或下载文件。')}</p>
       <ul className="chapter-list">
-        {history?.slice(0, 200).map((item) => {
+        {recent.map((item) => {
           const id = historyScopeKey(item);
           return (
             <li key={id} style={{ padding: 12 }}>
@@ -641,12 +654,14 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
           onClick={async () => {
             const ok = await confirmAction({
               title: t('删除所选访问记录？收藏、已读状态和下载文件都会保留。'),
+              description: t('已选 {value0}', { value0: selected.length }),
               confirmLabel: t('删除'),
               danger: true,
             });
             if (ok) {
               void run(async () => {
-                await api.deleteHistoryEntries(selected);
+                if (selection !== current.current) throw new Error(t('选择已变化，请重新确认。'));
+                await api.deleteHistoryEntries(selectedEntries);
                 setSelected([]);
               });
             }
@@ -657,15 +672,17 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
         </button>
         <button
           className="chip danger-action"
-          disabled={busy || !history?.length}
+          disabled={busy || !history?.length || !!selected.length}
           onClick={async () => {
+            if (!history?.length || selected.length) return;
             const ok = await confirmAction({
               title: t('清空全部访问历史？此操作不删除收藏或下载。'),
+              description: t('将清空 {count} 条访问历史，不受文字搜索或未读筛选限制。', { count: history.length }),
               confirmLabel: t('清空历史'),
               danger: true,
             });
             if (ok) void run(async () => {
-              await api.clearHistoryScope();
+              await api.clearHistoryScope(history);
               setSelected([]);
             });
           }}

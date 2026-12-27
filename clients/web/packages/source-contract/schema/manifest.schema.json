@@ -917,6 +917,15 @@
           "type": "string",
           "maxLength": 256
         },
+        "directory": {
+          "type": "object",
+          "required": ["option", "mode"],
+          "properties": {
+            "option": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "mode": { "enum": ["page", "shortcut"] }
+          },
+          "additionalProperties": false
+        },
         "options": {
           "type": "array",
           "maxItems": 256,

@@ -203,6 +203,8 @@ Select options in `feeds[].options` and `searchFilters` may declare `dynamic: tr
 
 `filterOptions(request)` returns a choice array. Requests contain `scope: 'feed' | 'search'`, `filter` and `values`; feed requests also include `feed`, and search requests may include `keyword`. `values` contains only declared direct parents, never account data, settings or unrelated filters. Children do not load while a parent is unselected or empty.
 
+A feed can declare a category directory with `feeds[].directory`, for example `{option: "category", mode: "page"}`. The `option` must reference a `select` or `multi` field in that feed. In `page` mode the directory opens first and works load after selection. The `shortcut` mode adds a directory entry alongside the normal results. Dependencies, choices and raw values still use `options` and `filterOptions`. Search, rankings and permissions are unchanged. Older clients and feeds without this declaration keep the original filters.
+
 Declare `keywordDependent: true` when search choices depend on the keyword. Changing the keyword resets that option and its descendants while preserving other filters. Parent values in `values` must be strings, numbers or booleans, not multi-select arrays. Remote labels are not fixed UI copy; content and tag translation remain available.
 
 Return at most 500 entries shaped as `{value, label, color?}`. Values are unique strings or finite numbers. Labels are nonempty original-site names without control characters and at most 256 characters; colors use six hexadecimal digits. Group large catalogs into cascading choices instead of silently truncating them. Remote choice labels are not automatically translated.

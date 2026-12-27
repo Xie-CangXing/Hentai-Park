@@ -2,9 +2,34 @@ package com.hentaipark.hentai_park
 
 import android.content.Context
 import java.security.KeyStore
+import java.io.File
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import uniffi.park_ffi.*
+
+// 只迁移受容量和设置页清理控制的缓存，临时媒体仍使用 cacheDir。
+internal object SiteCache {
+    private var selected: File? = null
+
+    @Synchronized
+    fun directory(context: Context): File {
+        selected?.let { return it }
+        val old = context.cacheDir
+        val root = runCatching {
+            val durable = context.noBackupFilesDir
+            val from = File(old, "park_cache")
+            val to = File(durable, "park_cache")
+            when {
+                !durable.isDirectory -> old
+                to.exists() || !from.exists() -> durable
+                android.system.OsConstants.S_ISDIR(android.system.Os.lstat(from.path).st_mode) && from.renameTo(to) -> durable
+                else -> old
+            }
+        }.getOrDefault(old)
+        selected = root
+        return root
+    }
+}
 
 internal object AndroidSources {
     enum class Event { WEBVIEW, CHALLENGE, CONFIRM, READY, RETRY }
@@ -53,6 +78,7 @@ internal object AndroidSources {
             context.filesDir.path, context.cacheDir.path, script, AndroidSystemProxy, certs, nextBrowser
         )
         try {
+            replacement.setPersistentCacheDirectory(SiteCache.directory(context).path)
             replacement.setAppVersion(context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty())
             replacement.setSiteDnsFallback(siteDnsFallback(context))
             TranslationService.sync(context, replacement)
