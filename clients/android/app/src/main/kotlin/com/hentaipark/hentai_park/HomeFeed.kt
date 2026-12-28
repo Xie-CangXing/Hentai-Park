@@ -10,7 +10,33 @@ import uniffi.park_ffi.SourceFailure
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class HomeFeed(val arguments: String, private val store: ProgressStore?, private val refreshAfter: Long = 0L) {
+internal class HomeFeed(
+    val defaults: String, private val store: ProgressStore?, private val refreshAfter: Long,
+    private val feed: JSONObject, val preset: String?,
+) {
+    private var resolved: String? = null
+
+    // Validate the default channel's saved choices before reading its snapshot.
+    // Background previews must never open a verification dialog.
+    internal suspend fun resolveArguments(context: Context, source: String, reader: ManualSiteReader, retry: Boolean): String? {
+        if (preset == null) return defaults
+        val saved = JSONObject(preset)
+        val options = feed.optJSONArray("options").objects()
+        val fields = rememberedOptions(options, siteDirectory(feed, options)?.presetExclusions.orEmpty(), saved.optJSONObject("filters"))
+        val args = JSONArray(defaults)
+        val selection = restoreFilterValues(options, fields) { key, parents ->
+            readFilterChoices(context, reader, source, args.getString(0), "", false, key, parents, interactive = retry)
+        }
+        if (selection.invalidKey != null) {
+            error = if (selection.failed) "站点加载失败，请重试" else "已失效的选项"
+            return null
+        }
+        val params = args.getJSONObject(1)
+        val values = params.getJSONObject("options")
+        for (key in selection.values.keys()) values.put(key, selection.values.get(key))
+        params.put("common", rememberedBounds(feed.optJSONObject("commonFilters"), saved.optJSONObject("common")))
+        return args.toString()
+    }
     private var snapshot: HomeSnapshots.Ticket? = null
     var restoring by mutableStateOf(store != null)
         private set
@@ -71,6 +97,7 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
         error = null
         automaticPaused = false
         try {
+            val arguments = resolved ?: resolveArguments(context, source, reader, retry)?.also { resolved = it } ?: return
             if (page == 1 && store != null) {
                 val ticket = HomeSnapshots.ticket(context, store, source, arguments)
                 if (previewing && snapshot?.identity != ticket?.identity) discardPreview()

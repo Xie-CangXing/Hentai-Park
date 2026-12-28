@@ -257,6 +257,7 @@ export type ReaderPayload = ApiChapter & {
   offlineTaskId?: string;
   partialOfflineTaskId?: string;
   liveChatAvailable?: boolean;
+  danmakuAvailable?: boolean;
   webPlayer?: WebPlayer;
   blocks?: ArticleBlock[];
   tagLinks?: Array<{ name: string; url: string }>;

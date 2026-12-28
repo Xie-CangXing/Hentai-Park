@@ -41,6 +41,7 @@ public final class SourceLibrary: BundledScripts, @unchecked Sendable {
   private var active: (directory: URL, service: SourceService)?
 
   public init(resources: URL, cache: URL) {
+    _ = configureSiteDoh(endpoint: UserDefaults.standard.string(forKey: "siteDoh") ?? "")
     self.resources = resources
     self.cache = cache
   }
@@ -110,6 +111,7 @@ public struct InstalledSite: Identifiable, Sendable {
   }
   public let key: String
   public let name: String?
+  public let searchLanguage: String
   public let category: String?
   public let mediaType: String?
   public let browseLayout: String?
@@ -121,7 +123,7 @@ public struct InstalledSite: Identifiable, Sendable {
   public let entryFeed: Feed?
   public let search: Bool?
   public let searchSuggestions: Bool
-  let searchEnabled: Bool
+  public let searchEnabled: Bool
   let workIDPattern: String?
   public let detail: Bool
   public let comments: Bool
@@ -161,6 +163,7 @@ public struct InstalledSite: Identifiable, Sendable {
     guard let id = site["key"] as? String, !id.isEmpty else { throw SiteReadError.malformed }
     key = id
     name = site["name"] as? String
+    searchLanguage = site["language"] as? String ?? ""
     category = site["category"] as? String
     mediaType = site["type"] as? String
     browseLayout = site["browseLayout"] as? String
@@ -245,6 +248,13 @@ extension ProgressSession {
     return try await run { store, _ in
       guard let bytes = try store.installedDictionary(source: source, locale: locale) else { return nil }
       return try SearchDictionary(bytes: bytes, source: source, locale: locale)
+    }
+  }
+
+  func searchTerms(_ text: String, language: String, library: SourceLibrary) async throws -> [String] {
+    let root = directory
+    return try await run { _, request in
+      try library.service(directory: root, request: request).searchTerms(text: text, language: language, request: request)
     }
   }
 
@@ -912,13 +922,18 @@ extension ProgressSession {
   }
 
   public func installedSites(_ library: SourceLibrary) async throws -> [InstalledSite] {
+    let latest = try await privacySettings().homePreferLatest == true
     let root = directory
     return try await run { _, request in
       let service = try library.service(directory: root, request: request)
       let value = try service.discoverySources(request: request)
       guard let rows = try JSONSerialization.jsonObject(with: Data(value.utf8)) as? [[String: Any]]
       else { throw SiteReadError.malformed }
-      return try rows.map(InstalledSite.init)
+      return try rows.map { row in
+        var site = row
+        if latest, let feed = row["latestFeed"] as? [String: Any] { site["entryFeed"] = feed }
+        return try InstalledSite(site)
+      }
     }
   }
 

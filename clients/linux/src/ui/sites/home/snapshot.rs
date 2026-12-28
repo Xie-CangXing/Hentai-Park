@@ -36,7 +36,8 @@ fn snapshot_path(app: &App, source: &str) -> std::path::PathBuf {
 
 fn snapshot_identity(app: &App, source: &str) -> String {
     format!(
-        "{source}|{}|{}|{}|{}",
+        "{source}|{}|{}|{}|{}|{}",
+        app.pref("homePreferLatest"),
         app.filter_revision(),
         app.pref_str("homeDimension"),
         app.pref_str("homeMedia"),

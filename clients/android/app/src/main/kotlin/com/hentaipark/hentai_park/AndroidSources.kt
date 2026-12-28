@@ -43,6 +43,13 @@ internal object AndroidSources {
     fun dnsSettings(context: Context) =
         context.applicationContext.getSharedPreferences("site_network", Context.MODE_PRIVATE)
 
+    fun doh(context: Context) = dnsSettings(context).getString("doh", "").orEmpty()
+    fun updateDoh(context: Context, endpoint: String) = synchronized(initialization) {
+        require(validSiteDoh(endpoint))
+        check(dnsSettings(context).edit().putString("doh", endpoint).commit())
+        check(configureSiteDoh(endpoint))
+    }
+
     fun siteDnsFallback(context: Context) = dnsSettings(context).getBoolean("fallback", true)
 
     fun updateSiteDns(context: Context, enabled: Boolean) = synchronized(initialization) {
@@ -73,6 +80,7 @@ internal object AndroidSources {
         val certs = trust.trustManagers.filterIsInstance<X509TrustManager>()
             .flatMap { manager -> manager.acceptedIssuers.map { it.encoded } }
         val script = context.assets.open("park_polyfills.js").bufferedReader().use { it.readText() }
+        configureSiteDoh(doh(context))
         val nextBrowser = AndroidSourceBrowser(context.applicationContext)
         val replacement = SourceService.newWithBrowser(
             context.filesDir.path, context.cacheDir.path, script, AndroidSystemProxy, certs, nextBrowser

@@ -37,6 +37,7 @@ import { hostAllowed, mediaRequestHeaders, redirectRequest, REDIRECT_STATUSES } 
 import { configureSourceUserAgent, getSourceUserAgent, withDefaultUserAgent } from './user-agent.js';
 
 export { configureFakeIpAllowed, isFakeIpAllowed, isPrivateAddress } from './network-primitives.js';
+export { lookupSite } from './doh.js';
 export { HostError, validateNetworkUrl, type NetworkRequest, type NetworkResponse };
 export { nativeCookieJar } from './native-cookie-backup.js';
 export {
@@ -1281,7 +1282,7 @@ export class SourceHost {
 
   constructor(
     private readonly runnerPath: string,
-    private readonly appVersion = '0.18.4',
+    private readonly appVersion = '0.18.6',
     private readonly options: SourceHostOptions = {},
   ) {
     this.browserExecutor = options.browserExecutor;
@@ -1697,7 +1698,7 @@ export class SourceHost {
         await validateNetworkUrl(result.url, resource?.session || options.image ? undefined : domains);
         const bytes = Buffer.from(result.body, 'base64');
         if (options.image && result.status >= 200 && result.status < 300 && options.method !== 'HEAD') {
-          const decoded = decodeImage(bytes, r.manifest.imageDecrypt);
+          const decoded = decodeImage(bytes, r.manifest.imageDecrypt, url);
           if (imageSession && result.cookies && new URL(result.url).origin === imageOrigin?.origin) {
             await this.syncBrowserCookies(r.manifest, await this.privateState(source), result.cookies, initial, options.signal);
           }
@@ -1760,7 +1761,7 @@ export class SourceHost {
       }
       const bytes = Buffer.concat(parts);
       // Decode & decrypt once and return the ready-to-serve plaintext image (eliminates double AES decryption in MediaProxy)
-      const decoded = decodeImage(bytes, r.manifest.imageDecrypt);
+      const decoded = decodeImage(bytes, r.manifest.imageDecrypt, url);
       const outHeaders = new Headers(response.headers);
       outHeaders.set('content-type', decoded.mime);
       outHeaders.set('content-length', String(decoded.bytes.length));

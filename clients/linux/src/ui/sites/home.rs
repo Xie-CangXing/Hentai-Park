@@ -661,8 +661,15 @@ impl Shelf {
         let args = {
             let mut st = self.state.borrow_mut();
             st.started = Some(Instant::now());
-            json!([self.site["entryFeed"]["key"], {"page": st.cursors.len()+1,
-                "cursor":st.cursors.last(), "options":{}, "common":{}}])
+            let entry = if shell.app.pref("homePreferLatest") == true && self.site["latestFeed"].is_object() {
+                &self.site["latestFeed"]
+            } else {
+                &self.site["entryFeed"]
+            };
+            let options: serde_json::Map<String, Value> = rows(&entry["options"]).iter()
+                .filter_map(|v| Some((v["key"].as_str()?.to_owned(), v.get("default")?.clone()))).collect();
+            json!([entry["key"], {"page": st.cursors.len()+1,
+                "cursor":st.cursors.last(), "options":options, "common":{}}])
         };
         inline_loading(&self.status, &shell.app);
         let (s, shelf) = (shell.clone(), self.clone());

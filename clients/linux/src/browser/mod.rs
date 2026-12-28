@@ -138,6 +138,13 @@ impl Host {
     }
 
     fn view(&self, session: &NetworkSession, user_agent: Option<&str>) -> WebView {
+        if let Some(proxy) = crate::app::ACTIVE_PROXY.as_deref() {
+            let settings = webkit6::NetworkProxySettings::new(
+                Some(proxy),
+                &["localhost", "127.0.0.1", "::1"],
+            );
+            session.set_proxy_settings(webkit6::NetworkProxyMode::Custom, Some(&settings));
+        }
         let view = WebView::builder().network_session(session).build();
         if let Some(settings) = WebViewExt::settings(&view) {
             settings.set_user_agent(user_agent);
