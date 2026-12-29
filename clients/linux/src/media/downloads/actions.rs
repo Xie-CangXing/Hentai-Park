@@ -8,9 +8,13 @@ fn control(label: &str, action: impl Fn() + 'static) -> gtk::Button {
     button
 }
 
-pub(super) fn toolbar(body: &gtk::Box, window: &gtk::ApplicationWindow, app: &Rc<App>) -> gtk::Box {
+pub(super) fn toolbar(
+    body: &gtk::Box,
+    tools: &gtk::Box,
+    window: &gtk::ApplicationWindow,
+    app: &Rc<App>,
+) -> gtk::Box {
     let batch = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     for resume in [false, true] {
         let (weak, a) = (window.downgrade(), app.clone());
         batch.append(&control(
@@ -28,12 +32,18 @@ pub(super) fn toolbar(body: &gtk::Box, window: &gtk::ApplicationWindow, app: &Rc
     }
     let (weak, a) = (window.downgrade(), app.clone());
     body.append(&batch);
-    line.append(&control(&app.tr("下载并发设置"), move || {
+    let settings = gtk::Button::from_icon_name("preferences-system-symbolic");
+    settings.set_hexpand(true);
+    settings.set_halign(gtk::Align::End);
+    let hint = app.tr("下载并发设置");
+    settings.set_tooltip_text(Some(&hint));
+    settings.update_property(&[gtk::accessible::Property::Label(&hint)]);
+    settings.connect_clicked(move |_| {
         if let Some(window) = weak.upgrade() {
             limits(&window, a.clone());
         }
-    }));
-    body.append(&line);
+    });
+    tools.append(&settings);
     let (weak, a) = (window.downgrade(), app.clone());
     let cleanup = control(&app.tr("删除已读章节的下载"), move || {
         let Some(window) = weak.upgrade() else { return };

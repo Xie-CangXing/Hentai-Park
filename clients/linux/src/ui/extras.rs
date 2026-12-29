@@ -307,7 +307,10 @@ fn game(shell: Rc<Shell>, source: String, id: String, title: String) {
             };
             let entries = parse(&offers.entries()).unwrap_or(Value::Null);
             if rows(&entries).is_empty() {
-                page.body.append(&label(&shell.tr("暂无游戏资源")));
+                page.body.append(&crate::ui::page_message(
+                    "folder-symbolic",
+                    &shell.tr("暂无游戏资源"),
+                ));
             }
             for entry in rows(&entries) {
                 for name in ["title", "version", "size", "notes"] {

@@ -3,7 +3,7 @@ import { EmptyState, SegmentedTabs, StatusMessage, confirmAction } from '@hentai
 import { workIdentityKey } from '@hentai-park/domain-model';
 import { allPages, api, historyScopeKey, request, type ApiWork, type LibraryEntry } from '../api.js';
 import { ActiveRoot, CategoryCatalog, CollectionCatalog, SourceCatalog, SourceNames, navigateClick } from '../app/app-context.js';
-import { categoryLabels, domainOrder } from '../browse-ui.js';
+import { categoryLabels, domainOrder, NavigationIcon } from '../browse-ui.js';
 import { CategoryEditor } from '../collection-controls.js';
 import { CoverImage } from '../cover-image.js';
 import {AuthorShelf} from '../author-playlists.js';
@@ -104,6 +104,20 @@ export function LibraryPage({
 
   const emptyShelf = view === 'favorites' && data?.library.some(item => item.favorite) === false;
   const emptyHistory = historyMode && data?.history.length === 0 && !historyCategories;
+  const manage = active && !historyMode && window.location.hash === '#library-management';
+  const management = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!manage) return;
+    if (remote) { setOrigin(''); return; }
+    const details = management.current;
+    if (!details) return;
+    details.open = true;
+    const frame = requestAnimationFrame(() => {
+      details.querySelector('summary')?.focus({ preventScroll: true });
+      details.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [manage, remote, emptyShelf]);
   const params = new URLSearchParams(window.location.search);
   const display = params.get('display') ?? String(p[view === 'history' || view === 'continue' ? 'historyDisplay' : 'libraryDisplay']);
   const sort = params.get('sort') ?? (historyMode ? 'read' : String(p.librarySort));
@@ -403,17 +417,6 @@ export function LibraryPage({
             ]}
           />
         ) : null}
-        {!remote && !historyMode && !emptyShelf && view !== 'recent' ? (
-          <button type="button" className="chip" disabled={selectionBusy} aria-pressed={selecting}
-            onClick={() => { if (selecting) exitSelection(); else setSelecting(true); }}>
-            {t(selecting ? '取消选择' : '批量选择')}
-          </button>
-        ) : null}
-        {!remote && !historyMode && !emptyShelf ? (
-          <button type="button" className="chip" onClick={() => void checkUpdates()}>
-            {checking ? t('取消') : t('检查收藏更新')}
-          </button>
-        ) : null}
         <a
           className="chip"
           href={historyMode ? '/library' : '/history'}
@@ -428,7 +431,7 @@ export function LibraryPage({
         >
           {t('酒馆')}
         </a>
-        {historyMode ? (
+        {historyMode && clearCount > 0 ? (
           <button className="chip danger-action" disabled={selectionBusy || !clearCount || !!selected.length}
             onClick={() => void clearHistoryScope()}>
             {t('清空历史')}
@@ -474,12 +477,12 @@ export function LibraryPage({
       ) : null}
 
       {emptyShelf && (
-        <>
-          <EmptyState title={t('暂无收藏')} detail={t('可在作品详情中收藏或编辑分类。')} />
-          <a className="primary-link" href="/discover" onClick={(event) => navigateClick(event, navigate, '/discover')}>
-            {t('发现')}
-          </a>
-        </>
+        <div className="first-favorite">
+          <EmptyState icon={<NavigationIcon name="favorite" />} title={t('暂无收藏')} detail={t('可在作品详情中收藏或编辑分类。')}
+            action={<a className="primary-link" href="/discover" onClick={(event) => navigateClick(event, navigate, '/discover')}>
+              {t('发现')}
+            </a>} />
+        </div>
       )}
 
       {historyMode && !emptyHistory && (
@@ -494,15 +497,24 @@ export function LibraryPage({
       )}
       {checkMessage ? <p role="status">{checkMessage}</p> : null}
 
-      <ShelfTools title={t(historyMode ? '搜索' : '查找收藏')} value={filter}
+      {!emptyHistory && <ShelfTools reveal={manage} compact={emptyShelf} title={t(historyMode ? '搜索' : '查找收藏')} value={filter}
         onChange={value => navigate(url({ q: value, page: '' }), true)} total={total}
-        lookup={!emptyShelf && !emptyHistory && view !== 'recent'}
+        lookup={!emptyShelf && view !== 'recent'}
         filtered={historyMode ? Boolean(historySource || historyCategories) :
           !!(sourceFilter.length || p.libraryFilterKind !== 'all' || p.libraryFilterDownloaded || p.libraryFilterUnread)}>
+        {!historyMode && !emptyShelf && <div className="action-row shelf-commands">
+          {view !== 'recent' && !selecting && (
+            <button type="button" className="chip" disabled={selectionBusy}
+              onClick={() => setSelecting(true)}>{t('批量选择')}</button>
+          )}
+          <button type="button" className="chip" onClick={() => void checkUpdates()}>
+            {checking ? t('取消') : t('检查收藏更新')}
+          </button>
+        </div>}
         {!historyMode && (
           <div className="shelf-management">
             <AuthorShelf />
-            <details className="browse-tools">
+            <details ref={management} className="browse-tools">
               <summary>{t('分类与历史管理')}</summary>
               <LibraryManagement history={reading.data?.history} />
             </details>
@@ -602,7 +614,7 @@ export function LibraryPage({
             </details>}
           </div>
         )}
-      </ShelfTools>
+      </ShelfTools>}
 
       {!emptyShelf && !historyMode && view !== 'recent' && (categories.length > 0 || category) ? (
         <div className="filter-row shelf-categories">
@@ -668,7 +680,7 @@ export function LibraryPage({
               <button className="chip" onClick={() => navigate('/history')}>{t('清除筛选')}</button>
             </div>
           ) : (
-            <EmptyState title={t('暂无历史')} detail={t('浏览过的作品会显示在这里。')} />
+            <EmptyState icon={<NavigationIcon name="/history" />} title={t('暂无历史')} detail={t('浏览过的作品会显示在这里。')} />
           )
         ) : view === 'recent' ? (
           updatesFeed.data?.items.length ? (

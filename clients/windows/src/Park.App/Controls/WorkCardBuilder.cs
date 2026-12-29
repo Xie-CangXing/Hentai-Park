@@ -456,7 +456,11 @@ public static class WorkCardBuilder
         if (showSource) meta.Add(SourceLabel(item.Source, srcManifest));
         if (!string.IsNullOrEmpty(shelfStatus)) meta.Add(shelfStatus);
         if (!string.IsNullOrEmpty(item.Language)) meta.Add(item.Language);
-        if (item.Authors.Count > 0) meta.Add(string.Join(", ", item.Authors));
+        // A source may already list the authors in its subtitle, separated by slashes.
+        var credits = (item.Subtitle ?? "").Split(['/', '、', ',', '，', '·'],
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var additionalAuthors = item.Authors.Except(credits, StringComparer.Ordinal).ToArray();
+        if (additionalAuthors.Length > 0) meta.Add(string.Join(", ", additionalAuthors));
         if (item.Pages is > 0) meta.Add(L.Tr("{count} 页", new Dictionary<string, object?> { ["count"] = item.Pages }));
         if (!string.IsNullOrEmpty(item.Duration)) meta.Add(item.Duration);
         if (item.Rating is > 0) meta.Add(L.Tr("评分 {rating}", new Dictionary<string, object?> { ["rating"] = $"{item.Rating:F1}" }));

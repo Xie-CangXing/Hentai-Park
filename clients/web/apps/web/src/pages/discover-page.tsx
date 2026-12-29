@@ -720,7 +720,14 @@ export function DiscoverPage({
           <section className="domain-section" key={value} aria-label={t(categoryLabels[value] ?? value)}>
             {!category ? (
               <div className="section-header domain-heading">
-                <h2>{t(categoryLabels[value] ?? value)}</h2>
+                <h2>
+                  <a className="domain-title-link" href={destination(value)} onClick={(event) => navigateClick(event, navigate, destination(value))}>
+                    {t(categoryLabels[value] ?? value)}
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" aria-hidden="true">
+                      <path d="m9 5 7 7-7 7"/>
+                    </svg>
+                  </a>
+                </h2>
                 <div className="domain-heading-actions">
                   {!sitesOnly && domainSources.length > 1 ? (
                     <>
@@ -742,9 +749,6 @@ export function DiscoverPage({
                       </button>
                     </>
                   ) : null}
-                  <a href={destination(value)} onClick={(event) => navigateClick(event, navigate, destination(value))}>
-                    {t('进入域')}
-                  </a>
                 </div>
               </div>
             ) : null}

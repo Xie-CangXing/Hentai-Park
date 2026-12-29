@@ -411,7 +411,7 @@ export function RankingsPage({ search, navigate }: { search: string; navigate: (
         <div>
           <h1>{t('排行榜')}</h1>
         </div>
-        <div className="page-header-actions">
+        {allBoards.length > 0 && <div className="page-header-actions">
           <button
             type="button"
             className={`chip icon-chip ${showBlocked ? 'active' : ''}`}
@@ -448,7 +448,7 @@ export function RankingsPage({ search, navigate }: { search: string; navigate: (
           >
             <SettingsIcon />
           </button>
-        </div>
+        </div>}
       </section>
 
       {sources.error ? (
@@ -466,7 +466,7 @@ export function RankingsPage({ search, navigate }: { search: string; navigate: (
           detail={t('在站点管理中启用或安装站点')}
           action={
             <a className="chip" href="/sources" onClick={(event) => jump(event, '/sources', navigate)}>
-              {t('查看全部')}
+              {t('站点管理')}
             </a>
           }
         />

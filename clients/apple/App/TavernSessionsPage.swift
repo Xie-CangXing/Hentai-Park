@@ -138,6 +138,7 @@ private struct SessionFile: FileDocument {
 
 /// 显式选中角色才新建，已有会话按稳定 ID 继续。无痕只使用独立的临时句柄。
 @MainActor struct TavernSessionsPage: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: ProgressSession
     let incognito: Bool
     let tr: (String) -> String
@@ -269,7 +270,11 @@ private struct SessionFile: FileDocument {
                 ScrollViewReader { proxy in
                 let last=model.id+":"+String(model.messages.count-1)
                 if !busy && !model.messages.isEmpty && visibleMessage != last {
-                    Button(tr("回到底部")){withAnimation{proxy.scrollTo(last,anchor:.bottom)}}
+                    Button(tr("回到底部")) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                            proxy.scrollTo(last, anchor: .bottom)
+                        }
+                    }
                 }
                 List {
                     Section(header: Text(model.title)) {
@@ -278,8 +283,35 @@ private struct SessionFile: FileDocument {
                             let fallback = isUser ? tr("你") : (msg.role == "assistant" ? tr("角色") : msg.role)
                             let sender = msg.name.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
                             VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
-                                Label(sender, systemImage: isUser ? "person.crop.circle.fill" : "person.crop.square")
-                                    .font(.subheadline.weight(.semibold))
+                                HStack(spacing: ParkGap.s) {
+                                    if isUser { Spacer(minLength: 0) }
+                                    Label(sender, systemImage: isUser ? "person.crop.circle.fill" : "person.crop.square")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if !isUser { Spacer(minLength: 0) }
+                                    Menu {
+                                        Button(tr("编辑消息")) { choose(.edit(""),i,model) }
+                                        if !(model.alternatives?[String(i)]?.isEmpty ?? true) {
+                                            Button(tr("切换候选回复")) { perform {
+                                                try await save()
+                                                guard let latest=doc,latest.id==model.id else {return}
+                                                apply(try await session.cycleTavernAlternative(handle,from:latest,at:i))
+                                            } }
+                                        }
+                                        Button(tr("删除"),role:.destructive) { choose(.deleteFromHere,i,model) }
+                                        if i+1<model.messages.count { Button(tr("回滚到此处")) { choose(.rollbackHere,i,model) } }
+                                        Button(tr("从此处分支")) { perform {
+                                            try await save()
+                                            let branch=try await session.branchTavernSession(handle,at:i)
+                                            let next=try branch.document();selected=branch;apply(next);editor=false;lastPlan=""
+                                        } }
+                                    } label: {
+                                        Label(tr("更多"), systemImage: "ellipsis").labelStyle(.iconOnly)
+                                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                                    }
+                                    .accessibilityLabel(Text(tr("更多") + " · " + sender))
+                                }
                                 Text(msg.content).textSelection(.enabled)
                                     .font(.body)
                                     .lineSpacing(3)
@@ -287,23 +319,6 @@ private struct SessionFile: FileDocument {
                                     .padding(.vertical, isUser ? ParkGap.s : 0)
                                     .background(Color.secondary.opacity(isUser ? 0.12 : 0),
                                                 in: RoundedRectangle(cornerRadius: ParkRadii.medium, style: .continuous))
-                                Menu(tr("更多")) {
-                                    Button(tr("编辑消息")) { choose(.edit(""),i,model) }
-                                    if !(model.alternatives?[String(i)]?.isEmpty ?? true) {
-                                        Button(tr("切换候选回复")) { perform {
-                                            try await save()
-                                            guard let latest=doc,latest.id==model.id else {return}
-                                            apply(try await session.cycleTavernAlternative(handle,from:latest,at:i))
-                                        } }
-                                    }
-                                    Button(tr("删除"),role:.destructive) { choose(.deleteFromHere,i,model) }
-                                    if i+1<model.messages.count { Button(tr("回滚到此处")) { choose(.rollbackHere,i,model) } }
-                                    Button(tr("从此处分支")) { perform {
-                                        try await save()
-                                        let branch=try await session.branchTavernSession(handle,at:i)
-                                        let next=try branch.document();selected=branch;apply(next);editor=false;lastPlan=""
-                                    } }
-                                }
                             }
                             .frame(maxWidth: 640, alignment: isUser ? .trailing : .leading)
                             .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
@@ -315,7 +330,7 @@ private struct SessionFile: FileDocument {
                     }
                     Section(header: Text(tr("草稿"))) {
                         TextEditor(text:$draft).frame(minHeight:60).accessibilityIdentifier("tavern-session-input")
-                        Button(tr("发送")){startTurn(.reply,handle,model)}.disabled(draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        Button(tr("发送")){startTurn(.reply,handle,model)}.buttonStyle(.borderedProminent).disabled(draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                         if model.messages.last?.role=="assistant"{
                             Button(tr("续写")){startTurn(.continuation,handle,model)}
                             Button(tr("重新生成")){startTurn(.regenerate,handle,model)}

@@ -40,6 +40,8 @@ import java.util.Locale
 import kotlinx.coroutines.*
 import uniffi.park_ffi.*
 
+private data class BackupRow(val file: File, val modified: Long, val bytes: Long)
+
 internal fun backupDirectory(context: Context) = File(context.getExternalFilesDir(null) ?: context.filesDir, "backups")
 internal fun backupTimestamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
 
@@ -49,7 +51,11 @@ internal fun StoragePathRow(prefs: ReaderPreferences, label: String, path: Strin
     ListItem(
         colors = ListItemDefaults.colors(containerColor = settingsGroupColor()),
         headlineContent = { Text(prefs.tr(label)) },
-        supportingContent = { SelectionContainer { Text(path) } },
+        supportingContent = {
+            SelectionContainer {
+                Text(path, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        },
         trailingContent = {
             TextButton(onClick = {
                 context.getSystemService(ClipboardManager::class.java)
@@ -130,11 +136,12 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
     var reviewing by remember { mutableStateOf(false) }
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> external=uri?.toString() }
     var revision by remember { mutableIntStateOf(0) }
-    var files by remember { mutableStateOf(emptyList<File>()) }
+    var files by remember { mutableStateOf(emptyList<BackupRow>()) }
     LaunchedEffect(revision,dir,prefs.backupRevision) {
         files = withContext(Dispatchers.IO) {
             if (!dir.exists()) emptyList() else dir.listFiles { f -> f.isFile && f.extension == "parkbak" }
-                ?.sortedByDescending { it.name } ?: emptyList<File>().also { error = "加载失败" }
+                ?.map { BackupRow(it, it.lastModified(), it.length()) }
+                ?.sortedByDescending { it.modified } ?: emptyList<BackupRow>().also { error = "加载失败" }
         }
     }
     val embedded = LocalEmbeddedSettingsPane.current
@@ -176,17 +183,17 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
                 color = MaterialTheme.colorScheme.error)
             SettingsGroup { StoragePathRow(prefs,"备份目录",dir.absolutePath) }
             } }
-            items(files,key={it.name}) { file ->
+            items(files, key = { it.file.name }) { (file, modified, bytes) ->
                 var menu by remember { mutableStateOf(false) }
                 ListItem(modifier=Modifier.clickable(enabled=active==null && !deleting){restoreFile=file.name},headlineContent={
                     Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
-                        .format(Date(file.lastModified())))
+                        .format(Date(modified)) + " · " + android.text.format.Formatter.formatShortFileSize(context, bytes))
                 }, supportingContent = {
                     Text(file.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
                 }, trailingContent={
                     Box {
                         IconButton(enabled=active==null && !deleting,onClick={menu=true}) {
-                            Icon(painterResource(R.drawable.more_action), prefs.tr("更多"))
+                            Icon(painterResource(R.drawable.more_action), prefs.tr("更多") + " · " + file.name)
                         }
                         DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
                             DropdownMenuItem(text={Text(prefs.tr("复制"))},onClick={
@@ -289,6 +296,7 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
         fun dismiss() {restoreFile=null;external=null;password=""}
         AlertDialog(onDismissRequest=::dismiss,title={Text(prefs.tr("恢复备份？"))},text={
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                restoreFile?.let { SelectionContainer { Text(it) } }
                 Text(prefs.tr("备份会与当前数据合并：收藏与进度保留合并规则，设置会被覆盖；如果包含登录与确认状态，也会替换对应站点的当前会话。"))
                 BackupPassword(prefs.tr("备份密码（本机或未加密备份留空）"),password) { password=it }
             }

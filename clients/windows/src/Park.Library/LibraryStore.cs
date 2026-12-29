@@ -56,6 +56,16 @@ public sealed class LibraryStore
     private WorkItem ReadWork(string source, JsonObject item) =>
         WorkItem.FromJson(source, item, item["mediaKind"] is null ? _sourceType?.Invoke(source) : null);
 
+    // Some history and favorite snapshots omit the title but retain it in works.title.
+    private WorkItem ReadShelfWork(string source, string id, string snapshot, string? title)
+    {
+        var item = JsonNode.Parse(snapshot) as JsonObject ?? [];
+        item["id"] = id;
+        if (string.IsNullOrWhiteSpace(item["title"]?.GetValue<string>()) && !string.IsNullOrWhiteSpace(title))
+            item["title"] = title;
+        return ReadWork(source, item);
+    }
+
     public async Task FlushAsync(CancellationToken ct = default)
     {
         await _queueGate.WaitAsync(ct).ConfigureAwait(false);
@@ -270,7 +280,7 @@ public sealed class LibraryStore
                        (SELECT json_group_array(c.name)
                         FROM work_categories m JOIN categories c ON c.id = m.category_id
                         WHERE m.source = w.source AND m.work_id = w.id) AS cats,
-                       COALESCE(h.time, 0)
+                       COALESCE(h.time, 0), w.title
                 FROM works w
                 LEFT JOIN history h ON h.source = w.source AND h.work_id = w.id
                 WHERE w.favorite = 1
@@ -284,9 +294,8 @@ public sealed class LibraryStore
                 if (!string.IsNullOrEmpty(sourceFilter) && !string.Equals(src, sourceFilter, StringComparison.Ordinal))
                     continue;
 
-                var jsonStr = reader.GetString(2);
-                var obj = JsonNode.Parse(jsonStr) as JsonObject ?? [];
-                var work = ReadWork(src, obj);
+                var work = ReadShelfWork(src, reader.GetString(1), reader.GetString(2),
+                    reader.IsDBNull(6) ? null : reader.GetString(6));
                 long? favAt = reader.IsDBNull(3) ? null : reader.GetInt64(3);
 
                 var cats = new List<string>();
@@ -578,7 +587,7 @@ public sealed class LibraryStore
         {
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = $"""
-                SELECT h.source, h.work_id, h.time, h.chapter_id, h.chapter_title, h.page, h.page_count, h.position, w.json
+                SELECT h.source, h.work_id, h.time, h.chapter_id, h.chapter_title, h.page, h.page_count, h.position, w.json, w.title
                 FROM history h
                 JOIN works w ON w.source = h.source AND w.id = h.work_id
                 WHERE ($source IS NULL OR h.source = $source)
@@ -604,10 +613,8 @@ public sealed class LibraryStore
             while (await r.ReadAsync(ct).ConfigureAwait(false))
             {
                 var src = r.GetString(0);
-                var obj = JsonNode.Parse(r.GetString(8)) as JsonObject ?? [];
-                obj["id"] = r.GetString(1);
                 list.Add(new HistoryEntry(
-                    ReadWork(src, obj),
+                    ReadShelfWork(src, r.GetString(1), r.GetString(8), r.IsDBNull(9) ? null : r.GetString(9)),
                     r.GetInt64(2),
                     r.IsDBNull(3) ? null : r.GetString(3),
                     r.IsDBNull(4) ? null : r.GetString(4),

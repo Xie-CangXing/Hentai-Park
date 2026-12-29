@@ -1,3 +1,4 @@
+import { useSeekPreview } from './seek-preview.js';
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
 import type { ApiChapter } from './api.js';
 import { t } from './i18n.js';
@@ -10,7 +11,7 @@ type Album = {
   tracks: Track[];
   joined: boolean;
   fromNavigation?: boolean;
-  pending?: { id: string; position: number };
+  pending?: { id: string; position: number; paused: boolean };
 };
 
 // This is playback state only. Never persist authorizations or subtitle text.
@@ -60,7 +61,7 @@ function current(chapter: Pick<ApiChapter, 'source'|'workId'|'chapterId'>) {
 export function consumeJump(source:string, workId:string, chapterId:string) {
   const a = current({source, workId, chapterId});
   if (a?.pending?.id !== chapterId) return;
-  const position=a.pending.position;
+  const position=a.pending;
   a.pending=undefined;
   return position;
 }
@@ -76,6 +77,11 @@ export function VoiceTimeline({reader,media,cues,navigate,token}:{
   const [,refresh]=useState(0);
   const index=a?.tracks.findIndex(t=>t.chapterId===reader.chapterId) ?? -1;
   const track=a?.tracks[index];
+  const { preview, handlers } = useSeekPreview(track, value => {
+    if (!a || !known) return;
+    const target = offsets.findLastIndex(offset => offset <= value);
+    if (target >= 0) jump(a.tracks[target], value - offsets[target], media.current?.paused ?? true);
+  });
   useEffect(()=>{
     if(!track || !cues.length)return;
     track.cues=cues;
@@ -103,13 +109,13 @@ export function VoiceTimeline({reader,media,cues,navigate,token}:{
     };
   },[a,index,track,media,token,navigate]);
   if(!a||!track||a.tracks.length<2)return null;
-  function jump(target:Track,position:number){
+  function jump(target:Track,position:number,paused=false){
     if(!a || a!==album)return;
     if(target===track){
       if(media.current)media.current.currentTime=position;
       return;
     }
-    a.pending={id:target.chapterId,position};
+    a.pending={id:target.chapterId,position,paused};
     navigate('/watch/'+[reader.source,reader.workId,target.chapterId].map(encodeURIComponent).join('/'));
   }
   let total=0;
@@ -117,20 +123,38 @@ export function VoiceTimeline({reader,media,cues,navigate,token}:{
   const known=a.tracks.every(t=>t.duration && t.duration>0 && Number.isFinite(t.duration));
   const position=offsets[index]+time;
   return <section className="audio-subtitles">
-    <label><input type="checkbox" checked={joined} onChange={e=>{a.joined=e.target.checked;setJoined(a.joined);}} /> {t('合并曲目时间轴与字幕')}</label>
+    <div className="voice-timeline-heading">
+      <strong>{t('播放列表')}</strong>
+      <label><input type="checkbox" checked={joined} onChange={e=>{a.joined=e.target.checked;setJoined(a.joined);}} /> {t('合并曲目时间轴与字幕')}</label>
+    </div>
+    {!joined && <div className="voice-track-list" role="list" aria-label={t('播放列表')}>
+      {a.tracks.map((item,i)=><div key={item.chapterId} role="listitem">
+        <button
+          type="button"
+          aria-current={i===index?'true':undefined}
+          className={'voice-track-row '+(i===index?'active':'')}
+          onClick={()=>jump(item,0)}
+        >
+          <span className="voice-track-number" aria-hidden="true">{String(i+1).padStart(2,'0')}</span>
+          <strong>{item.title}</strong>
+          {item.duration && item.duration > 0 ? <time dir="ltr">{clock(item.duration)}</time> : null}
+        </button>
+      </div>)}
+    </div>}
     {joined && <>
       {known && <div className="action-row">
         <input type="range" aria-label={t('合并曲目时间轴与字幕')} style={{flex:1,minWidth:100}} min={0} max={total} step={0.1}
-          value={position} onChange={e=>{
-            const at=Number(e.target.value);
-            const target=offsets.filter(n=>n<=at).length-1;
-            jump(a.tracks[target],at-offsets[target]);
-          }}/>
-        <span>{clock(position)} / {clock(total)}</span>
+          value={preview ?? position}
+          dir="ltr" {...handlers}/>
+        <span dir="ltr">{clock(preview ?? position)} / {clock(total)}</span>
       </div>}
       <div className="voice-cue-list">
         {a.tracks.map((item,i)=><div key={item.chapterId}>
-          <button type="button" className={'voice-cue-row '+(i===index?'active':'')} onClick={()=>jump(item,0)}>{item.title}</button>
+          <button type="button" className={'voice-track-row '+(i===index?'active':'')} aria-current={i===index?'true':undefined} onClick={()=>jump(item,0)}>
+            <span className="voice-track-number" aria-hidden="true">{String(i+1).padStart(2,'0')}</span>
+            <strong>{item.title}</strong>
+            {item.duration && item.duration > 0 ? <time dir="ltr">{clock(item.duration)}</time> : null}
+          </button>
           {item.cues?.map((cue,j)=><button type="button" key={j} className={'voice-cue-row '+(i===index&&time>=cue.startTime&&time<cue.endTime?'active':'')}
             onClick={()=>jump(item,cue.startTime)}>{clock((known?offsets[i]:0)+cue.startTime)} · {cue.text}</button>)}
         </div>)}

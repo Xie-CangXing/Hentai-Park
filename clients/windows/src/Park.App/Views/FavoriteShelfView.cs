@@ -67,43 +67,35 @@ internal sealed class FavoriteShelfView(bool showHistory = false, HistoryDomainS
         var library = AppHost.Instance.Library;
 
         var headerRow = new Grid { ColumnSpacing = 12 };
-        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        headerRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        headerRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var heading = ParkKit.SerifHeader(L.Tr(history ? "历史" : "收藏"), 26);
-        heading.VerticalAlignment = VerticalAlignment.Center;
-        headerRow.Children.Add(heading);
-
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
-        Grid.SetColumn(tabs, 1);
+        var tabs = new FlowWrapPanel { HorizontalSpacing = 4, VerticalSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
         headerRow.Children.Add(tabs);
 
         var headerTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         var translations = new DiscoveryTitles();
         headerTools.Children.Add(translations.Controls);
-        var shortcuts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (!history) shortcuts.Children.Add(ParkKit.TonalButton(L.Tr("角色卡与世界书"), "\uE82D", onClick: () =>
-            window.NavigatePrimary(() => TavernCatalogView.Create(window), true, page)));
-        if (!history) shortcuts.Children.Add(ParkKit.TonalButton(L.Tr("播放列表"), "\uE8FD", onClick: () =>
-            window.NavigatePrimary(() => AuthorPlaylistViews.Shelf(window), true, page)));
-        if (!history && AppHost.Instance.Sources.AllSources.Any(site => site.Enabled &&
-            site.Manifest.RawManifest["capabilities"]?["favorites"]?.GetValue<bool>() == true))
-            shortcuts.Children.Add(ParkKit.TonalButton(L.Tr("原站收藏"), onClick: () =>
-                window.NavigatePrimary(() => SiteShelf(navigation), true, page)));
-        headerTools.Children.Add(shortcuts);
-        Grid.SetColumn(headerTools, 2);
-        headerRow.Children.Add(headerTools);
-        headerRow.SizeChanged += (_, e) =>
+        var shortcuts = ParkKit.TonalButton(L.Tr("更多"), "\uE712");
+        var destinations = new MenuFlyout();
+        var categories = new MenuFlyoutItem { Text = L.Tr("管理分类") };
+        destinations.Items.Add(categories);
+        destinations.Items.Add(new MenuFlyoutSeparator());
+        void Destination(string title, Func<FrameworkElement> create)
         {
-            var stacked = e.NewSize.Width > 0 && e.NewSize.Width < 760;
-            Grid.SetRow(headerTools, stacked ? 1 : 0);
-            Grid.SetColumn(headerTools, stacked ? 0 : 2);
-            Grid.SetColumnSpan(headerTools, stacked ? 3 : 1);
-            headerRow.RowSpacing = stacked ? 8 : 0;
-        };
+            var item = new MenuFlyoutItem { Text = title };
+            item.Click += (_, _) => window.NavigatePrimary(create, true, page);
+            destinations.Items.Add(item);
+        }
+        Destination(L.Tr("角色卡与世界书"), () => TavernCatalogView.Create(window));
+        Destination(L.Tr("播放列表"), () => AuthorPlaylistViews.Shelf(window));
+        if (AppHost.Instance.Sources.AllSources.Any(site => site.Enabled &&
+            site.Manifest.RawManifest["capabilities"]?["favorites"]?.GetValue<bool>() == true))
+            Destination(L.Tr("原站收藏"), () => SiteShelf(navigation));
+        shortcuts.Flyout = destinations;
+        headerTools.Children.Add(shortcuts);
+        Grid.SetColumn(headerTools, 1);
+        headerRow.Children.Add(headerTools);
 
         var headerBorder = new Border
         {
@@ -111,6 +103,14 @@ internal sealed class FavoriteShelfView(bool showHistory = false, HistoryDomainS
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(0, 0, 0, 10),
             Child = headerRow,
+        };
+        categories.Click += async (_, _) =>
+        {
+            if (editing) return;
+            editing = true;
+            try { await CategoryManagerDialog.ShowAsync(layout.XamlRoot, library); await Refresh(); }
+            catch { status.Text = L.Tr("加载失败"); }
+            finally { editing = false; }
         };
         layout.Children.Add(headerBorder);
         layout.Children.Add(toolbar);
@@ -179,7 +179,7 @@ internal sealed class FavoriteShelfView(bool showHistory = false, HistoryDomainS
             selectionSurface.Visibility = Visibility.Collapsed;
             headerBorder.Visibility = selecting ? Visibility.Collapsed : Visibility.Visible;
             shortcuts.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
-            heading.Text = L.Tr(history ? "历史" : "收藏");
+            translations.Controls.Visibility = Visibility.Collapsed;
             status.Text = "";
             tabs.Children.Clear();
             foreach (var (isHistory, title) in new[] { (false, "收藏"), (true, "历史") })
@@ -204,6 +204,7 @@ internal sealed class FavoriteShelfView(bool showHistory = false, HistoryDomainS
                     var hasFilter = historySource is not null || historyKeyword.Length > 0 || historyScope is not null;
                     if (current != revision) return;
                     toolbar.Children.Clear();
+                    translations.Controls.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
                     if (items.Count > 0 || hasFilter || before is not null)
                         toolbar.Children.Add(ParkKit.TonalButton(L.Tr("筛选"), onClick: async () => await FilterHistory()));
                     status.Text = string.Join(" · ", new[] {
@@ -313,18 +314,13 @@ internal sealed class FavoriteShelfView(bool showHistory = false, HistoryDomainS
                 }
                 else
                 {
+                    translations.Controls.Visibility = entries.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
                     if (entries.Count > 0) toolbar.Children.Add(ParkKit.TonalButton(L.Tr("筛选与排序"), onClick: () => _ = Filter()));
-                    toolbar.Children.Add(ParkKit.TonalButton(L.Tr("管理分类"), onClick: async () =>
-                    {
-                        if (editing) return;
-                        editing = true;
-                        try { await CategoryManagerDialog.ShowAsync(layout.XamlRoot, library); await Refresh(); }
-                        catch { status.Text = L.Tr("加载失败"); }
-                        finally { editing = false; }
-                    }));
                     if (entries.Count == 0)
                     {
-                        body.Children.Add(ParkKit.EmptyState("\uE8F1", L.Tr("还没有收藏"), L.Tr("在作品详情页点“收藏”，作品就会出现在这里")));
+                        var discover = ParkKit.PrimaryButton(L.Tr("发现"), onClick: () => window.OpenDiscoverDomain(null));
+                        body.Children.Add(ParkKit.EmptyState("\uE8F1", L.Tr("还没有收藏"),
+                            L.Tr("在作品详情页点“收藏”，作品就会出现在这里"), discover));
                         return;
                     }
                     toolbar.Children.Add(ParkKit.TonalButton(L.Tr(category is null ? "检查全部更新" : "检查当前分类的更新"), onClick: () => _ = CheckUpdates()));

@@ -472,19 +472,25 @@ impl Shelf {
             self.status.append(&header);
         }
         if count == 0 {
-            let empty = dim_label(&shell.tr(if total > 0 {
+            let text = shell.tr(if total > 0 {
                 "没有匹配的记录"
             } else if favorites {
                 "还没有收藏"
             } else {
                 "暂无浏览记录"
-            }));
-            empty.set_halign(gtk::Align::Center);
-            empty.set_margin_top(32);
-            self.status.append(&empty);
+            });
+            let icon = if total > 0 {
+                "edit-find-symbolic"
+            } else if favorites {
+                "starred-symbolic"
+            } else {
+                "document-open-recent-symbolic"
+            };
+            self.status.append(&page_message(icon, &text));
             if favorites && total == 0 {
                 let hint = dim_label(&shell.tr("在作品详情页点“收藏”，作品就会出现在这里"));
                 hint.set_halign(gtk::Align::Center);
+                hint.set_justify(gtk::Justification::Center);
                 self.status.append(&hint);
             }
         }

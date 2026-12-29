@@ -1,5 +1,5 @@
 import { uuid } from './uuid.js';
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { api, directImageUrl, mediaUrl, type MediaTokenRequest } from './api.js';
 import { useSharedSelector } from './native.js';
 import { t } from './i18n.js';
@@ -42,6 +42,32 @@ if (typeof window !== 'undefined') {
   });
 }
 
+// Native lazy loading delays the image GET, but not the preceding grant request.
+const pendingCovers = new WeakMap<Element, () => void>();
+let coverObserver: IntersectionObserver | undefined;
+
+function loadWhenNear(element: Element | null, load: () => void) {
+  if (!element || typeof IntersectionObserver === 'undefined') {
+    load();
+    return;
+  }
+  const observer = coverObserver ??= new IntersectionObserver((entries, self) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      const start = pendingCovers.get(target);
+      pendingCovers.delete(target);
+      self.unobserve(target);
+      start?.();
+    }
+  }, { rootMargin: '400px' });
+  pendingCovers.set(element, load);
+  observer.observe(element);
+  return () => {
+    observer.unobserve(element);
+    pendingCovers.delete(element);
+  };
+}
+
 /**
  * 1-RTT Image Component: uses deterministic `/api/v1/media/direct/:authorizationId` directly in `<img>`
  * (zero `POST /api/v1/media/tokens` preflight storm, zero JS ReadableStream/Blob duplication, native HTTP cache).
@@ -74,6 +100,7 @@ function CoverContent({
   openOnError = false,
 }: CoverProps) {
   const coverBlur = useSharedSelector((s) => s.coverBlur);
+  const container = useRef<HTMLDivElement>(null);
   const direct = directImageUrl(authorization);
   const [attempt, setAttempt] = useState(0);
   const [fallbackToken, setFallbackToken] = useState<string>();
@@ -100,18 +127,23 @@ function CoverContent({
     setFallbackToken(undefined);
     if (direct) return;
     const abort = new AbortController();
-    void api
-      .mediaToken(authorization, abort.signal)
-      .then((grant) => {
-        if (!abort.signal.aborted) setFallbackToken(grant.token);
-      })
-      .catch((reason) => {
-        if (!abort.signal.aborted) {
-          setError(reason instanceof Error ? reason.message : t('图片加载失败，请重试。'));
-        }
-      });
-    return () => abort.abort();
-  }, [direct, authorization.authorizationId, authorization.resourceKey, attempt, buster]);
+    const stopWatching = loadWhenNear(eager ? null : container.current, () => {
+      void api
+        .mediaToken(authorization, abort.signal)
+        .then((grant) => {
+          if (!abort.signal.aborted) setFallbackToken(grant.token);
+        })
+        .catch((reason) => {
+          if (!abort.signal.aborted) {
+            setError(reason instanceof Error ? reason.message : t('图片加载失败，请重试。'));
+          }
+        });
+    });
+    return () => {
+      stopWatching?.();
+      abort.abort();
+    };
+  }, [direct, eager, authorization.authorizationId, authorization.resourceKey, attempt, buster]);
 
   const base = direct ?? (fallbackToken ? mediaUrl(fallbackToken) : undefined);
   let resolvedSrc = base;
@@ -125,6 +157,7 @@ function CoverContent({
 
   return (
     <div
+      ref={container}
       className={'authorized-image ' + className}
       data-unblurred={unblurred ? 'true' : undefined}
     >

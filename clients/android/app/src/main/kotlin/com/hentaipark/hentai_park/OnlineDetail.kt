@@ -296,20 +296,23 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
     }
     val isGame=!metadata && site.optString("category")=="onlineGame" && site.optJSONObject("capabilities")?.optBoolean("onlineGame")==true
     var playingGame by rememberSaveable{mutableStateOf(false)}
-    if(isGame && playingGame){
+    if (isGame && playingGame) {
+        UseReaderToolbar()
         BackHandler{playingGame=false}
         GameScreen(source,id,prefs,title=title){playingGame=false};return
     }
     var voice by rememberSaveable {mutableStateOf(initialEpisode!=null)}
     var voiceTrack by rememberSaveable(source,id){mutableStateOf(initialEpisode)}
     val isVoice=!metadata && site.optString("type")=="voice"
-    if(isVoice && voice){
+    if (isVoice && voice) {
+        UseReaderToolbar()
         VoiceDirectory(store,prefs,source,id,item,voiceTrack){voice=false}
         return
     }
     val live=!metadata && site.optString("category")=="live"
     var playingLive by rememberSaveable {mutableStateOf(false)}
-    if(live && playingLive){
+    if (live && playingLive) {
+        UseReaderToolbar()
         BackHandler{playingLive=false}
         LivePlayer(source,id,title,site,prefs,back={playingLive=false})
         return

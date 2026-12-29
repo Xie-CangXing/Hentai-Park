@@ -86,7 +86,7 @@ async function normalizeSearchImage(file: File, signal: AbortSignal) {
 
 const reverseGroups = [['general', '通用'], ['gallery', '本子'], ['anime', '里番'], ['jav', 'JAV']] as const;
 
-export function ReverseSearch({ navigate }: { navigate: (to: string) => void }) {
+export function ReverseSearch({ navigate, standalone = false }: { navigate: (to: string) => void; standalone?: boolean }) {
   const sourceNames = useContext(SourceNames);
   const services = useAsync(() => allPages(api.sources), []);
   const picker = useRef<HTMLInputElement>(null);
@@ -275,10 +275,14 @@ export function ReverseSearch({ navigate }: { navigate: (to: string) => void }) 
         }
       }}
     >
-      <header>
-        <h2>{t('寻找图片出处')}</h2>
-        <p>{t('从截图或插画查找出处，再用作品名或番号搜索资源')}</p>
-      </header>
+      {standalone ? (
+        <PageHeader title={t('图片反搜')} description={t('从截图或插画查找出处，再用作品名或番号搜索资源')} />
+      ) : (
+        <header>
+          <h2>{t('寻找图片出处')}</h2>
+          <p>{t('从截图或插画查找出处，再用作品名或番号搜索资源')}</p>
+        </header>
+      )}
       <input hidden ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif"
         onChange={event => {
           const next = event.target.files?.[0];
@@ -995,7 +999,7 @@ export function SearchPage({
     <span className="search-scope-label" id={scopeDescriptionId}>
       {t('搜索范围：')}{' '}
       {initialSource ? <bdi>{sourceLabel(initialSource)}</bdi> : awaitingCatalog ? t('正在加载') :
-        t('参与搜索的站点') + ' · ' + eligibleMultiSources.length + ' / ' + candidates.length}
+        <>{t('参与搜索的站点')} · <bdi className="search-count">{eligibleMultiSources.length} / {candidates.length}</bdi></>}
       {!initialSource && eligibleMultiSources.length > 0 && eligibleMultiSources.length <= 5 && ' · ' + eligibleMultiSources.map(sourceLabel).join('、')}
       {streamingProgress ? ` · ${streamingProgress.done} / ${streamingProgress.total}` : ''}
     </span>
@@ -1003,8 +1007,7 @@ export function SearchPage({
 
   return (
     <div className="search-page">
-      <PageHeader title={initialSource ? t('站内搜索') : t('搜索')}
-        description={initialSource || initialQuery || filterCount ? undefined : t('提交关键词后并发查询各站点，命中结果实时流式呈现。')}>
+      <PageHeader title={initialSource ? t('站内搜索') : t('搜索')}>
         <SearchBox
           scopeDescriptionId={scopeDescriptionId}
           navigate={navigate}
@@ -1126,7 +1129,7 @@ export function SearchPage({
           </div>
         </details>
 
-        <div className="filter-row">
+        {(initialQuery || results.length > 0 || loading) && <div className="filter-row result-layout">
           {!initialSource && <Button aria-pressed={view === 'grouped'} onClick={() => setViewInUrl('grouped')}>
             {t('站点分组')}
           </Button>}
@@ -1136,7 +1139,7 @@ export function SearchPage({
           <Button aria-pressed={view === 'list'} onClick={() => setViewInUrl('list')}>
             {t('列表')}
           </Button>
-        </div>
+        </div>}
       </div>
 
       {locallyEmpty && <p role="status">
@@ -1185,21 +1188,18 @@ export function SearchPage({
               const fullSourceHref = submitUrl(initialQuery, initialScope, src, '', batch ? 12 : initialLimit, defaultLayout(sourceCatalog.data?.find(item => item.source === src)?.manifest), initialFilters)
                 + (initialFilters || dateParams.has('filters') ? '' : '&filters=') + groupKeywords(batch);
               return (
-                <section className="section-block" key={src} aria-label={sourceLabel(src)}>
-                  <div className="section-header" style={{ marginBottom: 12 }}>
-                    <h2 style={{ margin: 0 }}>{sourceLabel(src)}</h2>
-                    <a href={fullSourceHref} onClick={event => navigateClick(event, href => {
+                <section className="section-block result-group" key={src} aria-label={sourceLabel(src)}>
+                  <ContentShelf
+                    local
+                    heading
+                    action={<a href={fullSourceHref} onClick={event => navigateClick(event, href => {
                       navigate(href);
                       if (batch && location.href === new URL(href, location.origin).href) {
                         saveVisit(ensureVisitKey(cacheScope(src)), batch);
                       }
                     }, fullSourceHref)}>
-                      {t('查看此站全部')} ({groupItems.length}+)
-                    </a>
-                  </div>
-                  <ContentShelf
-                    local
-                    heading={false}
+                      {t('查看此站全部')}
+                    </a>}
                     shelf={{ key: src, source: src, title: sourceLabel(src), items: groupItems }}
                     navigate={navigate}
                     renderItem={(work) => <WorkCard work={work} navigate={navigate} />}

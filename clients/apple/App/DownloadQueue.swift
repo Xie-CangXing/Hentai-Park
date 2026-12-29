@@ -295,6 +295,8 @@ extension Notification.Name {
   @EnvironmentObject private var queue: DownloadQueue
   let works: [LibraryWork]
   let allWorks: [LibraryWork]
+  let hasGameDownloads: Bool
+  @Binding var showImport: Bool
   let untypedSources: Set<String>
   let session: ProgressSession
   let tr: (String) -> String
@@ -307,7 +309,6 @@ extension Notification.Name {
   @State private var showLimits = false
   let incognito: Bool
   @State private var showFolders = false
-  @State private var showImport = false
   @State private var importMessage: String?
   let showExports: () -> Void
   let manageCategories: () -> Void
@@ -317,6 +318,11 @@ extension Notification.Name {
   private let kinds = [("comic", "漫画"), ("video", "视频"), ("voice", "音声"), ("novel", "小说"),
                        ("tavern", "酒馆"), ("game", "游戏"), ("article", "吃瓜"), ("mixed", "混合"), ("unknown", "未知")]
   private let statuses = ["等待下载", "下载中", "已暂停", "下载完成", "下载失败"]
+
+  private var needsTools: Bool {
+    selection.kind != nil || selection.status != nil || hasGameDownloads ||
+      allWorks.contains { $0.downloaded || $0.invalidDownload }
+  }
 
   private var selectable: [LibraryWork] { works.filter { $0.pendingDeletion == nil } }
   private var selectedWorks: [LibraryWork] { selectable.filter { selection.selected.contains($0.libraryID) } }
@@ -361,9 +367,11 @@ extension Notification.Name {
 
   private var actions: some View {
     Menu {
-      queueButton(resume: false, selected: false)
-      queueButton(resume: true, selected: false)
-      Divider()
+      if allWorks.contains(where: { $0.downloaded }) {
+        queueButton(resume: false, selected: false)
+        queueButton(resume: true, selected: false)
+        Divider()
+      }
       Button { showFolders = true } label: { Label(tr("只读文件夹"), systemImage: "folder") }
       Button { showImport = true } label: { Label(tr("导入本地漫画"), systemImage: "square.and.arrow.down") }
       Button(action: showExports) { Label(tr("导出任务"), systemImage: "square.and.arrow.up") }
@@ -393,7 +401,7 @@ extension Notification.Name {
           Button(tr("取消")) { selection.finish(); failed = false }
             .keyboardShortcut(.cancelAction).buttonStyle(ParkGlassPillButtonStyle())
         } else {
-          modeButton()
+          if needsTools { modeButton() }
           actions
         }
       }.padding(.horizontal, 16)
@@ -407,7 +415,7 @@ extension Notification.Name {
               confirming = !targets.isEmpty
             }.disabled(selectedWorks.isEmpty)
           }
-        } else { filters }
+        } else if needsTools { filters }
       }.padding(.horizontal, 16).padding(.vertical, 3)
       if let importMessage { Text(tr(importMessage)).padding(.horizontal) }
       if failed { Text(tr("操作失败，请重试")).padding(.horizontal) }
@@ -1029,7 +1037,10 @@ extension Notification.Name {
         }
         Section(header: Text(tr("已导出"))) {
           if failed { Text(tr("加载失败")); Button(tr("重试")) { retry += 1 } }
-          else if files.isEmpty && jobs.jobs.isEmpty { Text(tr("还没有导出文件")) }
+          else if files.isEmpty && jobs.jobs.isEmpty {
+            ParkEmptyStateView(icon: "square.and.arrow.up", title: tr("还没有导出文件"))
+              .listRowBackground(Color.clear)
+          }
           ForEach(files, id: \.self) { file in
             VStack(alignment: .leading) {
               SavedFileExportButton(url: file, filename: file.lastPathComponent, label: file.lastPathComponent, tr: tr)

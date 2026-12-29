@@ -29,7 +29,7 @@ pub(super) fn site(shell: Rc<Shell>, source: String, name: String) {
             }
         });
         let feeds = rows(&list.manifest["feeds"]);
-        if !feeds.is_empty() {
+        if feeds.len() > 1 {
             let labels: Vec<_> = feeds.iter().map(|f| s.tr(&string(f, "label"))).collect();
             let choices =
                 gtk::DropDown::from_strings(&labels.iter().map(String::as_str).collect::<Vec<_>>());
@@ -66,7 +66,7 @@ pub(super) fn site(shell: Rc<Shell>, source: String, name: String) {
         } else {
             bind_directory_focus(&list, &p);
         }
-        let actions = row(6);
+        let actions = column(2);
         let (s1, m) = (s.clone(), list.manifest.clone());
         actions.append(&button(&s.tr("站点设置"), move || {
             super::site_settings::open(s1.clone(), m.clone())
@@ -89,8 +89,11 @@ pub(super) fn site(shell: Rc<Shell>, source: String, name: String) {
                 open_site(s.clone(), p.clone(), k.clone(), url.clone())
             }));
         }
-        p.body.append(&actions);
         community::actions(&list, &actions);
+        let more = more_menu(&actions, &s.tr("更多"));
+        more.set_hexpand(!can_search);
+        more.set_halign(gtk::Align::End);
+        toolbar.append(&more);
         list.mount();
         if !list.feed.borrow().is_empty() {
             list.enter_feed();
@@ -1045,7 +1048,7 @@ fn short_video_button(
             string(manifest, "key"),
             Rc::new(entries.to_vec()),
         );
-        out.append(&button(&s.clone().tr("短视频模式"), move || {
+        let shorts = button(&s.clone().tr("短视频模式"), move || {
             crate::media::paged_short_videos(
                 &s.window,
                 s.app.clone(),
@@ -1053,7 +1056,10 @@ fn short_video_button(
                 videos.clone(),
                 next.clone(),
             )
-        }));
+        });
+        shorts.set_halign(gtk::Align::Start);
+        shorts.add_css_class("suggested-action");
+        out.append(&shorts);
     }
 }
 
@@ -1735,7 +1741,8 @@ fn render_detail(
         actions.append(&fav);
         if !shell.app.incognito() {
             let (s, work, target) = (shell.clone(), item.clone(), site.clone());
-            actions.append(&button(&shell.tr("迁移到其他站点"), move || {
+            let management = column(2);
+            management.append(&button(&shell.tr("迁移到其他站点"), move || {
                 migrate(s.clone(), target.clone(), work.clone())
             }));
             for author in rows(&item["authors"])
@@ -1801,8 +1808,9 @@ fn render_detail(
                         },
                     );
                 });
-                actions.append(&toggle);
+                management.append(&toggle);
             }
+            actions.append(&more_menu(&management, &shell.tr("更多")));
         }
     }
     if m["capabilities"]["comments"] == true && item["commentsAvailable"] != false {

@@ -277,9 +277,11 @@ GitHub Release 正文就是应用内更新对话框的内容，由各平台更�
 
 ## 跨平台构建与发布
 
-- 在默认分支手动运行 `release.yml` 并选择 `build`，或推送到 `codex/release-*` 候选分支。Android 三个 ABI 的正式签名 APK、Apple IPA 与通用 macOS ZIP、Windows 两种架构的安装程序与便携包、Linux amd64 的 deb 与 [Web 检查和镜像构建](web/DEVELOPMENT.md#发布流水线)并行执行。候选阶段需要两个镜像仓库的写权限，按摘要推送 amd64 和 arm64 镜像，不更新任何发布标签。镜像摘要工件和各端分发包均保留 7 天。
-- 将通过验收的同一提交放到默认分支并创建版本标签，再在标签上执行 `publish`。填写构建运行号和三个已验 APK 摘要。流程核对提交、工件、包名、版本码、ABI 和证书，从同一候选运行读取两份 Web 镜像摘要，合并并核对双架构索引后把原工件附到同一 GitHub Release。发布阶段不重新构建镜像。重跑上传时使用 `--clobber` 覆盖同名附件。发布工作流也可在默认分支运行，此时填写已签收的标签以定位原工件。
-- 发布体验版时，在 `publish` 阶段勾选 `prerelease`。新建的 GitHub Release 会标记为 Pre-release。Web 镜像同步推送到 Docker Hub 和 GHCR，体验版只发布版本号和提交标签，保留两端稳定版的 `latest`。工作流核对两端标签的镜像索引后才创建 GitHub Release。
+- 在 GitHub Actions 手动运行[全平台发布](../.github/workflows/release.yml)。普通推送到 `main` 不会发版。需要自动发布时，在默认分支选择 `build-and-publish`，标签、运行号和三个 APK 摘要留空。命令行可用 `gh workflow run release.yml --ref main -f action=build-and-publish`。
+- `build-and-publish` 先核对原生端与 Web 版本、发布说明和标签是否可用。所有构建和检查成功后，工作流只验收本次运行的工件，核对文件名、数量、版本、摘要，以及 APK 的包名、版本码、ABI 和正式证书。验收通过后，工作流为启动时的提交创建 `vX.Y.Z` 标签，发布双架构镜像，再把原始分发包和校验文件附到 GitHub Release。自动模式不会覆盖已有标签或 Release。创建标签后若发布中断，可在该次运行中重跑失败的作业。
+- 需要先在设备上验收时，选择默认的 `build`，或推送到 `codex/release-*` 候选分支。两种构建模式都并行构建 Android、Apple、Windows、Linux，并执行 [Web 检查和镜像构建](web/DEVELOPMENT.md#发布流水线)。候选镜像按摘要推送到两个仓库，构建阶段不会更新任何发布标签。镜像摘要工件和各端分发包保留 7 天。
+- 分步发布时，为已通过验收且已合入默认分支的提交创建版本标签，再在该标签上选择 `publish`，填写成功的候选运行号和三个已验 APK 的 SHA-256。也可在默认分支运行 `publish` 并填写 `release_tag`。该模式复用原始工件和镜像，重传时用 `--clobber` 覆盖已有 Release 的同名附件。
+- 发布体验版时，在 `build-and-publish` 或 `publish` 中勾选 `prerelease`。新建的 GitHub Release 会标记为 Pre-release。Web 镜像同步推送到 Docker Hub 和 GHCR，体验版只发布版本号和提交标签，保留两端稳定版的 `latest`。工作流核对两端标签的镜像索引后才创建 GitHub Release。
 - `pubspec.yaml` 保存原生应用版本和构建号，`clients/web/package.json` 保存 Web 版本。联合发布时，两处版本必须与 `vX.Y.Z` 标签一致。发布说明写在 `docs/RELEASE_NOTES.md`。
 
 | 设置 | 用途 |

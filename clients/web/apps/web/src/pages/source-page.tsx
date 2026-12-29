@@ -861,7 +861,7 @@ export function SourcesPage({ navigate }: { navigate: (to: string) => void }) {
                     {name}
                   </label>
                 ) : <a href={href} onClick={(event) => navigateClick(event, navigate, href)}>{name}</a>}
-                <div className="action-row" style={{ margin: 0 }}>
+                <div className="site-row-actions">
                   <span className="chapter-state">
                     {item.installed === false ? t('未安装') : item.enabled ? t('已启用') : t('已停用')} ·{' '}
                     {categoryTitle(categoryOf(item))} · {String(item.manifest?.version ?? '')}
@@ -870,6 +870,7 @@ export function SourcesPage({ navigate }: { navigate: (to: string) => void }) {
                     <button
                       type="button"
                       className={removable ? 'chip danger-action' : 'chip'}
+                      aria-label={t(removable ? '卸载' : item.enabled ? '停用站点' : '启用站点') + ' · ' + name}
                       disabled={busy}
                       onClick={event => {
                         event.currentTarget.focus({ preventScroll: true });
@@ -945,6 +946,7 @@ export function SourcePage({
   const layoutOverride = savedView === 'list' || savedView === 'grid' ? savedView : undefined;
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
   const [searchOpened, setSearchOpened] = useState(false);
+  useBackDismissable(searchOpened, () => setSearchOpened(false));
   useBackDismissable(filterDrawerOpen, () => setFilterDrawerOpen(false));
 
   const isShortVideoList = state.data?.manifest?.category === 'shortvideo' && layoutOverride === 'list';
@@ -1152,7 +1154,12 @@ export function SourcePage({
             <a
               className="chip"
               href={'/search?source=' + encodeURIComponent(source) + '&view=' + effectiveLayout + (capabilities.search === true ? '' : '&scope=metadata')}
-              onClick={(event) => navigateClick(event, navigate, event.currentTarget.getAttribute('href')!)}
+              aria-haspopup="dialog"
+              onClick={(event) => {
+                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                event.preventDefault();
+                setSearchOpened(true);
+              }}
             >
               <span className="mobile-browse-only"><NavigationIcon name="/search" /></span><span className="browse-action-label">{t('站内搜索')}</span>
             </a>
@@ -1214,12 +1221,11 @@ export function SourcePage({
               })}
             </nav>
           ) : null}
-          {!directoryOpen && (capabilities.search === true || capabilities.metadataSearch === true) ? (
-            <details id="source-search" className="browse-tools" onToggle={event => { if (event.currentTarget.open) setSearchOpened(true); }}>
-              <summary>{t('站内搜索与筛选')}</summary>
-              {searchOpened && <SourceSearchForm key={source} source={source} manifest={manifest} navigate={navigate} view={effectiveLayout} />}
-            </details>
-          ) : null}
+          {searchOpened && (
+            <AdaptiveSheet open side="right" title={t('站内搜索与筛选')} closeLabel={t('关闭')} onClose={() => setSearchOpened(false)}>
+              <SourceSearchForm key={source} source={source} manifest={manifest} navigate={navigate} view={effectiveLayout} />
+            </AdaptiveSheet>
+          )}
         </>
       ) : null}
 
@@ -1306,7 +1312,7 @@ export function SourcePage({
               ) : null}
             </div>
 
-            {canLoadFeed && capabilities.feed === true && feed.data && (
+            {canLoadFeed && capabilities.feed === true && feed.data && (cursor || browseCursor || feed.jumping || feed.data.lastPage > 1) && (
               <details className="detail-secondary" key={source + ':' + browseFeed}>
                 <summary>{t('跳转指定页')}</summary>
                 <form className="action-row" onSubmit={event => {

@@ -177,11 +177,12 @@ export function ChapterDownloads({ source, workId, chapters, renderChapter, isVi
             onClick={() => setSelected(allChosen ? new Set() : new Set(eligibleIds))}>
             {t(allChosen ? '取消全选' : '全选已加载章节')}
           </button>
-          {!isVideo && <button className="chip" aria-haspopup="dialog" disabled={busy}
+          {!isVideo && <button className="chip" aria-haspopup="dialog" disabled={busy || incognito || (!chosen.length && !previous.length)}
             onClick={() => readActions.current?.showModal()}>{t('更多')}</button>}
         </div>
         {!isVideo && (
           <dialog ref={readActions} aria-label={t('章节选择操作')} className="chapter-selection-dialog">
+            <h3>{t('章节选择操作')}</h3>
             {incognito && <p>{t('无痕模式下无法更改已读状态')}</p>}
             <form method="dialog">
               <button className="chip" disabled={busy || incognito || !chosen.length} onClick={() => void mark(chosen, 'read')}>{t('标为已读')}</button>
