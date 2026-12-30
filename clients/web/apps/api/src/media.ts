@@ -16,6 +16,14 @@ import {
 import type { ImageDecrypt } from '@hentai-park/source-contract';
 import { unwrapMediaResponse } from './hls-resource.js';
 
+function mediaErrorCode(status: number) {
+  if (status === 401) return 'AUTH';
+  if (status === 403) return 'BLOCKED';
+  if (status === 404 || status === 410) return 'NOT_FOUND';
+  if (status === 429) return 'RATE_LIMITED';
+  return 'NETWORK';
+}
+
 export interface InlineHls {
   manifest: string;
   keys: Record<string, string>;
@@ -631,7 +639,7 @@ export class MediaProxy {
         await response.body?.cancel().catch(() => {});
         throw Object.assign(new Error('Upstream media failed'), {
           statusCode: response.status,
-          code: response.status === 401 || response.status === 403 ? 'AUTH' : response.status === 404 ? 'NOT_FOUND' : 'NETWORK',
+          code: mediaErrorCode(response.status),
           causeCategory: 'source',
           publicError: true,
           retryable: response.status >= 500 || response.status === 404,
@@ -834,7 +842,7 @@ export class MediaProxy {
       }
       throw Object.assign(new Error('Upstream media failed'), {
         statusCode: response.status,
-        code: response.status === 401 || response.status === 403 ? 'AUTH' : response.status === 404 ? 'NOT_FOUND' : 'NETWORK',
+        code: mediaErrorCode(response.status),
         causeCategory: 'source',
         publicError: true,
         retryable: response.status >= 500 || response.status === 404,

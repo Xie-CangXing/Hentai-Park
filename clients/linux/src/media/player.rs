@@ -3,15 +3,16 @@ use gst::prelude::*;
 use gtk::gdk::prelude::DeviceExt as _;
 use gtk::{gdk, gio, glib, prelude::*};
 use park_ffi::{
-    ChapterKey, DownloadBook, MediaPosition, OfflineChapter, PlaybackSession, Request,
+    ChapterKey, DownloadBook, OfflineChapter, PlaybackSession, Request,
     SourceFailure, VideoLines,
 };
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
+mod checkpoint;
 mod chrome;
 mod system;
 
@@ -34,7 +35,7 @@ pub(super) fn choose_download(
     book: DownloadBook,
     chapter: OfflineChapter,
 ) {
-    let window = child(parent, &app.tr("下载"), 360, 220);
+    let window = child(&app, parent, &app.tr("下载"), 360, 220);
     let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let status = gtk::Label::new(Some(&app.tr("加载中…")));
     list.append(&status);
@@ -143,52 +144,12 @@ struct Player {
     restore_rate: Cell<bool>,
     resume: Cell<u64>,
     private: Cell<bool>,
-    last_saved: Cell<Option<u64>>,
+    writes: RefCell<Arc<Request>>,
+    last_saved: Rc<Cell<Option<(i64, u64)>>>,
+    pending_save: Rc<Cell<Option<(i64, u64)>>>,
 }
 
 impl Player {
-    fn save(&self) {
-        if self.live.get() || matches!(self.origin, Origin::Recording(..)) {
-            return;
-        }
-        if self.private.get() || self.route.borrow().is_none() || self.resume.get() != 0 {
-            return;
-        }
-        let Some(position) = self.pipeline.query_position::<gst::ClockTime>() else {
-            return;
-        };
-        let seconds = position.seconds();
-        if self.last_saved.replace(Some(seconds)) == Some(seconds) {
-            return;
-        }
-        let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-            return;
-        };
-        let payload = MediaPosition {
-            key: self.key.clone(),
-            chapter_title: self.title.clone(),
-            seconds: seconds as i64,
-            duration_seconds: self
-                .pipeline
-                .query_duration::<gst::ClockTime>()
-                .map(|v| v.seconds() as i64),
-            updated_ms: now.as_millis() as i64,
-        };
-        let store = self.app.store.clone();
-        let origin = self.origin.clone();
-        let hold = gio::Application::default().map(|application| application.hold());
-        glib::spawn_future_local(async move {
-            let _hold = hold;
-            let _ = gio::spawn_blocking(move || match origin {
-                Origin::Bundle(parent) => {
-                    store.save_bundle_position(parent, payload, Request::new())
-                }
-                _ => store.save_position(payload, Request::new()),
-            })
-            .await;
-        });
-    }
-
     fn release(&self) {
         system::remove(self);
         self.boosted.set(false);
@@ -232,6 +193,7 @@ impl Player {
         let store = self.app.store.clone();
         let service = self.app.service.clone();
         let private = self.live.get() || self.app.incognito();
+        self.writes.replace(self.app.playback_writes.borrow().clone());
         let key = self.key.clone();
         let origin = self.origin.clone();
         glib::spawn_future_local(async move {
@@ -547,7 +509,7 @@ impl Player {
         if self.live.get() {
             return false;
         }
-        self.pipeline
+        let accepted = self.pipeline
             .seek(
                 self.current_rate(),
                 // Snapping to the previous keyframe can undo a whole short skip.
@@ -557,7 +519,11 @@ impl Player {
                 gst::SeekType::None,
                 gst::ClockTime::NONE,
             )
-            .is_ok()
+            .is_ok();
+        if accepted {
+            system::seeked(self, position.useconds() as i64);
+        }
+        accepted
     }
 
     fn tick(&self) {
@@ -654,7 +620,10 @@ impl Player {
         } else {
             (seconds, duration)
         };
-        self.seek.set_sensitive(duration > 0);
+        if self.seek.is_sensitive() != (duration > 0) {
+            self.seek.set_sensitive(duration > 0);
+            system::notify_status(self);
+        }
         if duration == 0 {
             self.preview.set(false);
         }
@@ -799,7 +768,7 @@ pub(super) fn open(
     origin: Origin,
     subtitles: Vec<(String, String)>,
 ) {
-    let window = child(parent, &title, 860, 540);
+    let window = child(&app, parent, &title, 860, 540);
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 4);
     window.set_child(Some(&outer));
     mount(
@@ -991,7 +960,9 @@ pub(super) fn mount(
         restore_rate: Cell::new(speed != 1.),
         resume: Cell::new(0),
         private: Cell::new(true),
-        last_saved: Cell::new(None),
+        writes: RefCell::new(Request::new()),
+        last_saved: Default::default(),
+        pending_save: Default::default(),
     });
     if let Some(picker) = track_picker {
         let weak = Rc::downgrade(&player);
@@ -1440,7 +1411,7 @@ pub(super) fn open_album(
     tracks: Rc<Vec<Track>>,
     index: usize,
 ) {
-    let w = child(parent, &tracks[index].1, 860, 540);
+    let w = child(&app, parent, &tracks[index].1, 860, 540);
     let lengths = RefCell::new(vec![0; tracks.len()]);
     Rc::new(Album {
         window: w.downgrade(),

@@ -13,7 +13,8 @@ import { PreferenceSettingsContext } from '../preferences.js';
 
 type SimilarFavorite = NonNullable<Awaited<ReturnType<typeof api.similarFavorite>>['match']>;
 
-export function FavoriteButton({ work, navigate, className, disabled, onBeforeOpenModal, portalTarget }: {
+export function FavoriteButton({ work, navigate, className, disabled, onChanged, onBeforeOpenModal, portalTarget }: {
+  onChanged?: () => void;
   work: Pick<ApiWork, 'source' | 'workId' | 'title'>; navigate: (to: string) => void; className: string; disabled?: boolean;
   onBeforeOpenModal?: () => void; portalTarget?: HTMLElement | null;
 }) {
@@ -52,12 +53,13 @@ export function FavoriteButton({ work, navigate, className, disabled, onBeforeOp
         return;
       }
       const previousFavorite = favorite;
-      await api.setLibrary({ source, workId, favorite: !previousFavorite });
-      showToast(t(previousFavorite ? '已取消收藏' : '已加入收藏'), 'success', {
+      const saved = await api.setLibrary({ source, workId, favorite: !previousFavorite });
+      onChanged?.();
+      showToast(t(previousFavorite ? '已取消本地收藏' : '已在本地收藏'), 'success', {
         actionLabel: t('撤销'),
         onAction: async () => {
           try {
-            await api.setLibrary({ source, workId, favorite: previousFavorite });
+            await api.setLibrary({ source, workId, favorite: previousFavorite, version: saved.version });
           } catch (reason) {
             showToast(errorMessage(reason), 'danger');
           }
@@ -71,13 +73,13 @@ export function FavoriteButton({ work, navigate, className, disabled, onBeforeOp
     }
   }
 
-  const button = <button ref={trigger} type="button" className={className} aria-pressed={favorite} title={t(favorite ? '已收藏' : '收藏作品')}
+  const button = <button ref={trigger} type="button" className={className} aria-pressed={favorite} title={t(favorite ? '取消本地收藏' : '加入本地收藏')}
       disabled={disabled || busy || !shared.collectionsReady} onClick={() => void change()}>
       <span className="mobile-browse-only"><NavigationIcon name="favorite" /></span>
-      <span className="browse-action-label">{t(favorite ? '已收藏' : '收藏作品')}</span>
+      <span className="browse-action-label">{t(favorite ? '取消本地收藏' : '加入本地收藏')}</span>
     </button>;
   return <>
-    {portalTarget ? createPortal(button, portalTarget) : null}
+    {portalTarget === undefined ? button : portalTarget && createPortal(button, portalTarget)}
     {match && <AdaptiveSheet open title={t('书库中已有相似作品')} onClose={() => setMatch(undefined)}>
       <p>{match.title}（{sourceNames[match.source] ?? match.source}）</p>
       <div className="action-row">

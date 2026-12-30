@@ -19,11 +19,25 @@ pub(super) fn remove(player: &Player) {
     });
 }
 
+fn can_seek(p: &Player) -> bool {
+    !p.stopped.get() && !p.live.get() && p.seek.is_sensitive()
+}
+
+pub(super) fn seeked(player: &Player, micros: i64) {
+    CURRENT.with_borrow(|current| {
+        if let Some((p, bus)) = current {
+            if std::ptr::eq(p.as_ptr(), player) {
+                bus.seeked(micros);
+            }
+        }
+    });
+}
+
 pub(super) fn notify_status(player: &Player) {
     CURRENT.with_borrow(|current| {
         if let Some((p, bus)) = current {
             if std::ptr::eq(p.as_ptr(), player) {
-                bus.changed(status(player), player.current_rate(), volume(player));
+                bus.changed(status(player), player.current_rate(), volume(player), can_seek(player));
             }
         }
     });
@@ -69,7 +83,7 @@ pub(super) fn publish(player: &Rc<Player>) {
     CURRENT.with_borrow_mut(|current| {
         if let Some((p, bus)) = current {
             if std::ptr::eq(p.as_ptr(), player.as_ref()) {
-                bus.changed(status(player), player.current_rate(), volume(player));
+                bus.changed(status(player), player.current_rate(), volume(player), can_seek(player));
                 return;
             }
             if !player.playing.get() {
@@ -176,7 +190,7 @@ pub(super) fn publish(player: &Rc<Player>) {
                 }
                 info.end()
             }),
-            can_seek: check(|p| !p.stopped.get() && !p.live.get() && p.seek.is_sensitive()),
+            can_seek: check(can_seek),
             can_go_next: check(|p| step(p, 1).is_some()),
             can_go_previous: check(|p| step(p, -1).is_some()),
         };

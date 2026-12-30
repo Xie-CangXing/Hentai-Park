@@ -12,13 +12,18 @@ pnpm --dir clients/web verify:structure
 pnpm --dir clients/web typecheck
 pnpm --dir clients/web build
 pnpm --dir clients/web --filter @hentai-park/browser-worker exec playwright install chromium
+node clients/web/scripts/test-ranking-voice-navigation.mjs
 pnpm --dir clients/web start
 pnpm --dir clients/web dev
 ```
 
 Linux 原生运行还需 Playwright 系统库，可使用 `playwright install --with-deps chromium`。Dockerfile 已安装匹配锁文件的 Chromium 和系统库，不需要宿主机安装浏览器。运行镜像使用生产依赖，由 tini 管理进程。
 
+[Web 检查工作流](../../.github/workflows/web-ci.yml)在构建并安装 Chromium 后执行[回归脚本](../../clients/web/scripts/test-ranking-voice-navigation.mjs)。脚本使用临时数据库、一次性卷密钥和本地演示站点，覆盖备份重放与迁移、榜单、音声及图文导航、无推荐空态和无痕搜索后退。无需启动正式实例或提供用户密钥。
+
 `assets/sources/*.js`、`assets/runtime/park_runtime.js` 是唯一人工维护来源。`build` 生成被忽略的 `clients/web/assets` 副本、polyfill、应用版本和兼容索引，使用真实 SourceHost/QuickJS inspect 计算 manifest 与 SHA-256。插件声明和共享 SDK 原样使用；版本读取根 `pubspec.yaml`。`sources:index` 也重新复制共享资产。启动、开发与 Windows 启动器在产物缺失或共享资产变化时重建，普通 Web 源码修改后执行 `build`。
+
+索引生成后按 `assets/sources/index.json` 逐个核对官方源的键。缺少任何官方源时构建失败并列出缺失项。其他候选的兼容性结果按索引日志和 `source-rejections.json` 核查。
 
 运行路径从脚本位置确定，`.env` 固定读取 `clients/web/.env`，相对 `DATA_DIR` 和 `DOWNLOAD_DIR` 相对 `clients/web` 解释。默认数据位于 `clients/web/data`。启动器保留项目路径隔离的互斥、Windows Job Object 子进程回收、关闭通知及浏览器自动打开。
 
@@ -33,6 +38,8 @@ Web 阅读页通过 `preferOffline=true` 优先查找已完成下载。服务端
 存储页按数据所有者清理。首页卡片使用当前浏览器的 IndexedDB，清理封面会删除应用的具名封面缓存，并刷新后续封面请求的 URL。浏览器管理其 HTTP 缓存的实际回收时间。Service Worker 激活时只淘汰旧版应用外壳缓存。单站 Cookie 操作由 API 撤销该站在用的会话，再由插件宿主串行更新对应站点的 Cookie 分区。
 
 发现首页和分区页共享同一站点的推荐列表。如果任一已展开的站点栏仍在读取该列表，收起另一处的站点栏会保留当前请求。最后一处收起时可取消尚未完成的读取。
+
+无痕作品搜索把当前查询保存在 React 页面状态中。路由写浏览器历史前去掉查询词，`hpFrom` 从浏览器当前路径生成。搜索结果页读取内部查询，离页清理搜索快照。搜索框基础样式与焦点规则集中在 [search-box.css](../../clients/web/apps/web/src/search-box.css)。
 
 ## 本地构建容器
 

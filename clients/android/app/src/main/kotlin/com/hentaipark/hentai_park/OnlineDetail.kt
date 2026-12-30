@@ -524,7 +524,7 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                 if (capabilities?.optBoolean("favorites") == true && capabilities.optBoolean("interaction")) {
                     var original by remember(source,id) { mutableStateOf(false) }
                     FilledTonalButton(onClick = { original = true }) { Text(prefs.tr("原站收藏")) }
-                    if (original) SiteInteractionDialog(source,id,prefs) { original = false }
+                    if (original) SiteInteractionDialog(source,id,prefs,item.optString("title",id)) { original = false }
                 }
                 DetailMoreActions(source,id,item,prefs,favorite,capabilities?.optBoolean("interaction")==true && !capabilities.optBoolean("favorites"),
                     search={keyword->navigate(JSONObject().put("type","allSites").put("keyword",keyword))},migrate={migrating=true})

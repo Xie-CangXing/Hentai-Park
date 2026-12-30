@@ -18,6 +18,7 @@ import {
   allPages,
   // 聚合搜索和单站重试共用请求入口。
   api,
+  expiredCursor,
   // 搜索结果与访问缓存使用同一种作品结构。
   type ApiWork,
   // 按反搜服务归类图片匹配结果。
@@ -490,7 +491,9 @@ function searchFailures(statuses: SearchStatus[]) {
     const code = diagnosticCode(status.code, 'UNKNOWN');
     const details = toPluginError({ code, details: status.details }).details;
     const reason = details?.reason;
-    const message = code === 'UNKNOWN' ? t('未知错误') : requestErrorMessage(code);
+    const message = (status.details as { verificationRetry?: boolean } | undefined)?.verificationRetry
+      ? t('验证后重新读取时，原站再次要求验证。')
+      : code === 'UNKNOWN' ? t('未知错误') : requestErrorMessage(code, reason);
     const label = [code, reason !== code && reason, details?.status].filter(Boolean).join(' · ');
     const errors = failures.get(status.source) ?? new Set<string>();
     errors.add(message + ' (' + label + ')');
@@ -553,6 +556,7 @@ function saveVisit(key: string, visit: SearchVisit) {
 }
 
 export function SearchPage({
+  search,
   selection,
   initialKeywords,
   initialQuery,
@@ -563,6 +567,7 @@ export function SearchPage({
   initialFilters: routeFilters,
   navigate,
 }: {
+  search: string;
   selection: string;
   initialKeywords: string;
   initialQuery: string;
@@ -577,7 +582,12 @@ export function SearchPage({
   const shared = useSharedState();
   const sourceCatalog = useContext(SourceCatalog);
   const sourceNames = useContext(SourceNames);
-  const dateParams = new URLSearchParams(window.location.search);
+  const dateParams = new URLSearchParams(search);
+  useEffect(() => {
+    if (!shared.incognito) return;
+    searchVisits.clear();
+    return () => { searchVisits.clear(); };
+  }, [shared.incognito, search]);
   const prefs = usePreferences();
   const presets = (prefs.settings.rememberedFilters ?? {}) as Record<string,string>;
   const manifest = sourceCatalog.data?.find(item => item.source === initialSource)?.manifest;
@@ -621,7 +631,7 @@ export function SearchPage({
     initialFilters, automatic, prefs.settings.incognito === true, target || [...eligibleMultiSources].sort(),
   ]);
   const requestScope = cacheScope(initialSource);
-  const previous = searchVisits.get(visitKey(requestScope) ?? '');
+  const previous = shared.incognito && !initialQuery && !routeFilters ? undefined : searchVisits.get(visitKey(requestScope) ?? '');
   const [nextCursor, setNextCursor] = useState<string | null | undefined>(previous?.nextCursor);
   const [loadedResults, setResults] = useState<ApiWork[]>(previous?.items ?? []);
   const resultFilter = useResultFilters(initialSource, manifest?.type === 'voice',
@@ -808,6 +818,12 @@ export function SearchPage({
       })
       .catch((reason) => {
         if (controller.signal.aborted || current !== generation.current) return;
+        if (initialCursor && expiredCursor(reason)) {
+          const first = new URLSearchParams(dateParams);
+          first.delete('cursor');
+          navigate('/search?' + first);
+          return;
+        }
         const sources = failedSources(reason, initialSource || undefined);
         if (sources.some(verificationIdOf)) {
           saveVisit(searchKey, { items: [], sources });
@@ -847,7 +863,7 @@ export function SearchPage({
     encodeURIComponent(nextView) +
     (filters || (source && dateParams.has('filters')) ? '&filters=' + encodeURIComponent(filters) : '') +
     (queryValue === initialQuery && initialKeywords ? '&keywords=' + encodeURIComponent(initialKeywords) : '') +
-    searchSelectionQuery();
+    searchSelectionQuery(dateParams);
 
   const groupKeywords = (batch?: SearchBatch) => batch?.keywords && !initialKeywords
     ? '&keywords=' + encodeURIComponent(JSON.stringify(batch.keywords)) : '';
@@ -896,6 +912,15 @@ export function SearchPage({
         batch = { items: page.items, sources: Array.isArray(page.sources) ? page.sources : [], nextCursor: page.page?.nextCursor };
       }
     } catch (error) {
+      if (!controller.signal.aborted && expiredCursor(error) && (retryCursor || initialCursor)) {
+        setLoading(false);
+        if (initialCursor) {
+          const first = new URLSearchParams(dateParams);
+          first.delete('cursor');
+          navigate('/search?' + first);
+        } else repeatSearch();
+        return;
+      }
       // 重试仍失败时保留该站已成功的其他关键词结果及其游标。
       batch = { keywords: prior?.keywords, items: [], nextCursor: prior?.nextCursor ?? previous?.nextCursor, sources: failedSources(error, source) };
       if (retryCursor) {

@@ -31,6 +31,7 @@ const XML: &str = r#"
       <arg name="TrackId" type="o" direction="in"/>
       <arg name="Position" type="x" direction="in"/>
     </method>
+    <signal name="Seeked"><arg name="Position" type="x"/></signal>
     <property name="PlaybackStatus" type="s" access="read"/>
     <property name="LoopStatus" type="s" access="read"/>
     <property name="Rate" type="d" access="read"/>
@@ -77,7 +78,13 @@ pub(super) struct Mpris {
 }
 
 impl Mpris {
-    pub(super) fn changed(&self, status: &str, rate: f64, volume: f64) {
+    pub(super) fn seeked(&self, micros: i64) {
+        if let Some((connection, _)) = self.registrations.borrow().first() {
+            let _ = connection.emit_signal(None, OBJECT_PATH, "org.mpris.MediaPlayer2.Player",
+                "Seeked", Some(&(micros,).to_variant()));
+        }
+    }
+    pub(super) fn changed(&self, status: &str, rate: f64, volume: f64, can_seek: bool) {
         let registrations = self.registrations.borrow();
         let Some((connection, _)) = registrations.first() else {
             return;
@@ -86,6 +93,7 @@ impl Mpris {
         properties.insert("PlaybackStatus", status);
         properties.insert("Rate", rate);
         properties.insert("Volume", volume);
+        properties.insert("CanSeek", can_seek);
         let body = glib::Variant::tuple_from_iter([
             "org.mpris.MediaPlayer2.Player".to_variant(),
             properties.end(),

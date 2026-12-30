@@ -540,7 +540,7 @@ public static partial class LibraryAndSettingsViews
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var manifests = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var candidates = app.Sources.AllSources.Where(site => site.Enabled).ToArray();
-        var source = new ComboBox { Header = L.Tr("站点"), HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = original == null };
+        var source = new ComboBox { Header = L.Tr("站点"), IsTextSearchEnabled = true, HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = original == null };
         var dimension = new ComboBox { Header = L.Tr("订阅维度"), HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = original == null };
         var target = new TextBox { Header = L.Tr("订阅目标"), Text = original?["target"]?.ToString() ?? "", MaxLength = 2048 };
         var label = new TextBox { Header = L.Tr("备注名称（可选）"), Text = original?["label"]?.ToString() ?? "", MaxLength = 512 };
@@ -652,10 +652,8 @@ public static partial class LibraryAndSettingsViews
         var updating = false;
         var refreshVersion = 0;
         var app = AppHost.Instance;
-        var subSources = app.Sources.AllSources
-            .Where(s => section != SubscriptionSection.Updates && s.Enabled &&
-                (s.Manifest.Capabilities.Subscription || s.Manifest.Capabilities.SubscriptionUpdates))
-            .ToList();
+        var canSubscribe = section != SubscriptionSection.Updates &&
+            app.Sources.AllSources.Any(s => s.Enabled && s.Manifest.Capabilities.SubscriptionUpdates);
         async Task Refresh(CancellationToken ct)
         {
             var revision = ++refreshVersion;
@@ -678,7 +676,7 @@ public static partial class LibraryAndSettingsViews
             }
             if (section != SubscriptionSection.Updates)
             {
-                var add = subSources.Count == 0 ? null : ParkKit.PrimaryButton(L.Tr("添加订阅"), "\uE710",
+                var add = !canSubscribe ? null : ParkKit.PrimaryButton(L.Tr("添加订阅"), "\uE710",
                     onClick: () => _ = Run(() => EditSubscriptionTarget(root.XamlRoot, root, window, null, ct)));
                 if (targets.Count == 0 && events.Count == 0 && !paged)
                     saved.Children.Add(ParkKit.EmptyState("\uE787", L.Tr("还没有订阅"), action: add));
@@ -803,21 +801,6 @@ public static partial class LibraryAndSettingsViews
         };
         stack.Unloaded+=(_,_)=>{app.Subscriptions.Changed-=CheckCompleted;session?.Cancel();session?.Dispose();session=null;};
 
-        if (section == SubscriptionSection.Updates) return root;
-        if (subSources.Count == 0) return root;
-        var rows = subSources.Select(s =>
-        {
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.Children.Add(new TextBlock { Text = $"{s.Manifest.Name} · {L.DomainDisplayName(s.Manifest.Category)}", TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
-            var btn = ParkKit.TonalButton(L.Tr("详情"), onClick: () => callbacks.SearchTagInSource?.Invoke(s.Key, string.Empty, null));
-            Grid.SetColumn(btn, 1);
-            g.Children.Add(btn);
-            return (UIElement)g;
-        });
-
-        stack.Children.Add(ParkKit.RowGroupCard(L.Tr("可订阅站点"), rows));
         return root;
     }
 

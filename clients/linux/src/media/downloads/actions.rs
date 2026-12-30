@@ -167,7 +167,7 @@ fn bulk(window: &gtk::ApplicationWindow, app: Rc<App>, resume: bool) {
 }
 
 pub(crate) fn limits(parent: &gtk::ApplicationWindow, app: Rc<App>) {
-    let window = child(parent, &app.tr("下载并发设置"), 460, 300);
+    let window = child(&app, parent, &app.tr("下载并发设置"), 460, 300);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let mut fields = Vec::new();
     for (key, title, default) in [
@@ -369,7 +369,7 @@ pub(super) fn export_button(
                 .as_i64()
                 .unwrap_or(0)
                 .clamp(0, 5000) as i32;
-            let job = child(&window, &title, 280, 100);
+            let job = child(&app, &window, &title, 280, 100);
             let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
             body.append(&gtk::Label::new(Some(&app.tr("正在导出…"))));
             let stop = job.downgrade();

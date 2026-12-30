@@ -393,7 +393,7 @@ pub fn mount_downloads(parent: &gtk::ApplicationWindow, app: Rc<App>, body: &gtk
 
 #[allow(dead_code)]
 pub fn open_downloads(parent: &gtk::ApplicationWindow, app: Rc<App>) {
-    let window = child(parent, &app.tr("下载任务"), 640, 560);
+    let window = child(&app, parent, &app.tr("下载任务"), 640, 560);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
     body.set_margin_start(14);
     body.set_margin_end(14);

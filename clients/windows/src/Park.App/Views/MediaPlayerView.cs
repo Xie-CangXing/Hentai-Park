@@ -25,7 +25,7 @@ internal static class MediaPlayerView
 {
     // Only the playlist owns embedded replacement. A tab route must not retain
     // controls from the previous episode or the previous player's event handlers.
-    internal static void Open(MainWindow window, WorkDetail detail, ChapterInfo episode, int position,
+    internal static void Open(MainWindow window, WorkDetail detail, ChapterInfo episode, double position,
         bool offline = false, bool replace = false, AppSettings.PlaybackHistoryScope? scope = null,
         Action<FrameworkElement>? embedded = null, VoiceTimeline? timeline = null,
         (double Volume, bool Muted, double Rate)? preferences = null, bool clean = false, bool startPaused = false)
@@ -40,7 +40,7 @@ internal static class MediaPlayerView
         WorkDetail detail,
         string episodeId,
         string episodeTitle,
-        int startPositionSec,
+        double startPositionSec,
         MainWindow hostWindow, bool offline = false, AppSettings.PlaybackHistoryScope? queueScope = null,
         Action<FrameworkElement>? replaceEpisode = null, VoiceTimeline? timeline=null,
         (double Volume, bool Muted, double Rate)? previousPlayback = null, bool videoOnly = false, bool startPaused = false)
@@ -70,6 +70,12 @@ internal static class MediaPlayerView
         };
 
         var audio = new DesktopAudio(playerElement, hostWindow);
+        var opened = false;
+        var historyScope = queueScope ?? AppSettings.Instance.BeginPlaybackHistory();
+        var checkpoint = new PlaybackCheckpoint(
+            (position, duration) => AppHost.Instance.Library.RecordPlaybackPositionAsync(
+                detail.Item, episodeId, episodeTitle, position, duration, false, historyScope: historyScope),
+            () => hostWindow.ShowToast(L.Tr("保存失败，请重试"), severity: InfoBarSeverity.Error));
         if (previousPlayback is { } prefs)
         {
             audio.Player.Volume = prefs.Volume;
@@ -221,7 +227,10 @@ internal static class MediaPlayerView
         void TogglePlayback()
         {
             if (audio.Player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing)
+            {
                 audio.Player.Pause();
+                SavePosition();
+            }
             else audio.Play();
         }
         void ToggleMute()
@@ -329,7 +338,10 @@ internal static class MediaPlayerView
         seekSlider.Commit = value =>
         {
             if (!isLive && seekSlider.IsEnabled && audio.Player.PlaybackSession.CanSeek)
+            {
                 audio.Player.PlaybackSession.Position = TimeSpan.FromSeconds(value);
+                SavePosition(target: value);
+            }
         };
         var pictureClick = rootGrid.DispatcherQueue.CreateTimer();
         pictureClick.Interval = TimeSpan.FromMilliseconds(NativeWindowHelper.GetDoubleClickTime());
@@ -367,6 +379,8 @@ internal static class MediaPlayerView
             var playing = session.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing;
             var muted = audio.Player.IsMuted || audio.Player.Volume == 0;
             var full = hostWindow.AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
+            if (playing) SavePosition(periodic: true);
+            else if (wasPlaying == true && session.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused) SavePosition();
             if (playing != wasPlaying)
             {
                 wasPlaying = playing;
@@ -399,8 +413,8 @@ internal static class MediaPlayerView
                 if (!seekSlider.IsEnabled) seekSlider.CancelPreview();
                 foreach (var skip in skipButtons) skip.IsEnabled = seekSlider.IsEnabled;
                 seekSlider.Sync(session.Position.TotalSeconds, total);
-                var elapsed = FormatTime(seekSlider.Previewing ? seekSlider.Value : session.Position.TotalSeconds);
-                timeLabel.Text = total > 0 ? $"{elapsed} / {FormatTime(total)}" : elapsed;
+                var elapsed = PlaybackClock.FormatTime(seekSlider.Previewing ? seekSlider.Value : session.Position.TotalSeconds);
+                timeLabel.Text = total > 0 ? $"{elapsed} / {PlaybackClock.FormatTime(total)}" : elapsed;
             }
             syncingVolume = true;
             volumeSlider.Value = muted ? 0 : audio.Player.Volume;
@@ -412,13 +426,6 @@ internal static class MediaPlayerView
         };
         rootGrid.Loaded += (_, _) => playbackUiTimer.Start();
         rootGrid.Unloaded += (_, _) => playbackUiTimer.Stop();
-
-        static string FormatTime(double seconds)
-        {
-            if (!double.IsFinite(seconds) || seconds < 0) return "0:00";
-            var value = TimeSpan.FromSeconds(seconds);
-            return value.TotalHours >= 1 ? $"{(int)value.TotalHours}:{value.Minutes:00}:{value.Seconds:00}" : value.ToString(@"m\:ss");
-        }
 
         var controlsBar = new FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
         var playingTitle = ParkKit.SerifHeader($"{detail.Item.Title} · {episodeTitle}", 18);
@@ -489,7 +496,13 @@ internal static class MediaPlayerView
                 var position = auto ? 0 : progress.GetValueOrDefault(selected.Id)?.Position ?? 0;
                 Open(hostWindow, detail, selected, position, offline, true, queueScope, replaceEpisode, timeline, prefs, clean);
             }
-            catch (Exception error) { Park.Core.Diagnostics.AppLog.Instance.Error(error, action: "videos"); }
+            catch (OperationCanceledException) when (!hostWindow.OwnsActivePage(rootGrid)) { }
+            catch (Exception error)
+            {
+                Park.Core.Diagnostics.AppLog.Instance.Error(error, action: "videos");
+                if (hostWindow.OwnsActivePage(rootGrid) && !hostWindow.IsGated)
+                    hostWindow.ShowToast($"{L.Tr("加载失败")} · {selected.Title}", severity: InfoBarSeverity.Error);
+            }
             finally { switching = false; }
         }
         void LabelEpisodes()
@@ -576,12 +589,13 @@ internal static class MediaPlayerView
         rootGrid.Children.Add(epSidebar);
 
         Park.Native.VideoPlayback? playback = null;
-        var historyScope = queueScope ?? AppSettings.Instance.BeginPlaybackHistory();
         void Skip(double seconds)
         {
             var session = audio.Player.PlaybackSession;
             if (isLive || !session.CanSeek || session.NaturalDuration <= TimeSpan.Zero) return;
-            session.Position = TimeSpan.FromSeconds(Math.Clamp(session.Position.TotalSeconds + seconds, 0, session.NaturalDuration.TotalSeconds));
+            var target = Math.Clamp(session.Position.TotalSeconds + seconds, 0, session.NaturalDuration.TotalSeconds);
+            session.Position = TimeSpan.FromSeconds(target);
+            SavePosition(target: target);
         }
         rootGrid.PreviewKeyDown += (_, e) =>
         {
@@ -708,14 +722,24 @@ internal static class MediaPlayerView
         var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
         if(timeline!=null){
-            void Jump(ChapterInfo chapter,int pos,bool paused){
+            void Jump(ChapterInfo chapter,double pos,bool paused){
                 if (!hostWindow.OwnsActivePage(rootGrid) || token.IsCancellationRequested) return;
                 if(chapter.Id==episodeId){
-                    if(audio.Player.PlaybackSession.CanSeek)audio.Player.PlaybackSession.Position=TimeSpan.FromSeconds(pos);
+                    if (audio.Player.PlaybackSession.CanSeek)
+                    {
+                        audio.Player.PlaybackSession.Position = TimeSpan.FromSeconds(pos);
+                        SavePosition(target: pos);
+                    }
                     return;
                 }
                 switching = true;
                 try { Open(hostWindow, detail, chapter, pos, offline, true, queueScope, replaceEpisode, timeline, CapturePlayback(), startPaused: paused); }
+                catch (Exception error)
+                {
+                    Park.Core.Diagnostics.AppLog.Instance.Error(error, action: "videos");
+                    if (hostWindow.OwnsActivePage(rootGrid) && !hostWindow.IsGated)
+                        hostWindow.ShowToast($"{L.Tr("加载失败")} · {chapter.Title}", severity: InfoBarSeverity.Error);
+                }
                 finally { switching = false; }
             }
             timeline.Attach(controlsBar,audio.Player,detail,episodeId,Jump,token);
@@ -842,7 +866,6 @@ internal static class MediaPlayerView
                 finally{changing=false;if(!token.IsCancellationRequested)Refresh();}
             };
         }
-        var opened = false;
         void Opened(Windows.Media.Playback.MediaPlayer sender, object args) => rootGrid.DispatcherQueue.TryEnqueue(() =>
         {
             if (token.IsCancellationRequested) return;
@@ -854,14 +877,13 @@ internal static class MediaPlayerView
             if (!startPaused && hostWindow.OwnsActivePage(rootGrid)) audio.Play();
         });
         audio.Player.MediaOpened += Opened;
-        void SavePosition()
+        void SavePosition(bool periodic = false, double? target = null)
         {
-            if (!isLive && opened && playerElement.MediaPlayer is { } mp)
-            {
-                var posSec = (int)mp.PlaybackSession.Position.TotalSeconds;
-                var durSec = (int)mp.PlaybackSession.NaturalDuration.TotalSeconds;
-                Park.Core.Lifecycle.PendingDisposals.Instance.Add(AppHost.Instance.Library.RecordPlaybackPositionAsync(detail.Item, episodeId, episodeTitle, posSec, durSec, false, historyScope: historyScope));
-            }
+            if (isLive || !opened || playerElement.MediaPlayer is not { } mp ||
+                !AppSettings.Instance.MaySavePlayback(historyScope)) return;
+            var session = mp.PlaybackSession;
+            checkpoint.Sample((int)(target ?? session.Position.TotalSeconds),
+                (int)session.NaturalDuration.TotalSeconds, periodic);
         }
         void PlaybackWindowActivity(object sender, WindowActivatedEventArgs e)
         {

@@ -161,7 +161,7 @@ export const WorkCard = memo(function WorkCard({
             <div className="browse-cover-top-badges">
               {isLive ? <span className="browse-badge browse-badge-live">LIVE</span> : null}
               {isFavorite ? (
-                <span className="browse-badge browse-badge-fav" aria-label={t('已收藏')} title={t('已收藏')}>
+                <span className="browse-badge browse-badge-fav" aria-label={t('已在本地收藏')} title={t('已在本地收藏')}>
                   ★
                 </span>
               ) : null}
@@ -308,7 +308,7 @@ export const WorkCard = memo(function WorkCard({
                 }}>{t('编辑收藏分类')}</button>
               </div>
             ) : null}
-            <HistoryCardActions work={work} />
+            <HistoryCardActions work={work} onChanged={closeMenu} />
           </div>
         </AdaptiveSheet>
       ) : null}
@@ -318,6 +318,7 @@ export const WorkCard = memo(function WorkCard({
           work={work}
           className="secondary-link"
           navigate={navigate}
+          onChanged={closeMenu}
           portalTarget={favoriteSlot}
           onBeforeOpenModal={() => setSheetOpen(false)}
         />

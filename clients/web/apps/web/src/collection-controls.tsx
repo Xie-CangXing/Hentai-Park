@@ -188,7 +188,8 @@ export function ChapterDownloads({ source, workId, chapters, renderChapter, isVi
               <button className="chip" disabled={busy || incognito || !chosen.length} onClick={() => void mark(chosen, 'read')}>{t('标为已读')}</button>
               <button className="chip" disabled={busy || incognito || !chosen.length} onClick={() => void mark(chosen, 'unread')}>{t('标为未读')}</button>
               <button className="chip" disabled={busy || incognito || !previous.length} onClick={() => void mark(previous, 'read')}>
-                {t('此前已加载章节标为已读')}
+                {t('按章节正序标为已读')} · {previous.length}
+                {previous.length > 0 && <span>　<bdi>{previous[0]!.title}</bdi> — <bdi>{previous.at(-1)!.title}</bdi></span>}
               </button>
               <button className="chip">{t('关闭')}</button>
             </form>

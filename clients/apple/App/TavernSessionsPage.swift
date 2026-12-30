@@ -147,6 +147,9 @@ private struct SessionFile: FileDocument {
     @State private var entries: [TavernEntry]?
     @State private var selected: LocalTavernSession?
     @State private var doc: TavernConversation?
+    @Environment(\.scenePhase) private var phase
+    @State private var debounce: Task<Void, Never>?
+    @State private var draftWrite: Task<Void, Never>?
     @State private var draft = ""
     @State private var title = ""
     @State private var notes = ""
@@ -219,10 +222,38 @@ private struct SessionFile: FileDocument {
         doc=model; draft=model.inputDraft ?? ""; title=model.title; notes=model.notes ?? ""
         memory=model.memory ?? ""; tags=model.tags ?? ""; persona=model.persona ?? ""
     }
+    private func scheduleDraft(immediate: Bool = false) {
+        debounce?.cancel()
+        guard !busy, !incognito, let handle = selected, !handle.isPrivate, let id = doc?.id else { return }
+        let text = draft
+        func enqueue() {
+            let prior = draftWrite
+            draftWrite = Task { @MainActor in
+                await prior?.value
+                guard let current = doc, current.id == id, (current.inputDraft ?? "") != text else { return }
+                do {
+                    let updated = try await session.updateTavernInput(handle, text: text, previous: current.inputDraft ?? "")
+                    // Do not replace text entered while this write was in flight.
+                    if doc?.id == id { doc = updated }
+                } catch {
+                    if doc?.id == id { failure = "保存失败，请重试" }
+                }
+            }
+        }
+        if immediate { enqueue(); return }
+        debounce = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
+            if !Task.isCancelled && !busy && doc?.id == id { enqueue() }
+        }
+    }
+
     private func perform(_ body: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         busy=true;failure=nil
-        Task { defer { busy=false }; do { try await body() }
+        debounce?.cancel()
+        Task { defer { busy=false }
+            await draftWrite?.value
+            do { try await body() }
             catch { if !Task.isCancelled { failure="操作失败，请重试" } } }
     }
     private func reload() async throws { entries = try await session.localTavernEntries() }
@@ -385,6 +416,9 @@ private struct SessionFile: FileDocument {
             } else if failure == nil { ParkPageLoading() }
         }
         .disabled(busy).interactiveDismissDisabled(busy || dirty)
+        .onChange(of: draft) { _ in scheduleDraft() }
+        .onChange(of: phase) { value in if value != .active { scheduleDraft(immediate: true) } }
+        .onDisappear { scheduleDraft(immediate: true) }
         .sheet(item:$messageTarget) { editPanel($0) }
         .sheet(item:$summaryTarget){target in SessionSummarySheet(app:session,target:target,tr:tr,accepted:apply)}
         .sheet(item:$turnTarget){target in SessionTurnSheet(app:session,target:target,tr:tr){updated,plan in

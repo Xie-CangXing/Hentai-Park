@@ -62,7 +62,7 @@ export function consumeJump(source:string, workId:string, chapterId:string) {
   const a = current({source, workId, chapterId});
   if (a?.pending?.id !== chapterId) return;
   const position=a.pending;
-  a.pending=undefined;
+  setAlbum({...a,pending:undefined});
   return position;
 }
 
@@ -72,9 +72,8 @@ export function VoiceTimeline({reader,media,cues,navigate,token}:{
   reader:ApiChapter; media:RefObject<HTMLMediaElement|null>;cues:Cue[]; navigate:(to:string)=>void; token?:string;
 }) {
   const a=useSyncExternalStore(subscribe, () => current(reader), () => undefined);
-  const [joined,setJoined]=useState(a?.joined ?? false);
+  const joined = a?.joined ?? false;
   const [time,setTime]=useState(0);
-  const [,refresh]=useState(0);
   const index=a?.tracks.findIndex(t=>t.chapterId===reader.chapterId) ?? -1;
   const track=a?.tracks[index];
   const { preview, handlers } = useSeekPreview(track, value => {
@@ -83,17 +82,17 @@ export function VoiceTimeline({reader,media,cues,navigate,token}:{
     if (target >= 0) jump(a.tracks[target], value - offsets[target], media.current?.paused ?? true);
   });
   useEffect(()=>{
-    if(!track || !cues.length)return;
-    track.cues=cues;
-    refresh(n=>n+1);
-  },[track,cues]);
+    if (!track || !cues.length || track.cues === cues || a !== album || !a) return;
+    if (track.cues?.length === cues.length && track.cues.every((c,i) =>
+        c.startTime===cues[i]!.startTime && c.endTime===cues[i]!.endTime && c.text===cues[i]!.text)) return;
+    setAlbum({...a, tracks:a.tracks.map(t => t === track ? {...t, cues} : t)});
+  },[a,track,cues]);
   useEffect(()=>{
     const el=media.current;
     if(!el||!track||!a)return;
     const sync=()=>{
-      if(Number.isFinite(el.duration)&&el.duration>0 && track.duration!==el.duration){
-        track.duration=el.duration;
-        refresh(n=>n+1);
+      if(a===album && Number.isFinite(el.duration) && el.duration>0 && track.duration!==el.duration){
+        setAlbum({...a,tracks:a.tracks.map(t=>t===track ? {...t,duration:el.duration} : t)});
       }
       setTime(el.currentTime);
     };
@@ -115,7 +114,7 @@ export function VoiceTimeline({reader,media,cues,navigate,token}:{
       if(media.current)media.current.currentTime=position;
       return;
     }
-    a.pending={id:target.chapterId,position,paused};
+    setAlbum({...a,pending:{id:target.chapterId,position,paused}});
     navigate('/watch/'+[reader.source,reader.workId,target.chapterId].map(encodeURIComponent).join('/'));
   }
   let total=0;
@@ -125,7 +124,7 @@ export function VoiceTimeline({reader,media,cues,navigate,token}:{
   return <section className="audio-subtitles">
     <div className="voice-timeline-heading">
       <strong>{t('播放列表')}</strong>
-      <label><input type="checkbox" checked={joined} onChange={e=>{a.joined=e.target.checked;setJoined(a.joined);}} /> {t('合并曲目时间轴与字幕')}</label>
+      <label><input type="checkbox" checked={joined} onChange={e=>{if(a===album)setAlbum({...a,joined:e.target.checked});}} /> {t('合并曲目时间轴与字幕')}</label>
     </div>
     {!joined && <div className="voice-track-list" role="list" aria-label={t('播放列表')}>
       {a.tracks.map((item,i)=><div key={item.chapterId} role="listitem">

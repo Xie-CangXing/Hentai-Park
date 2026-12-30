@@ -367,7 +367,7 @@ extension Notification.Name {
 
   private var actions: some View {
     Menu {
-      if allWorks.contains(where: { $0.downloaded }) {
+      if works.contains(where: { $0.downloaded }) {
         queueButton(resume: false, selected: false)
         queueButton(resume: true, selected: false)
         Divider()
@@ -430,7 +430,7 @@ extension Notification.Name {
     .onChange(of: selectable.map(\.libraryID)) { ids in selection.selected.formIntersection(ids) }
     .onChange(of: selection.kind) { _ in selection.finish() }
     .onChange(of: selection.status) { _ in selection.finish() }
-    .sheet(isPresented: $showFolders) { FolderBooks(tr: tr, incognito: incognito) }
+    .sheet(isPresented: $showFolders) { FolderBooks(tr: tr, incognito: incognito).id(incognito) }
     .sheet(isPresented: $showLimits) {
       DownloadLimitSettings(session: session, tr: tr, changed: queue.refresh, wifiChanged: queue.changeWiFiRule)
     }
@@ -486,12 +486,12 @@ extension Notification.Name {
   }
 
   @ViewBuilder private func queueButton(resume: Bool, selected: Bool) -> some View {
-    let scope = selected ? selectedWorks : allWorks
+    let scope = selected ? selectedWorks : works
     let eligible = scope.filter { work in
       guard work.downloaded, !work.invalidDownload, work.pendingDeletion == nil, let state = work.downloadStatus else { return false }
       return resume ? state == 2 || state == 4 : state == 0 || state == 1
     }
-    let label = selected ? (resume ? "继续下载" : "暂停下载") : (resume ? "全部继续" : "全部暂停")
+    let label = selected || works.count != allWorks.count ? (resume ? "继续下载" : "暂停下载") : (resume ? "全部继续" : "全部暂停")
     if !selected || !eligible.isEmpty {
       Button(tr(label) + " · " + String(eligible.count)) {
         guard !busy, !eligible.isEmpty else { return }
@@ -1159,6 +1159,10 @@ private struct FolderReference: Codable, Identifiable, Sendable {
   let incognito: Bool
   @Environment(\.dismiss) private var dismiss
   @AppStorage("localFolderBookmarks") private var saved = Data()
+  @AppStorage("localFolderBookmarks.recovery") private var recovery = Data()
+  @State private var invalidRows: [Data] = []
+  @State private var unreadable = false
+  @State private var loaded = false
   @State private var roots: [FolderReference] = []
   @State private var selected: UUID?
   @State private var book: String?
@@ -1170,8 +1174,39 @@ private struct FolderReference: Codable, Identifiable, Sendable {
   @State private var picking = false
   @State private var removing: UUID?
 
+  private func readFolders() {
+    guard !loaded else { return }
+    loaded = true
+    guard !incognito, !saved.isEmpty else { return }
+    guard let rows = (try? JSONSerialization.jsonObject(with: saved)) as? [Any] else {
+      unreadable = true
+      if recovery.isEmpty { recovery = saved }
+      return
+    }
+    var ids = Set<UUID>()
+    for row in rows {
+      guard let bytes = try? JSONSerialization.data(withJSONObject: row, options: .fragmentsAllowed) else {
+        unreadable = true
+        break
+      }
+      if let ref = try? JSONDecoder().decode(FolderReference.self, from: bytes), ids.insert(ref.id).inserted {
+        roots.append(ref)
+      } else { invalidRows.append(bytes) }
+    }
+    if (unreadable || !invalidRows.isEmpty) && recovery.isEmpty { recovery = saved }
+  }
+
   private func persist() {
-    if !incognito, let data = try? JSONEncoder().encode(roots) { saved = data }
+    guard !incognito, loaded, !unreadable else { return }
+    do {
+      if invalidRows.isEmpty {
+        saved = try JSONEncoder().encode(roots)
+      } else {
+        let valid = try roots.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+        let preserved = try invalidRows.map { try JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) }
+        saved = try JSONSerialization.data(withJSONObject: valid + preserved)
+      }
+    } catch { failed = true }
   }
 
   private func load(_ id: UUID, book title: String?, at page: Int? = nil) {
@@ -1216,6 +1251,7 @@ private struct FolderReference: Codable, Identifiable, Sendable {
         if let selected { Button(tr("刷新")) { load(selected, book: book) } }
       }
       if busy { ProgressView() }
+      if unreadable || !invalidRows.isEmpty { Text(tr("部分文件夹记录无法读取，已保留原记录。")) }
       if failed { Text(tr("请重新选择文件夹以授予读取权限")) }
       if let selected {
         if names.isEmpty && !busy && !failed { Text(tr("没有找到")) }
@@ -1231,7 +1267,7 @@ private struct FolderReference: Codable, Identifiable, Sendable {
         }
       } else {
         Text(tr("选择漫画所在的父文件夹，每个子文件夹为一本漫画。")).font(.callout)
-        Button(tr("添加文件夹")) { picking = true }
+        Button(tr("添加文件夹")) { picking = true }.disabled(unreadable)
         List(roots) { root in
           HStack {
             Button(root.name) { load(root.id, book: nil) }
@@ -1242,9 +1278,7 @@ private struct FolderReference: Codable, Identifiable, Sendable {
       }
     }
     .padding().disabled(busy)
-    .onAppear {
-      if !incognito && !saved.isEmpty { roots = (try? JSONDecoder().decode([FolderReference].self, from: saved)) ?? [] }
-    }
+    .onAppear { readFolders() }
     .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
       do {
         let url = try result.get()

@@ -6,6 +6,7 @@ import {MediaLightboxModal} from './shared/media-lightbox.js';
 import {t} from './i18n.js';
 import {useCallback,useContext,useEffect,useRef,useState,useId,type ReactNode} from 'react';
 import {api,request,type MediaTokenRequest} from './api.js';
+import {useSiteAccount} from './shared/source-account-sheet.js';
 import {SourceCatalog} from './app/app-context.js';
 import {RelatedShelf, RelatedPanel} from './related-works.js';
 import {CoverImage} from './cover-image.js';
@@ -121,7 +122,7 @@ export function WorkDetails({work,source,workId,navigate,readHref}:WorkDetailsPr
  {Array.isArray(work.relatedSections) && work.relatedSections.map((section,index) =>
    <RelatedShelf key={base+"/section/"+index} title={typeof section?.title === "string" && section.title.trim() ? section.title : t("相关作品")} source={source} items={section?.items} navigate={navigate}/>)}
  <RelatedPanel key={base+"/related/"+!!caps.related} source={source} workId={workId} initial={work.related} remote={!!caps.related} navigate={navigate}/>
- {caps.interaction?<details className="detail-secondary"><summary>{t("原站互动")}</summary><InteractionPanel source={source} workId={workId}/></details>:null}
+ {caps.interaction && <WorkInteraction key={base} source={source} workId={workId} title={String(work.title ?? workId)}/>}
  </section>;
 }
 function PublicFacts({value}:{value:unknown}):ReactNode {if(value===null||value===undefined)return null;if(typeof value==='string')return /^https:\/\//.test(value)?<a href={value} target="_blank" rel="noreferrer">{value}</a>:<span>{value}</span>;if(typeof value!=='object')return <span>{String(value)}</span>;if(Array.isArray(value))return <ul>{value.map((v,i)=><li key={i}><PublicFacts value={v}/></li>)}</ul>;return <dl>{Object.entries(value).map(([key,v])=><div key={key}><dt>{key}</dt><dd><PublicFacts value={v}/></dd></div>)}</dl>;}
@@ -313,7 +314,19 @@ function CommentItem({item,source,workId,context}:{item:Row;source:string;workId
  </li>;
 }
 
-function InteractionPanel({source,workId}:{source:string;workId:string}){
+type InteractionProps = {source:string; workId:string; title:string};
+
+function WorkInteraction(props:InteractionProps) {
+  const [open,setOpen] = useState(false);
+  return <details className="detail-secondary" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{t('原站互动')}</summary>
+    {open && <InteractionPanel {...props}/>}
+  </details>;
+}
+
+function InteractionPanel({source,workId,title}:InteractionProps) {
+  const manifest = useContext(SourceCatalog).data?.find(site => site.source === source)?.manifest;
+  const account = useSiteAccount(source, Boolean(manifest?.account), 0);
   const path='/api/v1/works/'+[source,workId].map(enc).join('/')+'/interaction';
   const state=useContent<{result:unknown}>(path);
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -330,16 +343,21 @@ function InteractionPanel({source,workId}:{source:string;workId:string}){
     }catch(error){setError(errorText(error));}
     finally{setBusy(false);}
   };
-  const ask=(type:string,value:unknown)=>setPending({type,value,label:t('将向原站提交')+(type==='favorite'?t('收藏变更'):type==='like'?t('原站点赞'):t('评分变更'))+t('，继续？')});
+  const ask=(type:'favorite'|'like'|'rating',value:boolean|number)=>{
+    const action = type === 'favorite' ? t(value ? '在原站收藏' : '取消原站收藏')
+      : type === 'like' ? t(value ? '原站点赞' : '取消点赞') : t('原站评分') + ' · ' + String(value);
+    const target = [String(manifest?.name ?? source), title, manifest?.account ? account.label : ''].filter(Boolean).join(' · ');
+    setPending({type,value,label:[action, target, t('使用当前登录账号，保存到原站用于表达喜好')].filter(Boolean).join(' · ')});
+  };
   return <section>
     <h2>{t('原站互动')}</h2>
     <p>{t('此操作提交到原站，与应用书架独立。')}</p>
     {state.loading?<p role="status">{t('正在读取原站状态')}</p>:state.error?<p role="status">{state.error}<button className="chip" onClick={state.retry}>{t('重试原站状态')}</button></p>:states.map((raw,index)=>{
       const item=raw as Row;
       if(item.value===true && item.canUnset===false && (item.type==='favorite'||item.type==='like'))return <span key={index}>{item.type==='favorite'?t('已收藏'):t('原站点赞')}</span>;
-      return item.type==='favorite'?<button type="button" className="chip" key={index} disabled={busy} onClick={()=>ask('favorite',!item.value)}>{item.value?t('取消原站收藏'):t('在原站收藏')}</button>
-        :item.type==='like'?<button type="button" className="chip" key={index} disabled={busy} onClick={()=>ask('like',!item.value)}>{item.value?t('取消点赞'):t('点赞')}</button>
-        :item.type==='rating'?<label key={index}>{t('原站评分 ')}<select disabled={busy} value={item.value===null?'':String(item.value??'')} onChange={e=>{if(e.target.value)ask('rating',Number(e.target.value));}}><option value="">{t('尚未评分')}</option>{[.5,1,1.5,2,2.5,3,3.5,4,4.5,5].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+      return item.type==='favorite'?<button type="button" className="chip" key={index} disabled={busy||!!pending} onClick={()=>ask('favorite',!item.value)}>{item.value?t('取消原站收藏'):t('在原站收藏')}</button>
+        :item.type==='like'?<button type="button" className="chip" key={index} disabled={busy||!!pending} onClick={()=>ask('like',!item.value)}>{item.value?t('取消点赞'):t('点赞')}</button>
+        :item.type==='rating'?<label key={index}>{t('原站评分 ')}<select disabled={busy||!!pending} value={item.value===null?'':String(item.value??'')} onChange={e=>{if(e.target.value)ask('rating',Number(e.target.value));}}><option value="">{t('尚未评分')}</option>{[.5,1,1.5,2,2.5,3,3.5,4,4.5,5].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         :<PublicFacts key={index} value={item}/>;
     })}
     {pending?<div className="interaction-inline-confirm" role="alertdialog" aria-label={t('原站互动')}>

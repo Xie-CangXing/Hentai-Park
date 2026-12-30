@@ -2457,7 +2457,7 @@ private enum DetailDestination: Hashable, Identifiable {
       Button {
         changeFavorite(to: !work.favorite, checkSimilar: true)
       } label: {
-        Label(tr(work.favorite ? "已收藏" : "收藏"),
+        Label(tr(work.favorite ? "取消本地收藏" : "加入本地收藏"),
               systemImage: work.favorite ? "bookmark.fill" : "bookmark")
       }
       .buttonStyle(ParkGlassPillButtonStyle())
@@ -2590,7 +2590,7 @@ private enum DetailDestination: Hashable, Identifiable {
                   #if os(macOS)
                   let defaultColumns = 6
                   #else
-                  let defaultColumns = UIDevice.current.userInterfaceIdiom == .pad ? 5 : 3
+                  let defaultColumns = width >= 600 ? 5 : 3
                   #endif
                   let count = (2...8).contains(previewColumns) ? previewColumns : defaultColumns
                   HStack {

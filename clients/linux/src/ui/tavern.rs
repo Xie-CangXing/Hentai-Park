@@ -494,6 +494,9 @@ fn conversation(shell: Rc<Shell>, page: Page, result: UiResult<Arc<TavernChat>>)
             return;
         }
     };
+    if shell.app.incognito() {
+        chat.make_private();
+    }
     let history = column(8);
     let state = label("");
     let config = gtk::Expander::new(Some(&shell.tr("模型名称")));

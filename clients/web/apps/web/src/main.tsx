@@ -19,6 +19,7 @@ import './tokens.css';
 import './styles.css';
 import './controls.css';
 import './desktop.css';
+import './search-box.css';
 import './refactor-ux.css';
 import './mobile-browse.css';
 import './interaction.css';
@@ -808,8 +809,37 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
     }
   }, [location]);
 
+  // Keep the full private search in React only. Back/forward and reload open a blank search.
+  const privateSearch = shared.incognito === true || preferences.settings.incognito === true;
+  useLayoutEffect(() => {
+    if (!privateSearch) return;
+    const state = window.history.state ?? {};
+    const params = new URLSearchParams(window.location.search);
+    if (window.location.pathname === '/search' && window.location.search &&
+        (params.get('mode') !== 'reverse' || params.has('q'))) {
+      window.history.replaceState({}, '', '/search');
+      setLocation('/search');
+    } else if (typeof state.hpFrom === 'string' && state.hpFrom.startsWith('/search?')) {
+      window.history.replaceState({...state, hpFrom:'/search'}, '');
+    }
+  }, [privateSearch, location]);
+  useEffect(() => {
+    const clear = () => {
+      if (privateSearch && window.location.pathname === '/search') setLocation('/search');
+    };
+    window.addEventListener('pagehide',clear);
+    window.addEventListener('hp:app-locked',clear);
+    return () => {
+      window.removeEventListener('pagehide',clear);
+      window.removeEventListener('hp:app-locked',clear);
+    };
+  }, [privateSearch]);
   const navigate = useCallback((to: string, replace = false) => {
-    if (to === currentRoute()) return;
+    const internal = to;
+    const query = privateSearch && to.startsWith('/search?') ? new URLSearchParams(to.slice(8)) : null;
+    const search = query && (query.get('mode') !== 'reverse' || query.has('q'));
+    if (to === currentRoute() && !(privateSearch && to === '/search')) return;
+    if (search) to = '/search';
     if (!window.dispatchEvent(new CustomEvent('hp:before-navigate', { cancelable: true }))) return;
     if (consumeBackDismissForNavigation(replace)) {
       // 弹层已经占了一次历史记录。进入目标后，后退应直接抵达打开弹层的页面。
@@ -822,9 +852,9 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
       recordInternalPush();
       window.history.pushState({ hpFrom: currentRoute() }, '', to);
     }
-    setLocation(to);
+    setLocation(internal);
     setMobileOpen(false);
-  }, []);
+  }, [privateSearch]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1335,6 +1365,8 @@ function RouterSwitch({
             <ReverseSearch standalone navigate={navigate} />
           ) : path === '/search' ? (
             <SearchPage
+              key={incognito ? location : 'search'}
+              search={search ?? ''}
               selection={JSON.stringify({
                 sources: params.getAll('sources'),
                 mediaKind: params.get('mediaKind') ?? undefined,

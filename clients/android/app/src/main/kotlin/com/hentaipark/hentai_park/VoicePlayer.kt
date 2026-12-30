@@ -184,7 +184,7 @@ internal fun VoicePlayer(
     detail: JSONObject? = null,
 ) {
     if (tracks.isEmpty()) return
-    val activity = LocalContext.current as? MainActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? MainActivity
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val appLocked = LocalAppLocked.current
@@ -352,7 +352,7 @@ internal fun VoicePlayer(
     }
 
     // Track loader with multi-line fallback & near-EOF reset
-    LaunchedEffect(track.id, retry) {
+    LaunchedEffect(track.id, retry, prefs.incognito) {
         val writer = PositionWriter(context, ChapterKey(source, work, track.id), track.name, prefs.incognito, offline)
         val request = Request()
         val cancel = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -366,14 +366,32 @@ internal fun VoicePlayer(
         var engine: ExoPlayer? = null
         var started = false
         var lastSample: Pair<Long, Long?>? = null
+        var writing = false
+        var warned = false
+        fun reportSave(ok: Boolean) {
+            if (!ok && !warned) showParkToast(context, prefs.tr("保存失败，请重试"))
+            warned = !ok
+        }
         fun sample(p: ExoPlayer) {
             if (!started || p !== engine) return
             position = p.currentPosition.coerceAtLeast(0L)
             if (p.duration > 0L) durations[track.id] = p.duration
             val next = position / 1000L to durations[track.id]?.div(1000L)
-            if (next != lastSample) {
-                lastSample = next
-                writer.save(next.first, next.second)
+            if (!writing && next != lastSample && !prefs.incognito) {
+                writing = true
+                launch {
+                    try {
+                        var ok = writer.save(next.first, next.second).await()
+                        if (!ok) {
+                            delay(750)
+                            if (!prefs.incognito) ok = writer.save(next.first, next.second).await()
+                        }
+                        if (ok) lastSample = next
+                        reportSave(ok)
+                    } finally {
+                        writing = false
+                    }
+                }
             }
         }
 
@@ -541,12 +559,16 @@ internal fun VoicePlayer(
             failed = true
         } finally {
             request.cancel()
+            val finalWrite = engine?.let { p ->
+                if (started && !prefs.incognito) writer.save(p.currentPosition.coerceAtLeast(0L) / 1000L, durations[track.id]?.div(1000L))
+                else null
+            }
             engine?.let { p ->
-                if (started) writer.save(p.currentPosition.coerceAtLeast(0L) / 1000L, durations[track.id]?.div(1000L))
                 p.release()
                 if (player === p) player = null
             }
             writer.close()
+            if (finalWrite != null) withContext(NonCancellable) { reportSave(finalWrite.await()) }
             withContext(NonCancellable + Dispatchers.IO) {
                 cancel.cancelAndJoin()
                 route?.revoke()

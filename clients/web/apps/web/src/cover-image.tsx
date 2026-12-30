@@ -89,6 +89,14 @@ export const CoverImage = memo(function CoverImage(props: CoverProps) {
   return <CoverContent key={JSON.stringify([source, resourceKey, authorizationId])} {...props} />;
 });
 
+function coverWork({source, resourceKey}: MediaTokenRequest) {
+  if (!resourceKey.startsWith('cover:')) return;
+  try {
+    const key = JSON.parse(resourceKey.slice(6));
+    if (Array.isArray(key) && key.length === 2 && key[0] === source && typeof key[1] === 'string') return key[1];
+  } catch { /* A transient resource has no stable work identity. */ }
+}
+
 function CoverContent({
   authorization,
   alt,
@@ -101,7 +109,11 @@ function CoverContent({
 }: CoverProps) {
   const coverBlur = useSharedSelector((s) => s.coverBlur);
   const container = useRef<HTMLDivElement>(null);
-  const direct = directImageUrl(authorization);
+  const [renewed, setRenewed] = useState<MediaTokenRequest>();
+  const [renewing, setRenewing] = useState(false);
+  const current = renewed ?? authorization;
+  const direct = directImageUrl(current);
+  const workId = coverWork(authorization);
   const [attempt, setAttempt] = useState(0);
   const [fallbackToken, setFallbackToken] = useState<string>();
   const [error, setError] = useState<string>();
@@ -123,13 +135,32 @@ function CoverContent({
   }, []);
 
   useEffect(() => {
+    if (!renewing || !workId) return;
+    const abort = new AbortController();
+    void api.workCover(authorization.source, workId, abort.signal).then(grant => {
+      if (abort.signal.aborted) return;
+      if (grant.source !== authorization.source || grant.resourceKey !== authorization.resourceKey ||
+          (!attempt && grant.authorizationId === current.authorizationId)) {
+        setError(t('图片加载失败，请重试。'));
+      } else {
+        setRenewed(grant);
+        setError(undefined);
+      }
+    }).catch(() => {
+      if (!abort.signal.aborted) setError(t('图片加载失败，请重试。'));
+    }).finally(() => { if (!abort.signal.aborted) setRenewing(false); });
+    return () => abort.abort();
+  }, [renewing, attempt, workId, authorization.source, authorization.resourceKey]);
+
+  useEffect(() => {
+    if (renewing) return;
     setError(undefined);
     setFallbackToken(undefined);
     if (direct) return;
     const abort = new AbortController();
     const stopWatching = loadWhenNear(eager ? null : container.current, () => {
       void api
-        .mediaToken(authorization, abort.signal)
+        .mediaToken(current, abort.signal)
         .then((grant) => {
           if (!abort.signal.aborted) setFallbackToken(grant.token);
         })
@@ -143,7 +174,7 @@ function CoverContent({
       stopWatching?.();
       abort.abort();
     };
-  }, [direct, eager, authorization.authorizationId, authorization.resourceKey, attempt, buster]);
+  }, [direct, eager, current.authorizationId, current.resourceKey, attempt, buster]);
 
   const base = direct ?? (fallbackToken ? mediaUrl(fallbackToken) : undefined);
   let resolvedSrc = base;
@@ -171,6 +202,7 @@ function CoverContent({
               e.preventDefault();
               e.stopPropagation();
               setError(undefined);
+              if (workId) setRenewing(true);
               setAttempt((n) => n + 1);
             }}
           >
@@ -178,14 +210,17 @@ function CoverContent({
           </button>
           {openOnError && resolvedSrc ? <a href={resolvedSrc} target="_blank" rel="noreferrer">{t('查看图片')}</a> : null}
         </div>
-      ) : resolvedSrc ? (
+      ) : resolvedSrc && !renewing ? (
         <>
           <img
             src={resolvedSrc}
             alt={alt}
             loading={eager ? 'eager' : 'lazy'}
             decoding="async"
-            onError={() => setError(t('图片加载失败，请重试。'))}
+            onError={() => {
+              if (workId && !attempt && !renewed) setRenewing(true);
+              else setError(t('图片加载失败，请重试。'));
+            }}
           />
           {allowUnblur && coverBlur ? (
             <button

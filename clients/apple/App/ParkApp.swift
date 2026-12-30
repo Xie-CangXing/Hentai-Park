@@ -77,6 +77,7 @@ struct ParkApp: App {
         #if os(macOS)
         Settings {
             MacSettingsScene(access: access)
+                .environmentObject(desktop)
                 .environmentObject(downloads)
                 .environmentObject(downloads.recordings)
                 .preferredColorScheme(access.colorScheme)
@@ -130,6 +131,7 @@ struct ParkApp: App {
 #endif
 
 @MainActor private final class LibraryAccess: ObservableObject {
+    let backupStatus = ScheduledBackupStatus()
     @Published private(set) var privacy: LibraryPrivacy?
     @Published private var protection = LibraryLockState()
     var locked: Bool { protection.locked }
@@ -421,6 +423,12 @@ private extension FocusedValues {
 
 @MainActor private struct MacSettingsScene: View {
     @ObservedObject var access: LibraryAccess
+    @EnvironmentObject private var desktop: DesktopActivation
+    @State private var mainWindow = false
+    private var obscured: Bool {
+        !access.locked && (!desktop.active || !mainWindow)
+            && (access.privacy?.secureScreen == true || access.privacy?.appLock == true)
+    }
     @State private var section: AppleSettingsSection = .appearance
     @State private var session: ProgressSession?
 
@@ -429,7 +437,7 @@ private extension FocusedValues {
             AppleContentRulePage(session: session, tr: access.tr, back: {}, hideHeader: true)
         } else {
             AppleSettingsPanel(access: access, section: section, session: session,
-                               scheduledBackupFailed: false, hideHeader: true, back: {})
+                               backupStatus: access.backupStatus, hideHeader: true, back: {})
         }
     }
 
@@ -469,6 +477,10 @@ private extension FocusedValues {
                 }
             }
         }
+        .opacity(obscured ? 0 : 1)
+        .allowsHitTesting(!obscured)
+        .accessibilityHidden(obscured)
+        .background(DesktopWindowActivity(main: $mainWindow))
         .frame(minWidth: 680, minHeight: 480)
         .task {
             if access.privacy == nil { await access.load() }
@@ -606,12 +618,13 @@ private enum LibraryDestination {
     @State private var historyReader: LibraryDestination?
     @State private var historyNovelAnchor: NovelReaderAnchor?
     @State private var showingComicExports = false
-    @State private var scheduledBackupFailed = false
     private let labels = librarySections
     private let symbols = ["safari", "heart", "arrow.down.circle", "person.crop.circle"]
     @Environment(\.sizeCategory) private var textSize
     @Environment(\.scenePhase) private var phase
     #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject private var notices = SubscriptionNotifications.shared
     @Environment(\.windowSceneIdentifier) private var sceneIdentifier
     @Environment(\.privacyObscured) private var obscured
@@ -651,7 +664,7 @@ private enum LibraryDestination {
                         detail(showBack: false, hideSettingsHeader: true)
                     } else {
                         AppleSettingsPanel(access: access, section: .appearance, session: model.session,
-                                           scheduledBackupFailed: scheduledBackupFailed, hideHeader: true, back: {})
+                                           backupStatus: access.backupStatus, hideHeader: true, back: {})
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -667,7 +680,8 @@ private enum LibraryDestination {
         GeometryReader { geometry in
             let fitsColumns = geometry.size.width >= (textSize.isAccessibilityCategory ? 1024 : 740)
             #if os(iOS)
-            let wide = UIDevice.current.userInterfaceIdiom == .pad && fitsColumns
+            // 展开和分屏会改变可用空间。横屏但高度紧凑的窗口仍用标签页。
+            let wide = fitsColumns && horizontalSizeClass == .regular && verticalSizeClass != .compact
             #else
             let wide = fitsColumns
             #endif
@@ -765,12 +779,7 @@ private enum LibraryDestination {
             #if os(iOS)
             try? await notices.deliver(session)
             #endif
-            do {
-                try await session.checkScheduledBackup()
-                scheduledBackupFailed = false
-            } catch {
-                if !Task.isCancelled { scheduledBackupFailed = true }
-            }
+            await access.backupStatus.check(session)
             if let library = InstalledSources.library,
                let check = try? await session.checkFavorites(library, category: nil, force: false),
                (check.chapters ?? 0) > 0 { downloads.didEnqueue() }
@@ -1430,7 +1439,7 @@ private enum LibraryDestination {
                 AppleContentRulePage(session: session, tr: access.tr, back: back, hideHeader: hideSettingsHeader)
             } else {
                 AppleSettingsPanel(access: access, section: section, session: model.session,
-                                   scheduledBackupFailed: scheduledBackupFailed, hideHeader: hideSettingsHeader, back: back)
+                                   backupStatus: access.backupStatus, hideHeader: hideSettingsHeader, back: back)
             }
         } else if case .references(let domain, let sources)? = route.wrappedValue, let session = model.session,
                   let library = InstalledSources.library {
@@ -3100,6 +3109,17 @@ private struct MissingRestoredSite:Identifiable {
     @State private var creating = false
     @State private var picking = false
     @State private var selectedBackup: URL?
+    @State private var selectedSize: Int?
+    private func readSelectedSize() async {
+        selectedSize = nil
+        guard let url = selectedBackup else { return }
+        let size = await Task.detached { () -> Int? in
+            let granted = url.startAccessingSecurityScopedResource()
+            defer { if granted { url.stopAccessingSecurityScopedResource() } }
+            return try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        }.value
+        if !Task.isCancelled && url == selectedBackup { selectedSize = size }
+    }
     @State private var retryBackup: URL?
     @State private var restored = false
     @State private var missingSites = [MissingRestoredSite]()
@@ -3257,6 +3277,11 @@ private struct MissingRestoredSite:Identifiable {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(tr("恢复备份？")).font(.headline)
                         Text(verbatim: selectedBackup?.lastPathComponent ?? "")
+                            .task(id: selectedBackup) { await readSelectedSize() }
+                        if let selectedSize {
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(selectedSize), countStyle: .file) + " / 128 MiB")
+                                .foregroundColor(selectedSize > BackupImportLimit.bytes ? .red : .secondary)
+                        }
                         Text(tr("备份会与当前数据合并：收藏与进度保留合并规则，设置会被覆盖；如果包含登录与确认状态，也会替换对应站点的当前会话。"))
                         SecureField(tr("备份密码（本机或未加密备份留空）"), text: $password)
                         HStack {
@@ -3266,7 +3291,9 @@ private struct MissingRestoredSite:Identifiable {
                                 guard let url = selectedBackup else { return }
                                 selectedBackup = nil
                                 restore(url, password: password.isEmpty ? nil : password)
-                            }.accessibilityIdentifier("backup-restore-confirm")
+                            }
+                            .disabled((selectedSize ?? 0) > BackupImportLimit.bytes)
+                            .accessibilityIdentifier("backup-restore-confirm")
                         }
                     }.padding()
                     #if os(macOS)
@@ -3518,7 +3545,7 @@ private struct AppleSettingsForm<Content: View>: View {
     @AppStorage("siteDnsFallback") private var siteDnsFallback = false
     let section: AppleSettingsSection
     let session: ProgressSession?
-    let scheduledBackupFailed: Bool
+    @ObservedObject var backupStatus: ScheduledBackupStatus
     var hideHeader = false
     let back: () -> Void
     private let allCategories = Set(appleCategoryOptions.map { $0.id })
@@ -3763,7 +3790,10 @@ private struct AppleSettingsForm<Content: View>: View {
             }
             if section == .backup, let session {
                 AppleBackupSettings(session: session, tr: access.tr) { await access.load(afterRestore: true) }
-                if scheduledBackupFailed { Text(access.tr("导出失败，请重试")) }
+                if backupStatus.failed {
+                    Text(access.tr("导出失败，请重试"))
+                    Button(access.tr("重试")) { Task { await backupStatus.check(session) } }
+                }
             }
             if section == .searchTranslation, session != nil, InstalledSources.library != nil {
                 searchSettings

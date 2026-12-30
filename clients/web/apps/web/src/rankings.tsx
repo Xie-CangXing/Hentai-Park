@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AdaptiveSheet, EmptyState, StatusMessage, showToast } from '@hentai-park/design-system';
-import { ApiError, allPages, api, type ApiWork, type RankingItem, type Source } from './api.js';
+import { ApiError, expiredCursor, allPages, api, type ApiWork, type RankingItem, type Source } from './api.js';
 import { DiscoveryTitle } from './discovery-translation.js';
 import { useChoiceLabel } from './language-tools.js';
 import { categoryLabels } from './browse-ui.js';
@@ -337,6 +337,12 @@ export function RankingsPage({ search, navigate }: { search: string; navigate: (
   );
 
   useEffect(() => {
+    if (cursorParam && expiredCursor(results.error)) {
+      navigate(buildUrl(activeSource, activeBoardKey, activeCategory || undefined, parsedOptions));
+    }
+  }, [cursorParam, results.error]);
+
+  useEffect(() => {
     setExtraPages([]);
     setNextCursor(results.data?.page.nextCursor ?? null);
     setLoadingMore(false);
@@ -390,7 +396,11 @@ export function RankingsPage({ search, navigate }: { search: string; navigate: (
       setExtraPages((prev) => [...prev, ...page.items]);
       setNextCursor(page.page.nextCursor ?? null);
     } catch (error) {
-      setLoadMoreError(message(error));
+      if (expiredCursor(error)) {
+        setNextCursor(null);
+        if (cursorParam) navigate(buildUrl(activeSource, activeBoardKey, activeCategory || undefined, parsedOptions));
+        else setRevision(n => n + 1);
+      } else setLoadMoreError(message(error));
     } finally {
       setLoadingMore(false);
     }

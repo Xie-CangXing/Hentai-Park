@@ -1339,7 +1339,8 @@ struct MovieReader: View {
       Button {
         if index > 0 { changeTrack(tracks[index - 1]) }
       } label: { Image(systemName: "backward.end.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
-        .accessibilityLabel(Text(index > 0 ? tracks[index - 1].name : tr("当前曲目"))).disabled(index == 0)
+        .accessibilityLabel(Text(tr("上一曲")))
+        .accessibilityValue(Text(index > 0 ? tracks[index - 1].name : "")).disabled(index == 0)
       Menu {
         ForEach(tracks) { track in
           Button { changeTrack(track) } label: {
@@ -1354,7 +1355,8 @@ struct MovieReader: View {
       Button {
         if index + 1 < tracks.count { changeTrack(tracks[index + 1]) }
       } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
-        .accessibilityLabel(Text(index + 1 < tracks.count ? tracks[index + 1].name : tr("当前曲目"))).disabled(index + 1 >= tracks.count)
+        .accessibilityLabel(Text(tr("下一曲")))
+        .accessibilityValue(Text(index + 1 < tracks.count ? tracks[index + 1].name : "")).disabled(index + 1 >= tracks.count)
     }
     .buttonStyle(.plain)
     .disabled(transitioned || selectTrack == nil)

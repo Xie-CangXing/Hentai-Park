@@ -75,7 +75,7 @@ jobs:
     needs: prepare
     uses: ./.github/workflows/build.yml
     with:
-      matrix: '{"include":[{"platform":"android","os":"ubuntu-24.04","arch":"arm64-armv7-x64"},{"platform":"apple","os":"macos-15","arch":"universal"}]}'
+      matrix: '{"include":[{"platform":"android","os":"ubuntu-24.04","arch":"arm64-armv7-x64"},{"platform":"apple","os":"xcode-27","arch":"universal"}]}'
       release: true
     secrets: inherit
   windows:

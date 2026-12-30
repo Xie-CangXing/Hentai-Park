@@ -245,7 +245,7 @@ fn captions(track: &Value, rows: &[Value]) -> Vec<(String, String)> {
 }
 
 pub fn open_voice(parent: &gtk::ApplicationWindow, app: Rc<App>, source: String, item: Rc<Value>) {
-    let window = child(parent, &text(&item, "title"), 560, 460);
+    let window = child(&app, parent, &text(&item, "title"), 560, 460);
     let data = entries(&item);
     let work = text(&item, "id");
     let download = gtk::Button::from_icon_name("folder-download-symbolic");
@@ -320,7 +320,7 @@ pub(super) fn open_bundle(
     key: ChapterKey,
     title: String,
 ) {
-    let window = child(parent, &title, 560, 460);
+    let window = child(&app, parent, &title, 560, 460);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let list = list(&window, &root);
     let store = app.store.clone();
@@ -620,7 +620,7 @@ fn preview(
     kind: String,
     origin: Origin,
 ) {
-    let window = child(parent, &title, 540, 540);
+    let window = child(&app, parent, &title, 540, 540);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
     window.set_child(Some(&body));
     mount_preview(&body, app, key, kind, origin);

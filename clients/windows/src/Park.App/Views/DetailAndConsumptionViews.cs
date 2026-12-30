@@ -214,7 +214,7 @@ public static class WorkDetailAndReadersViews
                         actionRow.Children.Add(primary);
                     }
 
-                    var favBtn = ParkKit.TonalButton(L.Tr("收藏"), isFav ? "\uE735" : "\uE734", selected: isFav);
+                    var favBtn = ParkKit.TonalButton(L.Tr("本地收藏"), isFav ? "\uE735" : "\uE734", selected: isFav);
                     var favoriteStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
                     int favoriteRevision = 0;
                     async Task ReadFavoriteAsync()

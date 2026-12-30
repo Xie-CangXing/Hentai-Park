@@ -680,9 +680,9 @@ fn attach_work_menu(
                 .is_favorite(source.clone(), work_id.clone())
                 .unwrap_or(false);
             let fav_label = shell.tr(if is_fav {
-                "取消收藏"
+                "取消本地收藏"
             } else {
-                "加入收藏"
+                "加入本地收藏"
             });
             let (s, src, mut summary) = (shell.clone(), source.clone(), item.clone());
             summary["source"] = json!(src);
@@ -706,9 +706,9 @@ fn attach_work_menu(
                             Ok(Ok(undo)) => {
                             s.favorite_changed(&undo.source,&undo.work,desired);
                                 let msg = s.tr(if desired {
-                                    "加入收藏"
+                                    "加入本地收藏"
                                 } else {
-                                    "取消收藏"
+                                    "取消本地收藏"
                                 });
                                 let store_undo = s.app.store.clone();
                                 let s_undo = s.clone();
