@@ -1,6 +1,9 @@
+import { NumberField } from './shared/number-field.js';
+import { timelineStyle, useSeekPreview } from './seek-preview.js';
 import { acceptsReaderKey } from './reader-input.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { t } from './i18n.js';
+import { readingPageLabel } from './reading-progress.js';
 import { usePreferences, useWakeLock } from './preferences.js';
 import { buildSpreads, pageAtReadingLine, tapAction } from './reader-geometry.js';
 import { ReaderOrientation } from './reader-orientation.js';
@@ -339,9 +342,53 @@ export function ImageReaderLayout({
     }
   };
 
+  const seek = useSeekPreview(JSON.stringify([source, workId, count, layout, title]), value => {
+    setHalf(undefined);
+    select(value - 1);
+  });
+  const target = seek.preview ?? page + 1;
+  const pagination = (
+    <div className="reader-floating-bar image-reader-pagination">
+      <div className="reader-seek-row" dir={rtl && layout !== 'scroll' ? 'rtl' : 'ltr'}>
+        <button
+          type="button" aria-label={t('上一页')} title={t('上一页')}
+          className="chip"
+          disabled={layout === 'scroll' ? page === 0 : spreadIndex === 0}
+          onClick={() => move(-1)}
+        >
+          <span>{t('上一页')}</span>
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m14 6-6 6 6 6"/></svg>
+        </button>
+        <input
+          type="range"
+          aria-label={t('跳转到指定页')}
+          min={1}
+          max={Math.max(1, count)}
+          value={target}
+          disabled={count <= 1}
+          aria-valuetext={readingPageLabel(target - 1, count)}
+          style={timelineStyle(target - 1, count - 1)}
+          {...seek.handlers}
+        />
+        <span dir="ltr" style={{minWidth: (String(count).length * 2 + 3) + 'ch'}}>
+          {target} / {count}
+        </span>
+        <button
+          type="button" aria-label={t('下一页')} title={t('下一页')}
+          className="chip"
+          disabled={layout === 'scroll' ? page >= count - 1 : spreadIndex >= spreads.length - 1}
+          onClick={() => move(1)}
+        >
+          <span>{t('下一页')}</span>
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m10 6 6 6-6 6"/></svg>
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div ref={root} className={'comic-reader' + (cropMargins ? ' reader-crop' : '')}>
-      {title ? <h1 className="reader-heading">{title}</h1> : null}
+      {title ? <h1 className={chrome.mobile ? 'sr-only' : 'reader-heading'}>{title}</h1> : null}
       {notice}
       {prefs.error ? <p role="status">{prefs.error}</p> : null}
       {modeError || workMode.error ? <p role="alert">{modeError || errorMessage(workMode.error)}
@@ -435,14 +482,8 @@ export function ImageReaderLayout({
               <summary>{t('高级加载设置')}</summary>
               <label>
                 {t('预加载页数')}
-                <input
-                  type="number"
-                  min={0}
-                  max={10}
-                  value={Number(p.preloadPages)}
-                  disabled={!prefs.ready || prefs.busy}
-                  onChange={(e) => void prefs.save({ preloadPages: Number(e.target.value) })}
-                />
+                <NumberField label={t('预加载页数')} min={0} max={10} value={Number(p.preloadPages)}
+                  disabled={!prefs.ready || prefs.busy} onCommit={preloadPages => void prefs.save({preloadPages})} />
               </label>
             </details>
             <a href="/settings?section=reading">{t('阅读设置')}</a>
@@ -451,11 +492,13 @@ export function ImageReaderLayout({
             <ReaderOrientation value={p.readerOrientation} />
           </div>
         </ReaderTools>
+        {chrome.mobile && !chrome.settings && pagination}
       </div>
 
       <div
         ref={viewport}
         className="image-reader-viewport"
+        role="group"
         data-layout={layout}
         style={
           {
@@ -622,50 +665,14 @@ export function ImageReaderLayout({
                 cropMargins,
               )}
               <figcaption hidden={!p.readerShowPageNumber}>
-                {layout === 'scroll' && separated ? '— ' + (index + 1) + ' —' : t('第 ') + (index + 1) + t(' 页')}
+                {layout === 'scroll' && separated ? '— ' + (index + 1) + ' —' : t('第 {value0} 页', { value0: index + 1 })}
               </figcaption>
             </figure>
           ))}
         </div>
       </div>
 
-      {/* Bottom Floating Seek Bar & Pagination */}
-      <div className="reader-floating-bar image-reader-pagination">
-        <div className="reader-seek-row" dir={rtl && layout !== 'scroll' ? 'rtl' : 'ltr'}>
-          <button
-            type="button" aria-label={t('上一页')} title={t('上一页')}
-            className="chip"
-            disabled={layout === 'scroll' ? page === 0 : spreadIndex === 0}
-            onClick={() => move(-1)}
-          >
-            <span>{t('上一页')}</span>
-            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m14 6-6 6 6 6"/></svg>
-          </button>
-          <input
-            type="range"
-            aria-label={t('跳转到指定页')}
-            min={1}
-            max={Math.max(1, count)}
-            value={page + 1}
-            onChange={(e) => {
-              setHalf(undefined);
-              select(Number(e.target.value) - 1);
-            }}
-          />
-          <span aria-live="polite" dir="ltr">
-            {page + 1} / {count}
-          </span>
-          <button
-            type="button" aria-label={t('下一页')} title={t('下一页')}
-            className="chip"
-            disabled={layout === 'scroll' ? page >= count - 1 : spreadIndex >= spreads.length - 1}
-            onClick={() => move(1)}
-          >
-            <span>{t('下一页')}</span>
-            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m10 6 6 6-6 6"/></svg>
-          </button>
-        </div>
-      </div>
+      {!chrome.mobile && pagination}
 
       {selectedPage && <ReaderPageActions page={selectedPage} close={() => setSelectedPage(undefined)} />}
       {chapterFooter}

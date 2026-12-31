@@ -330,7 +330,35 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
           const downloadBytes=Number((db.db.prepare("SELECT COALESCE(SUM(bytes),0) AS value FROM download_files WHERE status='completed'").get() as Row).value??0);
           return {databaseBytes,downloadBytes,backupBytes,backupCount:backups.filter(value=>/^backup-\d+-[a-f0-9-]+\.(?:json|hpenc)$/.test(value)).length};
         });
-        router.post('/maintenance/delete-read-downloads',async(request,reply)=>{const body=bodyObject(request.body);return idempotent(db,request,reply,'maintenance.delete-read-downloads',body,{},()=>{const rows=db.db.prepare("SELECT t.task_id,t.resource_key,t.status FROM download_tasks t JOIN chapters c USING(source,work_id,chapter_id) JOIN works w USING(source,work_id) WHERE t.source NOT IN ('_local','local') AND w.media_kind='comic' AND c.read_state='read' AND t.status='completed'").all() as Row[];const now=new Date().toISOString();for(const row of rows){const taskId=String(row.task_id),resourceKey=String(row.resource_key),intentId=randomUUID();db.db.prepare('INSERT OR IGNORE INTO deletion_intents(intent_id,resource_key,task_id,status,requested_at) VALUES(?,?,?,?,?)').run(intentId,resourceKey,taskId,'pending',now);db.db.prepare("UPDATE download_tasks SET status='cancelling',updated_at=?,version=version+1 WHERE task_id=? AND status='completed'").run(now,taskId);options.notifyControl?.(taskId);appendEvent(db,'download.statusChanged','download',taskId,{taskId,resourceKey,status:'cancelling',deletionIntentId:intentId});}return {count:rows.length,requestId:request.id};});});
+        function readDownloadSelection() {
+            const rows = db.db.prepare("SELECT t.task_id,t.resource_key,t.source,t.work_id,t.chapter_id,t.bytes FROM download_tasks t JOIN chapters c USING(source,work_id,chapter_id) JOIN works w USING(source,work_id) WHERE t.source NOT IN ('_local','local') AND w.media_kind='comic' AND c.read_state='read' AND t.status='completed' ORDER BY t.task_id").all() as Row[];
+            const chapters = new Set(rows.map(row => JSON.stringify([row.source, row.work_id, row.chapter_id]))).size;
+            const bytes = rows.reduce((sum, row) => sum + Number(row.bytes), 0);
+            const revision = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+            return { rows, summary: { chapters, bytes, revision } };
+        }
+        router.get('/maintenance/delete-read-downloads', async () => readDownloadSelection().summary);
+        router.post('/maintenance/delete-read-downloads', async (request, reply) => {
+            const body = bodyObject(request.body);
+            const expected = body.revision;
+            // Clients predating the preview only supply the request key.
+            return idempotent(db, request, reply, 'maintenance.delete-read-downloads', body,
+                expected === undefined ? {} : { revision: expected }, () => {
+                    const { rows, summary } = readDownloadSelection();
+                    if (expected !== undefined && expected !== summary.revision) throw conflict('Download selection changed');
+                    const now = new Date().toISOString();
+                    for (const row of rows) {
+                        const taskId = String(row.task_id), resourceKey = String(row.resource_key), intentId = randomUUID();
+                        db.db.prepare('INSERT OR IGNORE INTO deletion_intents(intent_id,resource_key,task_id,status,requested_at) VALUES(?,?,?,?,?)')
+                            .run(intentId, resourceKey, taskId, 'pending', now);
+                        db.db.prepare("UPDATE download_tasks SET status='cancelling',updated_at=?,version=version+1 WHERE task_id=? AND status='completed'")
+                            .run(now, taskId);
+                        options.notifyControl?.(taskId);
+                        appendEvent(db, 'download.statusChanged', 'download', taskId, { taskId, resourceKey, status: 'cancelling', deletionIntentId: intentId });
+                    }
+                    return { count: rows.length, requestId: request.id };
+                });
+        });
         router.get('/discovery',async request=>{if(!catalog)throw unavailable('source host unavailable');const query=queryObject(request),source=query.source===undefined?undefined:sourceKey(query.source),categories=categoryScope(query),forceRefresh=query.refresh==='true';const {limit}=pageArgs(request),result=await catalog.discovery(source,signal(request),undefined,categories,forceRefresh);if(!result.items.length&&result.sources.length&&result.sources.every(value=>value.status==='error')){const error=toPluginError(result.sources[0]),status:Record<string,number>={AUTH:401,LOGIN_REQUIRED:401,VERIFICATION_REQUIRED:409,CLOUDFLARE:409,CONFIG:409,BLOCKED:403,NOT_FOUND:404,RATE_LIMITED:429,UNSUPPORTED:422,TIMEOUT:504,CANCELLED:499};throw new HttpError(status[error.code]??502,error.code,'All source feeds failed','source',error.retryable,{...error.details,sources:result.sources});}const shelves=result.shelves.map(shelf=>{const items=visible(shelf.items as Row[]);const preview=source&&shelf.sectionIndex!==undefined?items:items.slice(0,limit);return {...shelf,itemCount:items.length,previewTruncated:preview.length<items.length,items:presentWorks(request,preview)};});return {items:shelves.flatMap(shelf=>shelf.items),shelves,sources:result.sources,partial:result.sources.some(value=>value.status==='error'),page:{limit,nextCursor:null},requestId:request.id};});
         router.get('/sources',async(request)=>{const {limit,offset}=pageArgs(request);const items=options.sourceOperations?.available()??(db.db.prepare('SELECT * FROM source_registry ORDER BY source').all() as Row[]).map(row=>({source:row.source,enabled:Boolean(row.enabled),installed:true,manifest:JSON.parse(String(row.manifest_json)),updatedAt:row.updated_at}));return {items:items.slice(offset,offset+limit).map(item=>{const saved=db.db.prepare('SELECT enabled FROM source_registry WHERE source=?').get(item.source as string);return {...item,homeScope:readSetting('incognito') === true ? undefined : catalog?.homeScope(String(item.source),sessions.id(request)),enabled:saved?Boolean(saved.enabled):item.enabled};}),page:{limit,nextCursor:offset+limit<items.length?Buffer.from(String(offset+limit)).toString('base64url'):null},requestId:request.id};});
         router.get('/sources/:key',async(request)=>{const source=sourceKey((request.params as Query).key);const available=options.sourceOperations?.available().find(value=>value.source===source);if(available){const saved=db.db.prepare('SELECT enabled FROM source_registry WHERE source=?').get(source);return {...available,enabled:saved?Boolean(saved.enabled):available.enabled,requestId:request.id};}const row=ensureSource(db,source);return {source,enabled:Boolean(row.enabled),installed:true,manifest:JSON.parse(String(row.manifest_json)),requestId:request.id};});
@@ -441,18 +469,37 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
             return { match: null, requestId: request.id };
         });
         router.get('/library/works',async request=>{const rows=db.db.prepare('SELECT DISTINCT w.* FROM works w WHERE EXISTS(SELECT 1 FROM work_collections c WHERE c.source=w.source AND c.work_id=w.work_id) OR EXISTS(SELECT 1 FROM history h WHERE h.source=w.source AND h.work_id=w.work_id) ORDER BY w.source,w.work_id').all() as Row[];return {items:presentWorks(request,visible(rows.map(mapWork))),requestId:request.id};});
-        router.get('/library/updates',async request=>{
-          const {limit,offset}=pageArgs(request,50);
-          const rows=db.db.prepare("SELECT c.source,c.work_id,c.chapter_id,c.title AS chapter_title,c.sort,c.read_state,c.version AS chapter_version,w.title AS work_title,w.cover,w.media_kind,w.category,w.content_updated_at,w.metadata_json FROM chapters c JOIN works w ON w.source=c.source AND w.work_id=c.work_id JOIN work_collections wc ON wc.source=c.source AND wc.work_id=c.work_id WHERE wc.favorite=1 AND c.read_state!='read' AND w.content_updated_at IS NOT NULL ORDER BY w.content_updated_at DESC,c.sort DESC LIMIT ? OFFSET ?").all(limit,offset) as Row[];
-          const sid=sessions.id(request);
+        router.get('/library/updates', async request => {
+          const {limit, offset} = pageArgs(request, 50);
+          // Look ahead without presenting or granting a cover for the extra row.
+          const rows = db.db.prepare(`
+            SELECT c.source, c.work_id, c.chapter_id, c.title AS chapter_title, c.sort, c.read_state,
+              c.version AS chapter_version, w.title AS work_title, w.cover, w.media_kind,
+              w.category, w.content_updated_at, w.metadata_json
+            FROM chapters c JOIN works w ON w.source=c.source AND w.work_id=c.work_id
+            JOIN work_collections wc ON wc.source=c.source AND wc.work_id=c.work_id
+            WHERE wc.favorite=1 AND c.read_state!='read' AND w.content_updated_at IS NOT NULL
+            ORDER BY w.content_updated_at DESC, c.sort DESC, c.source, c.work_id, c.chapter_id
+            LIMIT ? OFFSET ?`).all(limit + 1, offset) as Row[];
+          const sid = sessions.id(request);
+          const items = rows.slice(0, limit).map(row => {
+            const meta = JSON.parse(String(row.metadata_json ?? '{}')) as Row;
+            const presented = catalog?.presentWork({
+              source: row.source, workId: row.work_id, cover: row.cover,
+              coverAvailable: meta.coverAvailable, presentation: meta.presentation,
+            }, sid);
+            return {
+              source: row.source, workId: row.work_id, workTitle: row.work_title,
+              chapterId: row.chapter_id, chapterTitle: row.chapter_title, sort: row.sort,
+              readState: row.read_state, version: row.chapter_version, mediaKind: row.media_kind,
+              category: row.category, updatedAt: row.content_updated_at,
+              coverAuthorization: presented?.coverAuthorization, coverBlurred: meta.coverBlurred === true,
+            };
+          });
           return {
-            items:rows.map(row=>{
-              const meta=JSON.parse(String(row.metadata_json??'{}')) as Row;
-              const presented=catalog?catalog.presentWork({source:row.source,workId:row.work_id,cover:row.cover,coverAvailable:meta.coverAvailable},sid):{};
-              return {source:row.source,workId:row.work_id,workTitle:row.work_title,chapterId:row.chapter_id,chapterTitle:row.chapter_title,sort:row.sort,readState:row.read_state,version:row.chapter_version,mediaKind:row.media_kind,category:row.category,updatedAt:row.content_updated_at,coverAuthorization:(presented as Row).coverAuthorization};
-            }),
-            page:{limit,nextCursor:nextCursor(offset,rows.length,limit)},
-            requestId:request.id,
+            items,
+            page: {limit, nextCursor: rows.length > limit ? nextCursor(offset, items.length, limit) : null},
+            requestId: request.id,
           };
         });
         router.post('/library/check-updates', async request => {
@@ -560,7 +607,7 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
               source:row.source, workId:row.work_id, cover:row.cover, coverAvailable:meta.coverAvailable,
               presentation:meta.presentation,
             }, sid) : {};
-            return {...mapDownload(row), coverAuthorization:(work as Row).coverAuthorization,
+            return {...mapDownload(row), coverAuthorization:(work as Row).coverAuthorization, coverBlurred:meta.coverBlurred===true,
               lastReadAt:row.last_read_at, chapterSort:row.chapter_sort};
           });
           return {items, page:{limit, nextCursor:nextCursor(offset, rows.length, limit)}, requestId:request.id};

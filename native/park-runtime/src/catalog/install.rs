@@ -96,6 +96,10 @@ pub struct PluginPreview {
 }
 
 impl PluginPreview {
+    pub fn script_len(&self) -> usize {
+        self.code.len()
+    }
+
     // Local imports use an empty URL in the personal source registry. Built-in
     // restores also have an empty URL, but retain their trusted origin.
     pub fn resets_private_state(&self, origin: &str) -> bool {

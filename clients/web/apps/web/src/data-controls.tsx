@@ -1,3 +1,5 @@
+import { historyConflictMessage } from './shared/history-removal.js';
+import { HistoryRemovalDetails } from './shared/history-removal-details.js';
 import { uuid } from './uuid.js';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { confirmAction } from '@hentai-park/design-system';
@@ -7,7 +9,7 @@ import { CategoryCatalog } from './app/app-context.js';
 import { FilePicker } from './file-picker.js';
 import { FileActionsDialog } from './file-actions-dialog.js';
 import { t } from './i18n.js';
-import { ReadingChrome } from './reading-chrome.js';
+import { ReadingChrome, useReadingChrome } from './reading-chrome.js';
 import { ImageReaderLayout } from './image-reader-layout.js';
 import { cropComicMargins, restoreImage } from './image-transform.js';
 import { MediaSurface } from './media-surface.js';
@@ -259,6 +261,13 @@ function OfflinePlayback({ content,position,onProgress,onFailure,active }: { con
   );
 }
 
+function OfflineHeading() {
+  const chrome = useReadingChrome();
+  return chrome.mobile && (!chrome.open || chrome.settings)
+    ? <h1 className="sr-only">{t('离线阅读与播放')}</h1>
+    : null;
+}
+
 export function OfflinePage({ taskId }: { taskId: string }) {
   const allowIncomplete = new URLSearchParams(window.location.search).get('incomplete') === '1';
   const state = useResource<OfflineContent>(
@@ -268,6 +277,7 @@ export function OfflinePage({ taskId }: { taskId: string }) {
   return (
     <section className="offline-content" aria-label={t('离线内容')}>
       <ReadingChrome key={taskId} active={images}>
+        <OfflineHeading />
         <header className={images ? 'reader-top offline-heading' : 'page-header'}>
           <div>
             <h1>{t('离线阅读与播放')}</h1>
@@ -513,7 +523,21 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
   }, [history, checked]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
 
-  const run = async (action: () => Promise<unknown>) => {
+  const [historyFeedback, setHistoryFeedback] = useState(false);
+  const errorNotice = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (!error || busy) return;
+    // Firefox releases the disabled submit button after the layout effect.
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body || document.activeElement?.matches(':disabled')) {
+        errorNotice.current?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [error, busy]);
+
+  const run = async (action: () => Promise<unknown>, removingHistory = false) => {
+    setHistoryFeedback(removingHistory);
     setBusy(true);
     setError('');
     setNotice('');
@@ -522,12 +546,17 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
 
       setNotice(t('已保存。'));
     } catch (reason) {
-      setError(message(reason));
+      const conflict = removingHistory ? historyConflictMessage(reason) : undefined;
+      if (conflict) setSelected([]);
+      setError(conflict ?? message(reason));
     } finally {
       setBusy(false);
     }
   };
 
+  const feedback = error
+    ? <p ref={errorNotice} tabIndex={-1} role="alert">{error}</p>
+    : <Notice notice={notice} />;
   return (
     <section id="library-management" tabIndex={-1} className="section-block" aria-label={t('分类与历史管理')}>
       <h2>{t('分类管理')}</h2>
@@ -549,7 +578,8 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
           {t('创建分类')}
         </button>
       </form>
-      <Notice error={error || (categories.error ? message(categories.error) : '')} notice={notice} />
+      {categories.error ? <Notice error={message(categories.error)} /> : null}
+      {!historyFeedback && feedback}
       <ul className="chapter-list">
         {categories.items.map((category, index) => (
           <li key={category.id} style={{ padding: 16 }}>
@@ -627,6 +657,7 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
 
       <h2>{t('历史管理')}</h2>
       <p>{t('删除访问记录不会删除收藏或下载文件。')}</p>
+      {historyFeedback && feedback}
       <ul className="chapter-list">
         {recent.map((item) => {
           const id = historyScopeKey(item);
@@ -653,17 +684,20 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
           disabled={busy || !selected.length}
           onClick={async () => {
             const ok = await confirmAction({
-              title: t('删除所选访问记录？收藏、已读状态和下载文件都会保留。'),
-              description: t('已选 {value0}', { value0: selected.length }),
+              title: t('删除选中的历史记录？'),
+              description: <HistoryRemovalDetails entries={selectedEntries} />,
               confirmLabel: t('删除'),
               danger: true,
             });
             if (ok) {
               void run(async () => {
-                if (selection !== current.current) throw new Error(t('选择已变化，请重新确认。'));
+                if (selection !== current.current) {
+                  setSelected([]);
+                  throw new Error(t('历史记录已变化，本次未删除。请核对后重试。'));
+                }
                 await api.deleteHistoryEntries(selectedEntries);
                 setSelected([]);
-              });
+              }, true);
             }
           }}
         >
@@ -684,7 +718,7 @@ export function LibraryManagement({ history }: { history?: HistoryEntry[] }) {
             if (ok) void run(async () => {
               await api.clearHistoryScope(history);
               setSelected([]);
-            });
+            }, true);
           }}
         >
           {t('清空历史')}

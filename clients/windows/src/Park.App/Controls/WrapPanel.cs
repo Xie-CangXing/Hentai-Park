@@ -27,8 +27,9 @@ public sealed class FlowWrapPanel : Panel
 
         foreach (var child in Children)
         {
-            if (child.Visibility == Visibility.Collapsed) continue;
+            // A collapsed child must finish measurement so showing it invalidates this panel.
             child.Measure(new Size(maxWidth, double.PositiveInfinity));
+            if (child.Visibility == Visibility.Collapsed) continue;
             var desired = child.DesiredSize;
 
             if (lineWidth > 0 && lineWidth + HorizontalSpacing + desired.Width > maxWidth)

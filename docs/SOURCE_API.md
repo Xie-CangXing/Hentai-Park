@@ -312,6 +312,7 @@ media: { mode: 'native', origin: 'https://example.com', domains: ['media.example
 ```
 
 - `media.mode` 为 `'native'` 或 `'browser'`。`media.origin` 必须属于插件声明的站点，使用 HTTPS 默认端口 443，不含用户凭据、查询或片段。
+- 浏览器模式下，`videos()` 返回的 `headers.Origin` 可指定本次 HLS 播放的启动来源。它必须是 `domains` 内的纯 HTTPS 来源，省略时使用 `media.origin`。
 - 所有实现 `videos()` 的插件都必须声明 `media`。播放媒体使用 `scope: session`，不声明固定 CDN `domains`；框架按本次接口返回的确切 URL、清单及逐跳重定向授权公网 HTTPS 资源。播放格式通过 `format` 声明，不要求地址包含文件扩展名。浏览器媒体同样支持会话授权，文档导航仍与媒体资源分离；不支持逐跳拦截的平台不会隐式跟随浏览器重定向。
 - MP4 必须声明 `media.mode: 'native'`。播放器通过独立的本地流式会话访问远端文件，原生端优先使用应用内手动代理，留空时按目标地址跟随系统代理及绕过规则，Web 端使用服务端部署配置，支持 `GET`、`HEAD` 和单段 `Range`；已下载的区间保存在本次播放会话的临时文件中（单会话上限 1 GiB），往回拖动直接读取，关闭播放即删除。每次重定向须经过当前会话授权，关闭播放会话会终止上游请求。HLS 点播分段同样在会话内落盘缓存。`media.mode: 'browser'` 用于 HLS。
 - `'native'`：使用独立、无凭据的客户端，不读写站点 Cookie、Authorization 或代理认证，每次重定向前先校验目标。只允许 `Referer`、`Origin`、`Accept`、`Accept-Language`；前两者须属于声明的站点域（含语言子域），`Origin` 只能包含来源 origin。

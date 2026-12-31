@@ -154,6 +154,7 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
     val notices = remember { SnackbarHostState() }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var ruleError by remember(section) { mutableStateOf<String?>(null) }
     var retryWrite by remember(section) { mutableStateOf<(suspend ()->Unit)?>(null) }
     var pendingBack by remember { mutableStateOf(false) }
     fun leave() { if (saving) pendingBack = true else back() }
@@ -164,7 +165,13 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
         scope.launch {
             try { action(); failed = false; if (pendingBack) back() }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true;retryWrite=action }
+            catch (_: BlockRulesChanged) { ruleError = "屏蔽规则已更改，请核对后再保存。" }
+            catch (_: Exception) {
+                // The filter editor can still be open. Let the user review and
+                // submit its current values instead of replaying an old patch.
+                if (section == "内容过滤") ruleError = "保存失败，请重试"
+                else { failed = true; retryWrite = action }
+            }
             finally { saving = false; pendingBack = false }
         }
     }
@@ -186,7 +193,12 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
     BackHandler(enabled = !embedded, onBack = ::leave)
     SettingsScrollPage(prefs, prefs.tr(section), ::leave, notices) {
         when (section) {
-            "内容过滤" -> BlockSettings(prefs, !saving) { patch, done -> save { prefs.changeBlockRules(patch); done() } }
+            "内容过滤" -> {
+                val snapshot = prefs.filterJson
+                BlockSettings(prefs, !saving) { patch, done ->
+                    save { prefs.changeBlockRules(patch, snapshot); done() }
+                }
+            }
             "外观" -> {
                 SettingsGroup {
                     SettingsInset {
@@ -442,7 +454,17 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
                     save { prefs.updateInterval(true, if (it) 6 else 0) }
                 }
                 SettingsDivider()
-                SettingAction(prefs.tr("订阅与通知设置"), open = subscriptions)
+                val count by produceState<Int?>(null, prefs.store) {
+                    value = try {
+                        withContext(Dispatchers.IO) { org.json.JSONArray(prefs.store.subscriptionTargets()).length() }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                }
+                SettingAction(
+                    prefs.tr("管理订阅站点与提醒"),
+                    subtitle = count?.let { prefs.tr("订阅数量") + " · " + it },
+                    open = subscriptions,
+                )
             }
             "关于" -> {
                 SettingsGroup {
@@ -496,6 +518,11 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
             }
         }
         if (failed) Failure("保存失败，请重试", prefs::tr) { retryWrite?.let(::save) }
+    }
+    ruleError?.let { message ->
+        AlertDialog(onDismissRequest = { ruleError = null },
+            title = { Text(prefs.tr(message)) },
+            confirmButton = { TextButton(onClick = { ruleError = null }) { Text(prefs.tr("确定")) } })
     }
 }
 
@@ -581,19 +608,10 @@ private fun DownloadLimits(prefs: ReaderPreferences, enabled: Boolean, change: (
         labels.entries.forEachIndexed { index, (key, name) ->
             if (index > 0) SettingsDivider()
             SettingsInset {
-                DownloadLimitSlider(prefs.tr(name), prefs.downloadLimits.getValue(key), enabled) { change(key, it) }
+                DownloadLimitStepper(prefs.tr(name), prefs.downloadLimits.getValue(key), enabled) { change(key, it) }
             }
         }
     }
-}
-
-@Composable
-private fun DownloadLimitSlider(label: String, saved: Int, enabled: Boolean, change: (Int) -> Unit) {
-    var draft by remember(saved, enabled) { mutableIntStateOf(saved) }
-    SettingsSliderLabel(label, draft)
-    Slider(draft.toFloat(), { draft = kotlin.math.round(it).toInt() }, enabled = enabled,
-        modifier = Modifier.semantics { contentDescription = label },
-        valueRange = 1f..8f, steps = 6, onValueChangeFinished = { if (saved != draft) change(draft) })
 }
 
 @Composable
@@ -769,31 +787,78 @@ internal fun NetworkSettingsFields(prefs:ReaderPreferences,enabled:Boolean,save:
     var doh by remember { mutableStateOf(AndroidSources.doh(context)) }
     var editDoh by remember { mutableStateOf(false) }
     SettingAction(prefs.tr("自定义 DoH"), doh.ifEmpty { prefs.tr("跟随系统") }, enabled) { editDoh = true }
-    if (editDoh) {
-        var draft by remember { mutableStateOf(doh) }
-        val value = draft.trim()
-        val valid = remember(value) { uniffi.park_ffi.validSiteDoh(value) }
-        AlertDialog(onDismissRequest = { if (enabled) editDoh = false },
-            title = { Text(prefs.tr("自定义 DoH")) },
-            text = {
-                OutlinedTextField(draft, { draft = it }, singleLine = true, enabled = enabled,
-                    isError = !valid, placeholder = { Text("https://dns.google/dns-query") },
-                    supportingText = { Text(prefs.tr(if (valid) "优先通过此服务解析站点和媒体域名，失败时不回退。留空恢复默认。"
-                        else "请输入有效的公网 HTTPS DoH 地址")) })
-            },
-            dismissButton = { TextButton(enabled = enabled, onClick = { editDoh = false }) { Text(prefs.tr("取消")) } },
-            confirmButton = { TextButton(enabled = enabled && valid, onClick = {
-                save {
-                    withContext(Dispatchers.IO) { AndroidSources.updateDoh(context, value) }
-                    doh = value
-                    editDoh = false
-                }
-            }) { Text(prefs.tr("保存")) } })
+    if (editDoh) SiteDohDialog(prefs, doh, enabled, onDismiss = { editDoh = false }) { value ->
+        save {
+            withContext(Dispatchers.IO) { AndroidSources.updateDoh(context, value) }
+            doh = value
+            editDoh = false
+        }
     }
     SettingsDivider()
     SettingsSwitch(prefs.tr("备用 DNS"), prefs.siteDnsFallback, enabled && doh.isEmpty(),
         prefs.tr("原生请求解析失败时，通过 HTTPS 将站点或媒体域名发送给 Google。")) {
         save { prefs.updateSiteDns(it) }
+    }
+}
+
+@Composable
+private fun SiteDohDialog(
+    prefs: ReaderPreferences, initial: String, enabled: Boolean, retry: Boolean = false,
+    failed: Boolean = false, onDismiss: () -> Unit, onSave: (String) -> Unit,
+) {
+    var draft by remember { mutableStateOf(initial) }
+    val value = draft.trim()
+    val valid = remember(value) { uniffi.park_ffi.validSiteDoh(value) }
+    AlertDialog(onDismissRequest = { if (enabled) onDismiss() }, title = { Text(prefs.tr("自定义 DoH")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(ParkGap.s)) {
+                if (retry) Text(prefs.tr("系统 DNS 返回了内网或保留地址。可尝试用公网 IP 连接 DoH 服务。"))
+                OutlinedTextField(draft, { draft = it }, singleLine = true, enabled = enabled,
+                    isError = !valid, placeholder = { Text("https://dns.google/dns-query") },
+                    supportingText = { Text(prefs.tr(if (valid) "优先通过此服务解析站点和媒体域名，失败时不回退。留空恢复默认。"
+                        else "请输入有效的公网 HTTPS DoH 地址")) })
+                TextButton(enabled = enabled, onClick = { draft = "https://1.1.1.1/dns-query" }) {
+                    Text(prefs.tr("填入 Cloudflare 地址（1.1.1.1）"))
+                }
+                if (failed) Text(prefs.tr("保存失败，请重试"), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(enabled = enabled, onClick = onDismiss) { Text(prefs.tr("取消")) } },
+        confirmButton = {
+            TextButton(enabled = enabled && valid, onClick = { onSave(value) }) {
+                Text(if (retry) prefs.tr("保存并重试") else prefs.tr("保存"))
+            }
+        })
+}
+
+@Composable
+internal fun AddressRejectedFailure(prefs: ReaderPreferences, count: Int = 1, retry: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        val suffix = if (count > 1) " · " + prefs.tr("站点") + " " + count else ""
+        Text(prefs.tr(ADDRESS_REJECTED_MESSAGE) + suffix, style = MaterialTheme.typography.bodyMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.s)) {
+            TextButton(onClick = { failed = false; editing = true }) { Text(prefs.tr("自定义 DoH")) }
+            TextButton(onClick = retry) { Text(prefs.tr("重试")) }
+        }
+    }
+    if (editing) SiteDohDialog(prefs, AndroidSources.doh(context), !saving, retry = true,
+        failed = failed, onDismiss = { editing = false }) { value ->
+        if (!saving) scope.launch {
+            saving = true
+            failed = false
+            try {
+                withContext(Dispatchers.IO) { AndroidSources.updateDoh(context, value) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true; return@launch }
+            finally { saving = false }
+            editing = false
+            retry()
+        }
     }
 }
 

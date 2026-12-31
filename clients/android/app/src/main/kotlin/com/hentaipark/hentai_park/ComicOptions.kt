@@ -16,7 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -222,14 +222,24 @@ internal fun ComicSettings(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(prefs.tr(label), style = MaterialTheme.typography.bodyLarge)
+                Text(prefs.tr(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                if (key == "readerGap") {
+                    TextButton(enabled = value != 0f, onClick = { change { settings.set(key, 0f) } }) {
+                        Text(prefs.tr("重置"))
+                    }
+                }
                 Text(
                     format(value),
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Slider(
+            val title = prefs.tr(label)
+            ParkSlider(
+                modifier = Modifier.semantics {
+                    contentDescription = title
+                    stateDescription = format(value)
+                },
                 value = value,
                 onValueChange = { settings.preview(key, it) },
                 valueRange = 0f..max,
@@ -351,7 +361,7 @@ internal fun ComicSettings(
                         FlagRow("readerSplitWide", "拆分宽页", description = "单页显示时把跨页大图拆成两屏")
                         FlagRow("readerAnimate", "翻页动画")
                     } else {
-                        SliderRow("readerGap", "页间距", 32f, 7) { "${it.roundToInt()}" }
+                        SliderRow("readerGap", "页间距", 32f, 7) { "${it.roundToInt()} dp" }
                     }
                     FlagRow("readerCrop", "裁剪白边", description = "去掉页面四周的纯色空白")
                 }

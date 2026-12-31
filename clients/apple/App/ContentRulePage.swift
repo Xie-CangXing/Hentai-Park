@@ -33,12 +33,17 @@ private struct AppleRuleConfirmation:Identifiable {
                     Button(tr("刷新")) { tick += 1 }.disabled(busy)
                 }
             }
-            if let failed { Text(tr(failed)).padding(.horizontal) }
+            if let failed {
+                VStack(alignment: .leading) {
+                    Text(tr(failed))
+                    Button(tr("刷新")) { tick += 1 }.disabled(busy)
+                }.padding(.horizontal)
+            }
             if let rules { list(rules) }
             else if failed == nil { ParkPageLoading() }
         }
         .task(id:tick){await reload()}
-        .sheet(item:$editor){draft in
+        .parkSheet(item:$editor){draft in
             AppleRuleEditor(draft:draft,tr:tr) {term,names in
                 try await save(.edit(draft.scope,original:draft.original,term:term,aliases:names))
                 editor=nil
@@ -114,7 +119,13 @@ private struct AppleRuleConfirmation:Identifiable {
     private func save(_ change:AppleRuleChange) async throws {
         guard !busy,let previous=rules else{throw CancellationError()}
         busy=true;defer{busy=false}
-        rules=try await session.changeContentRule(change,from:previous);failed=nil
+        do {
+            rules=try await session.changeContentRule(change,from:previous);failed=nil
+        } catch let problem as AppleRuleProblem where problem.key == "屏蔽规则已更改，请核对后再保存。" {
+            // Refresh the comparison snapshot but keep the editor's unsaved text.
+            rules = try await session.contentRules()
+            throw problem
+        }
     }
     private func commit(_ change:AppleRuleChange) {
         Task {do {try await save(change)} catch is CancellationError {}

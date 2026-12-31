@@ -1,4 +1,4 @@
-import { useSeekPreview } from './seek-preview.js';
+import { playbackTime as clock, timelineStyle, useSeekPreview } from './seek-preview.js';
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
 import type { ApiChapter } from './api.js';
 import { t } from './i18n.js';
@@ -66,7 +66,6 @@ export function consumeJump(source:string, workId:string, chapterId:string) {
   return position;
 }
 
-const clock = (value:number) => Math.floor(value/60)+':'+String(Math.floor(value%60)).padStart(2,'0');
 
 export function VoiceTimeline({reader,media,cues,navigate,token}:{
   reader:ApiChapter; media:RefObject<HTMLMediaElement|null>;cues:Cue[]; navigate:(to:string)=>void; token?:string;
@@ -141,8 +140,9 @@ export function VoiceTimeline({reader,media,cues,navigate,token}:{
       </div>)}
     </div>}
     {joined && <>
-      {known && <div className="action-row">
-        <input type="range" aria-label={t('合并曲目时间轴与字幕')} style={{flex:1,minWidth:100}} min={0} max={total} step={0.1}
+      {known && <div className="media-progress joined-progress">
+        <input type="range" aria-label={t('整部播放位置')} style={timelineStyle(preview ?? position, total)}
+          aria-valuetext={clock(preview ?? position) + ' / ' + clock(total)} min={0} max={total} step={0.1}
           value={preview ?? position}
           dir="ltr" {...handlers}/>
         <span dir="ltr">{clock(preview ?? position)} / {clock(total)}</span>

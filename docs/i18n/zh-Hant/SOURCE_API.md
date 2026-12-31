@@ -256,6 +256,7 @@ media: { mode: 'native', scope: 'session', origin: 'https://example.com' },
 ```
 
 - `media.mode` 為 `'native'` 或 `'browser'`。`media.origin` 必須屬於外掛宣告的站點，使用 HTTPS 預設埠 443，不含使用者憑據、查詢或片段。
+- 瀏覽器模式下，`videos()` 傳回的 `headers.Origin` 可指定本次 HLS 播放的啟動來源。它必須是 `domains` 內的純 HTTPS 來源，省略時使用 `media.origin`。
 - `'native'`：使用獨立且無憑據的客戶端，不讀寫站點 Cookie、Authorization 或代理認證，每次重新導向前檢查目標。只允許 `Referer`、`Origin`、`Accept`、`Accept-Language`；前兩者須屬於宣告的站點域（含語言子域），`Origin` 只含來源 origin。
 - `media.referrerDomains` 為選填，僅限原生影片媒體，最多 16 個有效公網網域（含子網域）。它只為 `Referer` 增加允許的來源，作為上述站點網域限制的明確例外；不擴大 `Origin`、媒體地址、文件導覽或 Cookie 權限，不得用於 `imageNetwork` 或瀏覽器媒體。
 - 響應流式限長並重新校驗響應地址：清單最多 2 MiB，單個分段最多 32 MiB，AES-128 金鑰必須 16 位元組；超限、空響應或不允許的地址一律拒絕。

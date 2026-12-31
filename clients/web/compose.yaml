@@ -14,8 +14,9 @@ services:
       DOWNLOAD_DIR: /data/downloads
       # Replace the entire expression with a quoted random secret (openssl rand -hex 32).
       AUTH_TOKEN: ${AUTH_TOKEN:?Set AUTH_TOKEN in compose.yaml or the environment}
-      # Empty: direct HTTP via private IPs and localhost. Optional: pin a single origin.
-      # HTTPS proxy: set the external https:// origin and keep the loopback binding.
+      # Empty: direct HTTP via private IPs and localhost. Otherwise list exact origins separated by commas.
+      # For multiple origins use distinct hostnames and preserve Host and Origin at the proxy.
+      # For HTTPS only, keep the loopback binding.
       WEB_ALLOWED_ORIGIN: ${WEB_ALLOWED_ORIGIN:-}
       WEB_DOH_URL: ${WEB_DOH_URL:-}
       WEB_HTTP_PROXY: ${WEB_HTTP_PROXY:-}

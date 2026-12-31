@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Park.App.Theme;
+using Park.Core.Localization;
 using Windows.System;
 using Windows.UI.Core;
 
@@ -21,7 +22,7 @@ public sealed class HorizontalShelfScroller : Grid
     private readonly Button _leftArrow;
     private readonly Button _rightArrow;
     private readonly bool _allowPlainWheelHorizontal;
-    private bool _pointerInside;
+    private readonly string _shelfName;
     private double _lastNearEndScrollable = -1;
 
     public ScrollViewer ScrollViewer => _scrollViewer;
@@ -39,9 +40,10 @@ public sealed class HorizontalShelfScroller : Grid
 
     public event Action? NearEndReached;
 
-    public HorizontalShelfScroller(bool allowPlainWheelHorizontal = false, bool showScrollBar = false)
+    public HorizontalShelfScroller(bool allowPlainWheelHorizontal = false, bool showScrollBar = false, string shelfName = "")
     {
         _allowPlainWheelHorizontal = allowPlainWheelHorizontal;
+        _shelfName = shelfName;
         HorizontalAlignment = HorizontalAlignment.Stretch;
 
         _scrollViewer = new ScrollViewer
@@ -56,28 +58,25 @@ public sealed class HorizontalShelfScroller : Grid
 
         _leftArrow = CreateArrowButton("\uE76B", HorizontalAlignment.Left, () => PageBy(-0.78));
         _rightArrow = CreateArrowButton("\uE76C", HorizontalAlignment.Right, () => PageBy(0.78));
-        if (_allowPlainWheelHorizontal)
-        {
-            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(_leftArrow, 0);
-            Grid.SetColumn(_scrollViewer, 1);
-            Grid.SetColumn(_rightArrow, 2);
-            _leftArrow.Margin = new Thickness(0, 0, 8, 0);
-            _rightArrow.Margin = new Thickness(8, 0, 0, 0);
-        }
+        // Keep paging controls outside the scrollable area, including over text-only cards.
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_leftArrow, 0);
+        Grid.SetColumn(_scrollViewer, 1);
+        Grid.SetColumn(_rightArrow, 2);
+        _leftArrow.Margin = new Thickness(0, 0, 8, 0);
+        _rightArrow.Margin = new Thickness(8, 0, 0, 0);
         Children.Add(_leftArrow);
         Children.Add(_rightArrow);
 
-        PointerEntered += (_, _) => { _pointerInside = true; UpdateArrows(); };
-        PointerExited += (_, _) => { _pointerInside = false; UpdateArrows(); };
         _scrollViewer.ViewChanged += (_, e) =>
         {
             UpdateArrows();
             if (!e.IsIntermediate) CheckNearEnd();
         };
         _scrollViewer.SizeChanged += (_, _) => UpdateArrows();
+        _scrollViewer.RegisterPropertyChangedCallback(ScrollViewer.ScrollableWidthProperty, (_, _) => UpdateArrows());
         Loaded += (_, _) => DispatcherQueue.TryEnqueue(UpdateArrows);
 
         AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnPointerWheelChanged), handledEventsToo: true);
@@ -95,8 +94,8 @@ public sealed class HorizontalShelfScroller : Grid
         var btn = new Button
         {
             Content = new FontIcon { Glyph = glyph, FontSize = 13, Foreground = c.OnSurface },
-            Width = 30,
-            Height = 30,
+            Width = 44,
+            Height = 44,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(15),
             Background = ParkKit.AcrylicSurfaceBrush(),
@@ -111,6 +110,10 @@ public sealed class HorizontalShelfScroller : Grid
         btn.Resources["ButtonBackgroundPressed"] = c.ContainerHighestPressed;
         btn.Resources["ButtonForegroundPointerOver"] = c.OnSurface;
         btn.Resources["ButtonForegroundPressed"] = c.OnSurface;
+        var label = L.Tr(alignment == HorizontalAlignment.Left ? "上一页" : "下一页");
+        if (!string.IsNullOrWhiteSpace(_shelfName)) label += " · " + _shelfName;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, label);
+        ToolTipService.SetToolTip(btn, label);
         btn.Click += (_, _) => onClick();
         return btn;
     }
@@ -156,10 +159,21 @@ public sealed class HorizontalShelfScroller : Grid
         var canLeft = _scrollViewer.HorizontalOffset > 4;
         var canRight = _scrollViewer.ScrollableWidth > 4 &&
                        _scrollViewer.HorizontalOffset < _scrollViewer.ScrollableWidth - 4;
-        // On compact strips always show arrows when overflowed; on large shelves show on hover or keyboard focus.
-        var show = _allowPlainWheelHorizontal || _pointerInside;
-        _leftArrow.Visibility = show && canLeft ? Visibility.Visible : Visibility.Collapsed;
-        _rightArrow.Visibility = show && canRight ? Visibility.Visible : Visibility.Collapsed;
+        var overflow = (canLeft || canRight) && _scrollViewer.ExtentWidth > ActualWidth + 4;
+        // Move keyboard focus before the current button becomes unavailable at an endpoint.
+        if (overflow && !canLeft && _leftArrow.FocusState == FocusState.Keyboard)
+        {
+            _rightArrow.IsEnabled = true;
+            _rightArrow.Focus(FocusState.Keyboard);
+        }
+        if (overflow && !canRight && _rightArrow.FocusState == FocusState.Keyboard)
+        {
+            _leftArrow.IsEnabled = true;
+            _leftArrow.Focus(FocusState.Keyboard);
+        }
+        _leftArrow.IsEnabled = canLeft;
+        _rightArrow.IsEnabled = canRight;
+        _leftArrow.Visibility = _rightArrow.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void CheckNearEnd()

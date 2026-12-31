@@ -2,8 +2,6 @@ package com.hentaipark.hentai_park
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -24,7 +22,6 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.park_ffi.*
-import java.io.ByteArrayOutputStream
 
 private fun JSONArray.rows() = List(length()) { getJSONObject(it) }
 
@@ -111,24 +108,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
         } catch(e:CancellationException){throw e}
         catch(_:Exception){message="站点加载失败，请重试"}
     }
-    val file=rememberLauncherForActivityResult(OpenDocument()){uri->
-        if(uri!=null) work {
-            offer=sourceCall(context){s,r->
-                val bytes=requireNotNull(context.contentResolver.openInputStream(uri)).use { input->
-                    val out=ByteArrayOutputStream()
-                    val buffer=ByteArray(16*1024)
-                    while(true) {
-                        val count=input.read(buffer)
-                        if(count<0) break
-                        require(out.size()+count<=4*1024*1024)
-                        out.write(buffer,0,count)
-                    }
-                    out.toByteArray()
-                }
-                s.previewPluginFile(bytes,version,r)
-            }
-        }
-    }
+    val file = rememberPluginFilePicker(version) { preview -> work { offer = preview() } }
     if(sorting) { SiteOrderPage(prefs, { found -> changes=found; sorting=false }) { sorting=false; revision++ }; return }
     selected?.let { key ->
         val row = rows.firstOrNull { it.getString("key") == key }
@@ -327,7 +307,7 @@ internal fun PluginReview(prefs: ReaderPreferences, candidate: PluginOffer, busy
 
 
 @Composable
-private fun ReviewField(value: String) {
+internal fun ReviewField(value: String) {
     androidx.compose.foundation.text.selection.SelectionContainer { Text(value) }
 }
 

@@ -52,6 +52,7 @@ pub(super) fn discover(shell: Rc<Shell>) {
             let search = gtk::SearchEntry::new();
             search.set_placeholder_text(Some(&shell.tr("搜索站点")));
             p.body.append(&search);
+            bind_site_filter(&p, &search);
             let shelves = column(12);
             p.body.append(&shelves);
             home::render(&shell, &p, rows(&data), &shelves);
@@ -126,8 +127,19 @@ pub(super) fn discover(shell: Rc<Shell>) {
     );
 }
 
+fn bind_site_filter(page: &Page, search: &gtk::SearchEntry) {
+    let weak = search.downgrade();
+    page.set_search_focus(move || {
+        if let Some(field) = weak.upgrade() {
+            field.grab_focus();
+            field.select_region(0, -1);
+        }
+    });
+}
+
 // Keep display metadata separate from the exact record used by preview_installed_plugin.
 fn site_filters(
+    page: &Page,
     shell: &Shell,
     parent: &gtk::Box,
     entries: &[Value],
@@ -136,6 +148,7 @@ fn site_filters(
     let search = gtk::SearchEntry::new();
     search.set_placeholder_text(Some(&shell.tr("搜索站点")));
     search.set_hexpand(true);
+    bind_site_filter(page, &search);
     let mut categories = vec![String::new()];
     let mut names = vec![shell.tr("全部分类")];
     let mut terms = Vec::new();
@@ -198,6 +211,26 @@ fn site_filters(
 pub(super) fn manage(shell: Rc<Shell>) {
     let page = shell.page(&shell.tr("站点管理"), true);
     loading(&page.body, &shell.app);
+    let status = dim_label(&shell.tr("加载中…"));
+    status.set_halign(gtk::Align::Center);
+    page.body.append(&status);
+    let progress = Arc::new(std::sync::Mutex::new((0_usize, 0_usize)));
+    let pending = progress.clone();
+    let weak = status.downgrade();
+    let caption = shell.tr("站点管理");
+    let mut rendered = None;
+    glib::timeout_add_local(Duration::from_millis(160), move || {
+        let Some(status) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if status.parent().is_none() { return glib::ControlFlow::Break; }
+        if let Ok(value) = pending.try_lock() {
+            let (done, total) = *value;
+            if total > 0 && rendered != Some(done) {
+                status.set_text(&format!("{caption} · {done} / {total}"));
+                rendered = Some(done);
+            }
+        }
+        glib::ControlFlow::Continue
+    });
     let service = shell.app.service.clone();
     page.scope.clone().run(
         move |r| {
@@ -217,6 +250,9 @@ pub(super) fn manage(shell: Rc<Shell>) {
                     info["name"] = Value::String(key);
                 }
                 descriptions.push(info);
+                if let Ok(mut value) = progress.lock() {
+                    *value = (descriptions.len(), plugins.len());
+                }
             }
             Ok((plugins, descriptions))
         },
@@ -345,7 +381,7 @@ pub(super) fn manage(shell: Rc<Shell>) {
                 list.append(&line);
                 lines.push((line, moves));
             }
-            site_filters(&shell, &page.body, &descriptions, move |found, _| {
+            site_filters(&page, &shell, &page.body, &descriptions, move |found, _| {
                 batch.set_sensitive(!found.is_empty());
                 let indices: HashSet<_> = found.iter().copied().collect();
                 for (i, (line, moves)) in lines.iter().enumerate() {

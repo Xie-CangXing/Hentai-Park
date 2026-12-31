@@ -1,12 +1,14 @@
 use super::*;
 use http::header::{HeaderValue, ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, USER_AGENT};
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::sync::Weak;
 use std::time::Instant;
 use tokio::sync::Mutex;
 
-type TranslationKey = (String, String, String);
+type TranslationKey = [u8; 32];
 
 #[derive(Clone, PartialEq, Eq)]
 struct CustomTranslation {
@@ -15,23 +17,83 @@ struct CustomTranslation {
     key: String,
 }
 
-#[derive(Default)]
 pub(super) struct TranslationState {
     custom: Option<CustomTranslation>,
-    ready: VecDeque<(TranslationKey, String)>,
+    root: PathBuf,
+    database: Option<Connection>,
     pending: HashMap<TranslationKey, Weak<Mutex<()>>>,
     built_in: Arc<BuiltIn>,
 }
 
 impl TranslationState {
-    fn lookup(&mut self, key: &TranslationKey) -> Result<Option<String>> {
-        if let Some(index) = self.ready.iter().position(|(cached, _)| cached == key) {
-            let entry = self.ready.remove(index).unwrap();
-            let text = entry.1.clone();
-            self.ready.push_back(entry);
-            return Ok(Some(text));
+    pub(super) fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            database: None,
+            custom: None,
+            pending: HashMap::new(),
+            built_in: Arc::default(),
         }
-        Ok(None)
+    }
+
+    // Do not store source text, endpoint URLs, prompts or credentials alongside the translation.
+    fn key(&self, text: &str, target: &str) -> TranslationKey {
+        let engine = self.custom.as_ref().map(|c| (&c.base, &c.model));
+        Sha256::digest(json!([engine, target, text]).to_string()).into()
+    }
+
+    fn can_save(&self) -> bool {
+        // Windows keeps preferences one level above the shared service directory.
+        let dir = if cfg!(windows) {
+            self.root.parent().unwrap_or(&self.root)
+        } else {
+            &self.root
+        };
+        match std::fs::read(dir.join("settings.json")) {
+            Ok(raw) => serde_json::from_slice::<Value>(&raw)
+                .is_ok_and(|v| v.is_object() && v["incognito"] != true),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+
+    fn db(&mut self) -> Result<&Connection> {
+        if self.database.is_none() {
+            std::fs::create_dir_all(&self.root).map_err(|_| SourceFailure::Storage)?;
+            let db = Connection::open(self.root.join("translations.sqlite3"))
+                .map_err(|_| SourceFailure::Storage)?;
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS translations (
+                id BLOB PRIMARY KEY, translation TEXT NOT NULL
+            ) WITHOUT ROWID",
+            )
+            .map_err(|_| SourceFailure::Storage)?;
+            self.database = Some(db);
+        }
+        self.database.as_ref().ok_or(SourceFailure::Storage)
+    }
+
+    fn lookup(&mut self, key: &TranslationKey) -> Result<Option<String>> {
+        if self.database.is_none() && !self.root.join("translations.sqlite3").is_file() {
+            return Ok(None);
+        }
+        self.db()?
+            .query_row(
+                "SELECT translation FROM translations WHERE id=?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| SourceFailure::Storage)
+    }
+
+    fn save(&mut self, key: TranslationKey, text: &str) -> Result<()> {
+        self.db()?
+            .execute(
+                "INSERT OR REPLACE INTO translations(id,translation) VALUES (?1,?2)",
+                rusqlite::params![key, text],
+            )
+            .map_err(|_| SourceFailure::Storage)?;
+        Ok(())
     }
 
     fn gate(&mut self, key: &TranslationKey) -> Arc<Mutex<()>> {
@@ -40,7 +102,7 @@ impl TranslationState {
             return gate;
         }
         let gate = Arc::new(Mutex::new(()));
-        self.pending.insert(key.clone(), Arc::downgrade(&gate));
+        self.pending.insert(*key, Arc::downgrade(&gate));
         gate
     }
 }
@@ -416,10 +478,7 @@ impl SourceService {
         } else {
             None
         };
-        if cache.custom != next {
-            cache.custom = next;
-            cache.ready.clear();
-        }
+        cache.custom = next;
         Ok(())
     }
 
@@ -465,6 +524,64 @@ impl SourceService {
         target: String,
         request: Arc<Request>,
     ) -> Result<String> {
+        self.translate(text, target, request, true)
+    }
+
+    /// Readers with a chapter store commit passages through save_novel_translation.
+    /// Keep a single durable copy and retain the existing partial-chapter format.
+    pub fn translate_novel_passage(
+        &self,
+        text: String,
+        target: String,
+        request: Arc<Request>,
+    ) -> Result<String> {
+        self.translate(text, target, request, false)
+    }
+}
+
+// The Windows reader uses the content database for both automatic and bilingual
+// translation. Restore all available passages before a missing segment can fail.
+#[cfg(target_os = "windows")]
+#[uniffi::export]
+impl SourceService {
+    pub fn cached_novel_passages(
+        &self,
+        text: String,
+        target: String,
+    ) -> Result<Vec<crate::TranslatedPassage>> {
+        let mut saved = Vec::new();
+        let mut start = 0;
+        for part in park_domain::translation_segments(&text) {
+            let piece = &text[part.source];
+            let end = start + piece.encode_utf16().count() as i64;
+            if part.translate {
+                let mut cache = self
+                    .translations
+                    .lock()
+                    .map_err(|_| SourceFailure::Unavailable)?;
+                let key = cache.key(piece, &target);
+                if let Some(translation) = cache.lookup(&key)? {
+                    saved.push(crate::TranslatedPassage {
+                        start,
+                        end,
+                        translation,
+                    });
+                }
+            }
+            start = end;
+        }
+        Ok(saved)
+    }
+}
+
+impl SourceService {
+    fn translate(
+        &self,
+        text: String,
+        target: String,
+        request: Arc<Request>,
+        persist_result: bool,
+    ) -> Result<String> {
         if text.trim().is_empty()
             || text.encode_utf16().count() > 1000
             || !park_domain::settings::valid("translateTargets", &json!([target]))
@@ -479,20 +596,17 @@ impl SourceService {
                 .lock()
                 .map_err(|_| SourceFailure::Unavailable)
         };
-        let (custom, key, built_in) = {
+        let (custom, key, built_in, persist, gate) = {
             let mut cache = state()?;
-            let custom = cache.custom.clone();
-            let engine_id = match &custom {
-                Some(cfg) => format!("custom:{}:{}", cfg.base, cfg.model),
-                None => "google".to_owned(),
-            };
-            let key = (engine_id, target.clone(), text.clone());
-            if let Some(hit) = cache.lookup(&key)? {
-                return Ok(hit);
-            }
-            (custom, key, cache.built_in.clone())
+            let key = cache.key(&text, &target);
+            (
+                cache.custom.clone(),
+                key,
+                cache.built_in.clone(),
+                persist_result && cache.can_save(),
+                cache.gate(&key),
+            )
         };
-        let gate = state()?.gate(&key);
         // The next caller can take over immediately if the one doing the network read is cancelled.
         let _leader = self.routes.runtime.block_on(async {
             tokio::select! {
@@ -504,7 +618,7 @@ impl SourceService {
         if let Some(hit) = state()?.lookup(&key)? {
             return Ok(hit);
         }
-        let (_, target, text) = &key;
+        let (target, text) = (target.as_str(), text.as_str());
         let translated = if let Some(cfg) = custom {
             let prompt = format!(
                 "Translate the user text into {target}. Output only the translation with no quotes, commentary, or extra text."
@@ -521,6 +635,7 @@ impl SourceService {
             }))
             .map_err(|_| SourceFailure::Unsupported)?;
             let mut output = String::new();
+            let mut truncated = false;
             self.routes
                 .runtime
                 .block_on(self.routes.transport.model_reply(
@@ -529,8 +644,10 @@ impl SourceService {
                     payload,
                     &request.cancelled,
                     |delta| {
-                        if output.len() < 16_384 {
+                        if output.len() + delta.len() <= 16_384 {
                             output.push_str(&delta);
+                        } else {
+                            truncated = true;
                         }
                     },
                 ))
@@ -543,7 +660,7 @@ impl SourceService {
                     _ => SourceFailure::Unavailable,
                 })?;
             let output = output.trim().to_owned();
-            if output.is_empty() {
+            if truncated || output.is_empty() {
                 return Err(SourceFailure::Unavailable);
             }
             finalize_translation(target, output)
@@ -567,11 +684,16 @@ impl SourceService {
             })?;
             finalize_translation(target, raw)
         };
-        if translated.len() <= 16_384 {
+        if request.cancelled.is_cancelled() {
+            return Err(SourceFailure::Cancelled);
+        }
+        if translated.trim().is_empty() {
+            return Err(SourceFailure::Parse);
+        }
+        if persist {
             let mut cache = state()?;
-            cache.ready.push_back((key, translated.clone()));
-            if cache.ready.len() > 512 {
-                cache.ready.pop_front();
+            if cache.can_save() {
+                cache.save(key, &translated)?;
             }
         }
         Ok(translated)

@@ -1,4 +1,5 @@
-import type { MouseEventHandler } from 'react';
+import { useId, type MouseEventHandler } from 'react';
+import { preferenceDefinitions as defaults } from '@hentai-park/domain-model';
 import { settingsSectionTitles as titles } from './app/app-context.js';
 import { languageNames, t } from './i18n.js';
 import { PageHeader } from './page-ui.js';
@@ -30,22 +31,25 @@ export function SettingsIndex({section, active, settings, link, unsaved}: {
   settings: Record<string, unknown>;
   link: MouseEventHandler<HTMLAnchorElement>;
 }) {
+  const saving = settings.dataSavingMode === 'super' ? t('站点也不自动加载作品')
+    : settings.dataSavingMode === 'standard' ? t('主页只显示站点入口') : t('已关闭');
   const summary: Record<string, string> = {
     appearance:
       t(settings.theme === 'system' ? '跟随系统' : settings.theme === 'light' ? '浅色' : '深色') +
       ' · ' +
       (languageNames[String(settings.language ?? '')] ?? t('跟随系统')),
     reading: t('朗读速度') + ' · ' + String(settings.novelSpeechRate ?? 1) + '×',
-    playback: t('音视频播放'),
-    tavern: t('酒馆'),
-    shortVideo: t('预加载') + ' ' + String(settings.shortVideoPreloadCount ?? 3) + ' · ' + t('保留已看') + ' ' + String(settings.shortVideoRetainedCount ?? 2),
-    shelf: t('下载') + ' · ' + t('管理分类'),
-    search: t('启用内容和多语言搜索翻译'),
-    network: t('省流量模式') + ' · ' + t('图片同时加载数'),
-    privacy: [settings.incognito ? t('无痕模式') : '', settings.coverBlur ? t('模糊封面') : '', settings.appLockEnabled ? t('应用锁') : ''].filter(Boolean).join(' · '),
-    storage: t('缓存与本地数据'),
+    playback: t('播放速度') + ' · ' + String(settings.playbackRate ?? defaults.playbackRate.default) + '×',
+    tavern: t('AI连接设置'),
+    shortVideo: t('预加载') + ' ' + String(settings.shortVideoPreloadCount ?? defaults.shortVideoPreloadCount.default) + ' · ' + t('保留已看') + ' ' + String(settings.shortVideoRetainedCount ?? defaults.shortVideoRetainedCount.default),
+    shelf: t('自动下载新章节') + ' · ' + t(settings.autoDownloadNew ? '已启用' : '已关闭')
+      + (settings.deleteAfterRead ? ' · ' + t('读完后删除下载') : ''),
+    search: t('启用内容和多语言搜索翻译') + ' · ' + t(settings.contentTranslationEnabled ? '已启用' : '已关闭'),
+    network: t('省流量模式') + ' · ' + saving + ' · ' + t('图片同时加载数') + ' ' + String(settings.imageConcurrency ?? defaults.imageConcurrency.default),
+    privacy: [settings.incognito ? t('无痕模式') : '', settings.coverBlur ? t('模糊封面') : '', settings.appLockEnabled ? t('应用锁') : ''].filter(Boolean).join(' · ') || t('无痕模式') + ' · ' + t('已关闭'),
+    storage: t('缓存与本地数据') + ' · ' + String(settings.cacheLimitMb ?? defaults.cacheLimitMb.default) + ' MiB',
     subscriptions: t(settings.subscriptionsEnabled === false ? '已关闭' : '自动检查'),
-    filter: t('屏蔽词'),
+    filter: t('屏蔽词') + ' · ' + (Array.isArray(settings.blockedWords) ? settings.blockedWords.length : 0),
     backup: '.parkbak · JSON',
     about: 'HentaiPark · AGPL-3.0',
   };
@@ -79,12 +83,16 @@ export function SettingsIndex({section, active, settings, link, unsaved}: {
       ],
     },
   ];
+  const indexId = useId();
+  const Group = section ? 'div' : 'section';
+  const Label = section ? 'strong' : 'h2';
   return (
-    <aside className="settings-index" aria-label={t('设置分组')}>
-      {section ? <h2>{t('设置')}</h2> : <PageHeader title={t('设置')} />}
-      {groups.map((group) => (
-        <section className="settings-index-group" key={group.title}>
-          <h2>{t(group.title)}</h2>
+    <nav className="settings-index" aria-label={t('设置分组')}>
+      {section ? <strong>{t('设置')}</strong> : <PageHeader title={t('设置')} />}
+      {groups.map((group, index) => (
+        <Group className="settings-index-group" key={group.title}
+          role={section ? 'group' : undefined} aria-labelledby={section ? indexId + index : undefined}>
+          <Label className="settings-group-label" id={indexId + index}>{t(group.title)}</Label>
           {group.items.map((item) => (
             <a
               className={'settings-index-link ' + (item.key === active ? 'active' : '')}
@@ -107,8 +115,8 @@ export function SettingsIndex({section, active, settings, link, unsaved}: {
               </svg>
             </a>
           ))}
-        </section>
+        </Group>
       ))}
-    </aside>
+    </nav>
   );
 }

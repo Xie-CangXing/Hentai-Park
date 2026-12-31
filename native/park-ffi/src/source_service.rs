@@ -659,7 +659,7 @@ fn open_source_service(
         persistent_cache: Default::default(),
         catalog: Arc::new(catalog),
         routes,
-        translations: Default::default(),
+        translations: std::sync::Mutex::new(translation::TranslationState::new(root)),
         covers: Default::default(),
     }))
 }

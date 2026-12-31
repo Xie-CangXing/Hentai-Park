@@ -104,6 +104,20 @@ fn load(
                 .and_then(|r| r.downcast::<gtk::Window>().ok())
             {
                 w.set_title(Some(&title));
+                if app.pref_bool("autoTranslateContent") && !title.trim().is_empty() {
+                    let service = app.service.clone();
+                    let target = viewport::target(&app.locale()).to_owned();
+                    let original = title.clone();
+                    let window = w.downgrade();
+                    retry.run(
+                        move |r| service.translate_text(original, target, r).map_err(source_error),
+                        move |result| {
+                            if let (Some(window), Ok(translated)) = (window.upgrade(), result) {
+                                window.set_title(Some(&translated));
+                            }
+                        },
+                    );
+                }
             }
             view.buffer().set_text(&doc.text);
             let scroll = gtk::ScrolledWindow::builder()

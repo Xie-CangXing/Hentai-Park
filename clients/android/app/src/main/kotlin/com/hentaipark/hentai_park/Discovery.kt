@@ -58,10 +58,12 @@ internal fun JSONObject.hasMetadataFor(domain: String): Boolean {
     return (0 until categories.length()).any { categories.optString(it) == domain }
 }
 
+internal const val ADDRESS_REJECTED_MESSAGE = "解析地址被安全策略拒绝，请检查 DNS 或代理"
+
 internal fun sourceMessage(e: Exception) = when (e) {
     is SourceFailure.ConfirmationRequired -> "站点需要在浏览器中确认后访问"
     is SourceFailure.FirewallBlocked -> "站点拒绝了当前网络的访问，请更换网络或代理后重试"
-    is SourceFailure.AddressRejected -> "解析地址被安全策略拒绝，请检查 DNS 或代理"
+    is SourceFailure.AddressRejected -> ADDRESS_REJECTED_MESSAGE
     is SourceFailure.Proxy -> "代理连接失败，请检查代理设置"
     is SourceFailure.AccessDenied -> "访问受限，请在原站检查权限"
     is SourceFailure.NotFound -> "内容不存在或已被删除"
@@ -194,7 +196,10 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
             ParkBackButton(prefs) { if (dispatcher != null) dispatcher.onBackPressed() else up() }
             val toolbar = toolbarActions.value
             if (toolbar?.title != null) ParkBarTitle(toolbar.title)
-            else if (source == null) ParkBarTitle(prefs.tr(if(reverse)"图片反搜" else if(aggregate)"搜索" else special.ifEmpty{"全部站点"}))
+            else if (source == null) ParkBarTitle(
+                prefs.tr(if (reverse) "图片反搜" else if (aggregate) "搜索" else special.ifEmpty { "全部站点" }),
+                maxLines = if (reverse || special == "排行榜") 2 else 1,
+            )
             if(toolbar?.title==null && source==null && !reverse && !aggregate && special.isEmpty())
                 ParkTool(prefs.tr("站点管理"), onClick = manageSites)
             if (toolbar != null) {

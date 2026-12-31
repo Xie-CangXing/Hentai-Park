@@ -545,6 +545,31 @@ public static class ParkKit
         return btn;
     }
 
+    public static Button DangerButton(string label, Action? onClick = null)
+    {
+        var c = ParkTheme.Current;
+        var button = new Button
+        {
+            Content = label, Foreground = c.Error,
+            Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
+            BorderThickness = new Thickness(0), MinHeight = 34, Padding = new Thickness(12, 6, 12, 6),
+        };
+        ApplyButtonStateResources(button, c.ContainerHighestPointerOver, c.ContainerHighestPressed, c.Error);
+        if (onClick is not null) button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    public static Button RemovalMenu(string label, Action remove)
+    {
+        var more = CompactIconButton("\uE712", L.Tr("更多"));
+        var flyout = new MenuFlyout();
+        var item = new MenuFlyoutItem { Text = label, Icon = new SymbolIcon(Symbol.Delete), Foreground = ParkTheme.Current.Error };
+        item.Click += (_, _) => remove();
+        flyout.Items.Add(item);
+        more.Flyout = flyout;
+        return more;
+    }
+
     public static Button CompactIconButton(string glyph, string tooltip, Action? onClick = null, bool selected = false)
     {
         var c = ParkTheme.Current;

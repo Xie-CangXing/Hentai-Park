@@ -1,3 +1,5 @@
+import { NumberField } from '../shared/number-field.js';
+import { timelineStyle } from '../seek-preview.js';
 import { openingFeed } from '../opening-feed.js';
 // 按站点、分区与筛选条件加载列表，验证后的重试保留已读页及滚动位置。
 import { useSearchSuggestions } from '../shared/search-suggestions.js';
@@ -497,11 +499,18 @@ function SourceFilterFields({
           const step = item.step ?? 1;
           const digits = String(step).split('.')[1]?.length ?? 0;
           const current = Math.max(item.min, Math.min(item.max, Number(value ?? item.min)));
-          return <label key={item.key}>
-            <span className="filter-slider-label">{pluginText(manifest,item.label)}<output>{current.toFixed(digits)}</output></span>
-            <input type="range" aria-label={prefix + item.label} min={item.min} max={item.max} step={step} value={current}
+          const label = prefix + pluginText(manifest, item.label);
+          const reset = Number(item.default ?? item.min);
+          return <div key={item.key} className="source-value" role="group" aria-label={label}>
+            <span>{pluginText(manifest, item.label)}</span>
+            <NumberField label={label} min={item.min} max={item.max} step={step} value={Number(current.toFixed(digits))}
+              onCommit={next => updateValue(item.key, next)} />
+            <button type="button" className="plain-tool" disabled={current === reset}
+              onClick={() => updateValue(item.key, reset)}>{t('重置')}</button>
+            <input type="range" aria-label={label} min={item.min} max={item.max} step={step} value={current}
+              style={timelineStyle(current - item.min, item.max - item.min)}
               onChange={event => updateValue(item.key, event.currentTarget.valueAsNumber)} />
-          </label>;
+          </div>;
         }
         return (
           <label key={item.key}>
@@ -638,6 +647,7 @@ export function SourcesPage({ navigate }: { navigate: (to: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<ReviewSource>();
 
+  const installPanel = useRef<HTMLDetailsElement>(null);
   const [updates, setUpdates] = useState<ReviewSource[]>([]);
   const pending = (state.data as ReviewSource[] | undefined)?.filter(item =>
     item.bundledUpdate && item.candidate && item.installedSha256 && item.version) ?? [];
@@ -848,7 +858,15 @@ export function SourcesPage({ navigate }: { navigate: (to: string) => void }) {
 
   return (
     <>
-      <PageHeader title={t('站点')} description={t('安装包、权限与版本由服务端索引校验。')} />
+      <PageHeader title={t('站点')} description={t('安装包、权限与版本由服务端索引校验。')}>
+        {!selecting && installed.length > 0 && <button type="button" className="chip" onClick={() => {
+          const panel = installPanel.current;
+          if (!panel) return;
+          panel.open = true;
+          panel.querySelector('summary')?.focus({ preventScroll: true });
+          panel.scrollIntoView({ block: 'start' });
+        }}>{t('安装站点')}</button>}
+      </PageHeader>
       <MaintenanceStatus />
       {review ? (
         <SourcePackageReview
@@ -943,7 +961,7 @@ export function SourcesPage({ navigate }: { navigate: (to: string) => void }) {
           })}
         </ul>
       </StateView>
-      <details className="browse-tools" open={!state.loading && installed.length === 0}>
+      <details ref={installPanel} className="browse-tools" open={!state.loading && installed.length === 0}>
         <summary>{t('安装站点')}</summary>
         <SourcePackageControls installed={state.data ? installed : undefined} onInstalled={() => window.dispatchEvent(new Event('hp:invalidate'))} />
       </details>

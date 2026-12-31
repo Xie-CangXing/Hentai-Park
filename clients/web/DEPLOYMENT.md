@@ -6,7 +6,7 @@ Web 仍处于 Beta 阶段。一个实例供一人使用，知道实例凭据的�
 
 ## 选择镜像
 
-Compose 默认从 Docker Hub 拉取稳定版 `drdon1234/hentai-park:latest`。也可以把 `image` 设为 `ghcr.io/twobirdsfly/hentai-park:latest`，或通过 `WEB_IMAGE` 指定完整地址。要固定版本，可用 `drdon1234/hentai-park:0.19.1` 或 `ghcr.io/twobirdsfly/hentai-park:0.19.1`。版本标签不带 `v`。体验版不更新 `latest`。
+Compose 默认从 Docker Hub 拉取稳定版 `drdon1234/hentai-park:latest`。也可以把 `image` 设为 `ghcr.io/twobirdsfly/hentai-park:latest`，或通过 `WEB_IMAGE` 指定完整地址。要固定版本，可用 `drdon1234/hentai-park:0.19.2` 或 `ghcr.io/twobirdsfly/hentai-park:0.19.2`。版本标签不带 `v`。体验版不更新 `latest`。
 
 ## 用一份 Compose 文件启动
 
@@ -57,6 +57,18 @@ park.example.org {
 ```
 
 如果代理也是容器，将它接入同一个 Docker 网络，删除 Web 服务的 `ports` 段，使用 `web:8787` 作为上游。只通过 HTTPS 地址访问。服务本身仅监听 HTTP，TLS 由反向代理终结；按配置的外部地址设置 Secure Cookie。若将 `WEB_ALLOWED_ORIGIN` 设为 `https://...` 后直接用 `https://` 访问未套反代的容器端口，浏览器会报 `ERR_SSL_PROTOCOL_ERROR`。
+
+### 同时使用 HTTPS 代理和局域网直连
+
+在支持多来源的版本中，用英文逗号分隔各入口的完整地址。例如，在 Server 模式的环境变量中设置以下值。
+
+```dotenv
+WEB_ALLOWED_ORIGIN=https://park.example.org,http://192.168.1.50:8787
+```
+
+在 Compose 中可将相同的值填到 `WEB_ALLOWED_ORIGIN:` 右侧。按上表把端口发布到可信局域网，并确保反向代理能连接该端口。直接运行 Server 时，`HOST` 也要监听相应的网卡。用防火墙限制直连范围，Cloudflare Access 等代理认证只保护经过代理的流量。直连 HTTP 仍会明文传输凭据。
+
+每个入口使用不同的主机名或 IP，不能只靠端口或协议区分。代理必须保留浏览器的 `Host`（含非默认端口）和 `Origin`，服务不依据转发头选择入口。两个地址共用书库，各自首次访问时用 `AUTH_TOKEN` 登录。会话有效期间可直接切换地址，无需改配置或重启。退出一个地址不会退出另一个地址。
 
 ## 配置、更新和停止
 

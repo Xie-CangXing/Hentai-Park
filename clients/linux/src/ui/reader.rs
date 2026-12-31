@@ -298,7 +298,13 @@ fn load_chapter(
                 let prev = gtk::Button::with_label(&app.tr("上一页"));
                 let next = gtk::Button::with_label(&app.tr("下一页"));
                 tools.append(&prev);
+                spin.update_property(&[gtk::accessible::Property::Label(&app.tr("页码"))]);
                 tools.append(&spin);
+                let position = gtk::ProgressBar::new();
+                position.set_fraction(spin.value() / count as f64);
+                position.set_visible(count > 1);
+                position.update_property(&[gtk::accessible::Property::Label(&app.tr("阅读进度"))]);
+                content.append(&position);
                 tools.append(&gtk::Label::new(Some(&format!("/ {count}"))));
                 tools.append(&next);
                 {
@@ -338,6 +344,7 @@ fn load_chapter(
                     prev: prev.clone(),
                     next: next.clone(),
                     zoom: Cell::new(1.0),
+                    zoom_reset: gtk::Button::with_label("100%"),
                     index: Cell::new(index as i32),
                     dual: Cell::new(false),
                     rtl: mode == 2,
@@ -347,12 +354,18 @@ fn load_chapter(
                 });
                 let zoom_out = gtk::Button::with_label("−");
                 let zoom_in = gtk::Button::with_label("+");
-                let zoom_reset = gtk::Button::with_label(&app.tr("重置缩放"));
+                let zoom_reset = &reader.zoom_reset;
                 let dual = gtk::ToggleButton::with_label(&app.tr("双页"));
-                for button in [&zoom_out, &zoom_in, &zoom_reset] {
-                    button.set_tooltip_text(Some(&app.tr("缩放")));
-                    tools.append(button);
+                let zoom = row(0);
+                zoom.add_css_class("linked");
+                for (button, title) in [(&zoom_out, "缩小"), (zoom_reset, "重置缩放"), (&zoom_in, "放大")] {
+                    let name = app.tr(title);
+                    button.set_tooltip_text(Some(&name));
+                    button.update_property(&[gtk::accessible::Property::Label(&name)]);
+                    zoom.append(button);
                 }
+                tools.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+                tools.append(&zoom);
                 {
                     let r = reader.clone();
                     zoom_out.connect_clicked(move |_| {
@@ -368,8 +381,9 @@ fn load_chapter(
                     });
                 }
                 {
-                    let r = reader.clone();
+                    let weak = Rc::downgrade(&reader);
                     zoom_reset.connect_clicked(move |_| {
+                        let Some(r) = weak.upgrade() else { return };
                         r.set_zoom(1.0);
                         show_image(r.clone(), r.index.get());
                     });
@@ -402,7 +416,10 @@ fn load_chapter(
                     });
                 }
                 let r = reader.clone();
-                spin.connect_value_changed(move |s| show_image(r.clone(), s.value_as_int() - 1));
+                spin.connect_value_changed(move |s| {
+                    position.set_fraction(s.value() / count as f64);
+                    show_image(r.clone(), s.value_as_int() - 1);
+                });
                 let weak_reader = Rc::downgrade(&reader);
                 let target = spin.downgrade();
                 attach_taps(&viewport, &chrome, &app, mode, move |step| {
@@ -726,6 +743,7 @@ struct Reader {
     prev: gtk::Button,
     next: gtk::Button,
     zoom: Cell<f64>,
+    zoom_reset: gtk::Button,
     index: Cell<i32>,
     dual: Cell<bool>,
     rtl: bool,
@@ -750,6 +768,7 @@ impl Reader {
     }
     fn set_zoom(&self, value: f64) {
         self.zoom.set(value.clamp(0.5, 3.0));
+        self.zoom_reset.set_label(&format!("{:.0}%", self.zoom.get() * 100.));
     }
 }
 

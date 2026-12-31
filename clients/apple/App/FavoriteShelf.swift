@@ -75,7 +75,7 @@ private extension View {
             } catch { if !Task.isCancelled { message = "加载失败"; rows = nil } }
         }
         .onReceive(NotificationCenter.default.publisher(for: .parkFavoritesChanged)) { _ in revision += 1 }
-        .sheet(isPresented: $editing) {
+        .parkSheet(isPresented: $editing) {
             VStack(alignment: .leading, spacing: 16) {
                 Text(tr(target == nil ? "新建分类" : "重命名分类")).font(.headline)
                 TextField(tr("分类"), text: $draft).textFieldStyle(.roundedBorder).onSubmit(save)
@@ -263,7 +263,10 @@ private extension View {
     @Published private(set) var sourceNames: [String: String] = [:]
     @Published private(set) var selected: String?
     @Published private(set) var failed = false
-    @Published var query = ""
+    @Published private(set) var visit = SiteShelfVisit()
+    @Published var query = "" {
+        didSet { if query != oldValue { visit.filterChanged() } }
+    }
     @Published var revision = 0
     @Published var refresh = 0
 
@@ -273,6 +276,13 @@ private extension View {
         guard selected != key else { return }
         query = ""
         selected = key
+        visit = SiteShelfVisit()
+    }
+
+    func accountChanged(_ source: String) {
+        guard selected == source else { return }
+        query = ""
+        visit = SiteShelfVisit()
     }
 
     func load(_ session: ProgressSession, library: SourceLibrary) async {
@@ -282,6 +292,9 @@ private extension View {
             sourceNames = Dictionary(result.map { ($0.key, $0.name ?? $0.key) }, uniquingKeysWith: { first, _ in first })
             sites = result.filter { $0.searchEnabled && $0.favorites }
             if site == nil { select(nil) }
+            if let site, !site.favoriteFolders, visit.folder != nil {
+                visit = SiteShelfVisit()
+            }
             failed = false
         } catch { if !Task.isCancelled { failed = true } }
     }
@@ -520,6 +533,7 @@ private extension View {
                     Divider().background(ParkPalette.outlineVariant(scheme))
                 }
             }
+            .background(LibraryRowMarker(area: .favorites, id: work.libraryID))
             .accessibilityElement(children: .contain)
             .contextMenu {
                 Toggle(isOn: Binding(get: { options.selected.contains(work.libraryID) },
@@ -536,10 +550,10 @@ private extension View {
 
 enum DownloadTileAction: Equatable {
     case resume(String), details, unavailable
-    static func resolve(grid: Bool, cover: Bool, canShowDetail: Bool, canRead: Bool,
+    static func resolve(cover: Bool, canShowDetail: Bool, canRead: Bool,
                         saved: String?, chapters: [String]) -> Self {
-        if grid == cover {
-            guard canRead, let first = chapters.first else { return .unavailable }
+        if !cover || !canShowDetail {
+            guard canRead, let first = chapters.first else { return canShowDetail ? .details : .unavailable }
             if let saved, chapters.contains(saved) { return .resume(saved) }
             return .resume(first)
         }
@@ -823,7 +837,7 @@ enum DownloadTileAction: Equatable {
             options.selected.formIntersection(ids)
             if options.selected.isEmpty, !working, case .categories? = panel { panel = nil }
         }
-        .sheet(item: $panel) { sheet in
+        .parkSheet(item: $panel) { sheet in
             switch sheet {
             case .filters: filterPanel
             case .categories: categoryPanel

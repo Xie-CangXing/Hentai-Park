@@ -144,9 +144,9 @@ internal fun OnboardingSetup(prefs: ReaderPreferences) {
             catch (_: Exception) { failed = true } finally { saving = false }
         }
     }
-    BackHandler { if (!saving) interests = false }
+    BackHandler(enabled = interests || saving) { if (!saving) interests = false }
     OnboardingFrame(prefs,if (interests) 2 else 1, prefs.tr(if (interests) "感兴趣的分类" else "隐私偏好"),
-        prefs.tr(if (interests) "发现页会为这些分类放上书架。所有分类仍可在发现页顶部切换。" else "都可以稍后在“我的 → 隐私与安全”中修改。"),
+        prefs.tr(if (interests) "发现页会为这些分类放上书架。所有分类仍可在发现页顶部切换。" else "稍后可在“我的”中的“隐私与安全”或“网络”修改。"),
         secondary = {
             if (interests) {
                 OnboardingSecondary(prefs.tr("返回"), !saving) { interests = false }
@@ -174,18 +174,32 @@ internal fun OnboardingSetup(prefs: ReaderPreferences) {
                 selected = ArrayList(if (id in selected) selected - id else selected + id)
             }
         } else {
+            val originalSavingMode = rememberSaveable {
+                prefs.dataSavingMode.takeUnless { it == "super" } ?: "off"
+            }
             val scheme=MaterialTheme.colorScheme
             val card=if(scheme.surface.luminance()<scheme.onSurface.luminance())scheme.surfaceContainer else scheme.surfaceContainerLowest
             Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(card)) {
-            PrivacyChoice(prefs.tr("模糊封面"), prefs.tr("在列表与预览中模糊所有封面"), prefs.blurCovers, !saving) {
-                save { prefs.setBlurCovers(it) }
-            }
-            HorizontalDivider(color=scheme.outlineVariant)
-            PrivacyChoice(prefs.tr("防截屏与多任务预览"), prefs.tr("最近任务中隐藏内容，并禁止截屏（Android）"), prefs.secure, !saving) {
-                save { prefs.setSecureScreen(it) }
-            }
-            HorizontalDivider(color=scheme.outlineVariant)
-            AppLockChoice(prefs, !saving) { save { prefs.setAppLock(it) } }
+                PrivacyChoice(prefs.tr("模糊封面"), prefs.tr("在列表与预览中模糊所有封面"), prefs.blurCovers, !saving) {
+                    save { prefs.setBlurCovers(it) }
+                }
+                HorizontalDivider(color=scheme.outlineVariant)
+                PrivacyChoice(prefs.tr("防截屏与多任务预览"), prefs.tr("最近任务中隐藏内容，并禁止截屏（Android）"), prefs.secure, !saving) {
+                    save { prefs.setSecureScreen(it) }
+                }
+                HorizontalDivider(color=scheme.outlineVariant)
+                AppLockChoice(prefs, !saving) { save { prefs.setAppLock(it) } }
+                val context = LocalContext.current
+                if (remember(context) { AndroidSources.doh(context).isEmpty() }) {
+                    HorizontalDivider(color = scheme.outlineVariant)
+                    PrivacyChoice(prefs.tr("备用 DNS"), prefs.tr("原生请求解析失败时，通过 HTTPS 将站点或媒体域名发送给 Google。"),
+                        prefs.siteDnsFallback, !saving) { save { prefs.updateSiteDns(it) } }
+                }
+                HorizontalDivider(color = scheme.outlineVariant)
+                PrivacyChoice(prefs.tr("超级省流"), prefs.tr("主页和域页仅显示站点入口；站点页不自动加载作品，只响应搜索"),
+                    prefs.dataSavingMode == "super", !saving) { enabled ->
+                    save { prefs.setDataSavingMode(if (enabled) "super" else originalSavingMode) }
+                }
             }
         }
         if (failed) Text(prefs.tr("保存失败，请重试"), color = MaterialTheme.colorScheme.error)

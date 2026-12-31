@@ -253,9 +253,17 @@ struct ReaderArtwork: View {
             Form {
                 Section(header: Text(tr("阅读模式"))) {
                     if vertical {
-                        Slider(value: $draft.gap, in: 0...100, step: 1) { Text(tr("页间距")) }
-                            .accessibilityIdentifier("reader-gap")
-                        Text(tr("页间距") + " · " + String(Int(draft.gap))).font(.caption)
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text(tr("页间距"))
+                                Spacer()
+                                Text(String(Int(draft.gap)) + " pt").monospacedDigit()
+                            }
+                            Slider(value: $draft.gap, in: 0...100, step: 1) { Text(tr("页间距")) }
+                                .labelsHidden()
+                                .accessibilityValue(Text(String(Int(draft.gap)) + " pt"))
+                                .accessibilityIdentifier("reader-gap")
+                        }
                     } else {
                         Picker(tr("双页显示"), selection: $draft.dual) {
                             Text(tr("关")).tag("off")
@@ -295,13 +303,27 @@ struct ReaderArtwork: View {
                 Toggle(tr("显示页码"), isOn: $draft.showPageNumber)
                 Toggle(tr("保持屏幕常亮"), isOn: $draft.keepAwake)
                 VStack(alignment: .leading) {
-                    Text(tr("调暗"))
+                    let amount = draft.dim
+                    HStack {
+                        Text(tr("调暗"))
+                        Spacer()
+                        Text(amount, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                    }
                     Slider(value: $draft.dim, in: 0...0.8, step: 0.05) { Text(tr("调暗")) }
+                        .labelsHidden()
+                        .accessibilityValue(Text(amount, format: .percent.precision(.fractionLength(0))))
                         .accessibilityIdentifier("reader-dim")
                 }
                 VStack(alignment: .leading) {
-                    Text(tr("护眼（暖色）"))
+                    let amount = draft.warmth * 2
+                    HStack {
+                        Text(tr("护眼（暖色）"))
+                        Spacer()
+                        Text(amount, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                    }
                     Slider(value: $draft.warmth, in: 0...0.5, step: 0.05) { Text(tr("护眼（暖色）")) }
+                        .labelsHidden()
+                        .accessibilityValue(Text(amount, format: .percent.precision(.fractionLength(0))))
                         .accessibilityIdentifier("reader-warmth")
                 }
                 Toggle(tr("灰度"), isOn: $draft.gray)

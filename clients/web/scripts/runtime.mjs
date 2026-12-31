@@ -6,7 +6,7 @@ import { resolve, join, relative, isAbsolute, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { serverOrigin, SessionConfigError, validateCredential } from '../apps/api/dist/session.js';
+import { serverOrigins, SessionConfigError, validateCredential } from '../apps/api/dist/session.js';
 import { prepareWebVolume } from '../apps/api/dist/web-volume.js';
 import { AppDatabase } from '../apps/api/dist/database.js';
 import { buildApp, DiagnosticsLogger, diagnosticCode } from '../apps/api/dist/index.js';
@@ -56,7 +56,7 @@ export async function createRuntime(config = {}) {
   const origin = config.origin ?? process.env.WEB_ALLOWED_ORIGIN;
   const credential = config.authToken ?? process.env.AUTH_TOKEN;
   if (mode === 'server') validateCredential(credential);
-  const external = mode === 'server' && origin ? serverOrigin(origin) : undefined;
+  const origins = mode === 'server' ? serverOrigins(origin) : [];
 
   const data = resolve(config.dataDir ?? process.env.DATA_DIR ?? join(root, 'data'));
   const downloads = resolve(config.downloadDir ?? process.env.DOWNLOAD_DIR ?? join(data, 'downloads'));
@@ -253,7 +253,7 @@ export async function createRuntime(config = {}) {
       downloadDir: downloads,
       sessionMode: mode,
       authToken: secret,
-      allowedOrigin: external?.origin ?? origin,
+      allowedOrigin: origin,
       notifyControl: (id) => scheduler.notifyControl(id),
       requestSubscriptionCheck: (id, version) => scheduler.requestSubscriptionCheck(id, version),
       subscriptionIntervalMs: () => scheduler.subscriptionIntervalMs,
@@ -346,7 +346,8 @@ export async function createRuntime(config = {}) {
       downloads,
       hostAddress,
       mode,
-      external,
+      external: origins[0],
+      origins,
       async listen(port = config.port ?? Number(process.env.PORT ?? 8787)) {
         return app.listen({ host: hostAddress, port });
       },

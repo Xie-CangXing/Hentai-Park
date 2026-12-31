@@ -7,12 +7,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.park_ffi.ContentFilter
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.park_ffi.blockRuleError
@@ -20,42 +26,37 @@ import uniffi.park_ffi.blockVocabulary
 
 private fun JSONObject.copyObject() = JSONObject(toString())
 
-internal suspend fun ReaderPreferences.blockWorkOrAuthor(source: String, id: String, key: String, name: String) {
-    val rules = JSONObject(filterJson)
-    val uid = "$source:$id"
-    val entries = rules.optJSONObject(key)?.copyObject() ?: JSONObject()
-    val patch = JSONObject()
-    when (key) {
-        "blockedWorks" -> patch.put(key, entries.put(uid,name))
-        "blockedAuthors" -> {
-            val identity = "$source:${name.trim().lowercase()}"
-            val works = entries.optJSONObject(identity)?.optJSONArray("works").strings()
-            entries.put(identity, JSONObject().put("name",name).put("works",JSONArray((works + uid).distinct())))
-            patch.put(key, entries)
-        }
-        else -> patch.put(key, JSONArray((rules.optJSONArray(key).strings() + name).distinct()))
-    }
-    changeBlockRules(patch)
-}
-
 @Composable
-internal fun DetailBlockActions(prefs: ReaderPreferences, source: String, id: String, detail: JSONObject) {
+internal fun DetailBlockActions(prefs: ReaderPreferences, source: String, id: String, detail: JSONObject, close: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var menu by remember { mutableStateOf(false) }
+    val undo = LocalWorkUndo.current
     var pending by remember { mutableStateOf<Pair<String,String>?>(null) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val authors = remember(detail) { detail.filterAuthors() }
-    Box {
-        TextButton(onClick = { menu = true }) { Text(prefs.tr("内容过滤")) }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text(prefs.tr("屏蔽作品")) }, onClick = {
-                menu = false; pending = "blockedWorks" to detail.optString("title")
-            })
-            for (author in authors) DropdownMenuItem(text = { Text(prefs.tr("屏蔽作者") + " · " + author) }, onClick = {
-                menu = false; pending = "blockedAuthors" to author
-            })
-        }
+    var choosingAuthor by remember { mutableStateOf(false) }
+    HorizontalDivider()
+    ListItem(headlineContent = { Text(prefs.tr("屏蔽作品")) }, modifier = Modifier.clickable {
+        pending = "blockedWorks" to detail.optString("title").ifBlank { id }
+    })
+    if (authors.isNotEmpty()) {
+        ListItem(headlineContent = { Text(prefs.tr("屏蔽作者")) }, modifier = Modifier.clickable {
+            if (authors.size == 1) pending = "blockedAuthors" to authors.single()
+            else choosingAuthor = true
+        })
+    }
+    if (choosingAuthor) {
+        AlertDialog(onDismissRequest = { choosingAuthor = false }, title = { Text(prefs.tr("屏蔽作者")) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (author in authors) ListItem(headlineContent = { Text(author) },
+                        modifier = Modifier.clickable {
+                            choosingAuthor = false
+                            pending = "blockedAuthors" to author
+                        })
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosingAuthor = false }) { Text(prefs.tr("取消")) } })
     }
     val (key, name) = pending ?: return
     AlertDialog(onDismissRequest = { if (!saving) { pending = null; failed = false } },
@@ -64,7 +65,7 @@ internal fun DetailBlockActions(prefs: ReaderPreferences, source: String, id: St
         confirmButton = { TextButton(enabled = !saving, onClick = {
             saving = true
             scope.launch {
-                try { prefs.blockWorkOrAuthor(source,id,key,name); pending = null }
+                try { undo.block(source, id, key, name); pending = null; close() }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { failed = true }
                 finally { saving = false }
@@ -76,6 +77,7 @@ internal fun DetailBlockActions(prefs: ReaderPreferences, source: String, id: St
 
 @Composable
 internal fun BlockSettings(prefs: ReaderPreferences, enabled: Boolean, save: (JSONObject, () -> Unit) -> Unit) {
+    val undo = LocalWorkUndo.current
     val rules = remember(prefs.filterJson) { JSONObject(prefs.filterJson) }
     val vocabulary = remember { JSONObject(blockVocabulary()) }
     val tags = rules.optJSONArray("blockedTags").strings()
@@ -83,7 +85,9 @@ internal fun BlockSettings(prefs: ReaderPreferences, enabled: Boolean, save: (JS
     fun editTags(next: List<String>, words: JSONObject, done: () -> Unit) {
         save(JSONObject().put("blockedTags", JSONArray(next)).put("blockedTagAliases", words), done)
     }
-    SettingsGroup(footer = prefs.tr("* 匹配任意长度，? 匹配一个字符；regex: 使用正则。title: 只匹配标题，分类: 只匹配该分类标签。")) {
+    var syntax by remember { mutableStateOf(false) }
+    SettingsGroup(footer = if (syntax) prefs.tr("* 匹配任意长度，? 匹配一个字符；regex: 使用正则。title: 只匹配标题，分类: 只匹配该分类标签。") else null) {
+        TextButton(onClick = { syntax = !syntax }) { Text(prefs.tr("规则语法") + " · " + prefs.tr(if (syntax) "收起" else "展开")) }
         RuleList(prefs, enabled, tags, aliases, vocabulary) { next, words, done -> editTags(next, words, done) }
     }
     for ((key, label) in listOf("blockedWorks" to "已屏蔽作品", "blockedAuthors" to "已屏蔽作者")) {
@@ -97,7 +101,7 @@ internal fun BlockSettings(prefs: ReaderPreferences, enabled: Boolean, save: (JS
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     trailingContent = {
                         TextButton(enabled = enabled, onClick = {
-                            save(JSONObject().put(key, entries.copyObject().apply { remove(id) }), {})
+                            save(JSONObject().put(key, entries.copyObject().apply { remove(id) })) { undo.forgetRule(key, id) }
                         }) { Text(prefs.tr("取消屏蔽")) }
                     })
             }
@@ -195,18 +199,56 @@ private fun RuleList(prefs: ReaderPreferences, enabled: Boolean, entries: List<S
     var value by remember(original) { mutableStateOf(original) }
     var translations by remember(original) { mutableStateOf(words(original).joinToString("\n")) }
     var error by remember(original) { mutableStateOf<String?>(null) }
+    var testing by remember(original) { mutableStateOf(false) }
+    var sampleTitle by remember(original) { mutableStateOf("") }
+    var sampleTag by remember(original) { mutableStateOf("") }
     AlertDialog(onDismissRequest = { if (enabled) edit = null }, title = { Text(prefs.tr("编辑屏蔽规则")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             OutlinedTextField(value, { value = it; error = null }, singleLine = true, enabled = enabled,
                 label = { Text(prefs.tr("屏蔽词")) })
             OutlinedTextField(translations, { translations = it; error = null }, enabled = enabled,
                 label = { Text(prefs.tr("多语言别名（每行一个）")) })
+            TextButton(onClick = { testing = !testing }) {
+                Text(prefs.tr("测试屏蔽规则") + " · " + prefs.tr(if (testing) "收起" else "展开"))
+            }
+            if (testing) {
+                OutlinedTextField(sampleTitle, { sampleTitle = it }, singleLine = true,
+                    label = { Text(prefs.tr("示例标题")) })
+                OutlinedTextField(sampleTag, { sampleTag = it }, singleLine = true,
+                    label = { Text(prefs.tr("示例标签")) })
+                val rule = value.trim()
+                val preview by produceState<String?>(null, rule, translations, sampleTitle, sampleTag) {
+                    this.value = null
+                    if (sampleTitle.isBlank() && sampleTag.isBlank()) return@produceState
+                    val extra = translations.lines().map(String::trim).filter(String::isNotEmpty)
+                    val title = sampleTitle
+                    val tag = sampleTag.trim()
+                    kotlinx.coroutines.delay(200)
+                    this.value = withContext(Dispatchers.Default) {
+                        blockRuleError(rule) ?: try {
+                            val settings = JSONObject().put("blockedTags", JSONArray().put(rule))
+                            if (original.isNotEmpty() || extra.isNotEmpty()) {
+                                settings.put("blockedTagAliases", JSONObject().put(rule, JSONArray(extra)))
+                            }
+                            ContentFilter(settings.toString()).use { filter ->
+                                val tags = if (tag.isEmpty()) emptyList() else listOf(tag)
+                                if (filter.firstMatch(title, tags) == null) "未命中此规则" else "命中此规则"
+                            }
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { "屏蔽规则无效" }
+                    }
+                }
+                preview?.let {
+                    Text(prefs.tr(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
             error?.let { Text(prefs.tr(it), color = MaterialTheme.colorScheme.error) }
         }
     }, confirmButton = { TextButton(enabled = enabled, onClick = {
         val term = value.trim()
         val names = translations.lines().map(String::trim).filter(String::isNotEmpty).distinctBy { it.lowercase() }
         error = blockRuleError(term) ?: when {
+            original.isNotEmpty() && original !in entries -> "屏蔽规则已更改，请核对后再保存。"
             (entries - original + other).any { it.equals(term,true) } -> "该屏蔽词已存在"
             names.any { it.length > 256 || it.any { c -> c in ":*?" } } -> "多语言别名只能填写普通词语"
             else -> null

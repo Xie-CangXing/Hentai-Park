@@ -289,6 +289,10 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
 
 @Composable
 internal fun SourceReadFailure(source:String,reason:String,prefs:ReaderPreferences,retry:()->Unit){
+    if (reason == ADDRESS_REJECTED_MESSAGE) {
+        AddressRejectedFailure(prefs, retry = retry)
+        return
+    }
     if(reason=="网络连接失败") {
         var network by rememberSaveable {mutableStateOf(false)}
         val scope=rememberCoroutineScope()

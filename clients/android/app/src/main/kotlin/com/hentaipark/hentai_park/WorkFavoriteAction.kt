@@ -27,7 +27,7 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
         val change = withContext(Dispatchers.IO) {
             store.changeFavoriteWithUndo(source, snapshot, !favorite, categories)
         }
-        undo.favorite(change)
+        undo.favorite(change, summary.optString("title"))
         changed(change.favorite)
     }
     if (choosingCategory) FavoriteCategories(store,prefs,source,id,{choosingCategory=false;cancelled()},"收藏到") { categories ->

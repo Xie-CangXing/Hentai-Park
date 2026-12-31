@@ -218,6 +218,65 @@ private enum NovelNotePanel: String, Identifiable {
   var id: Self { self }
 }
 
+enum ReaderChapters {
+  static func matching(_ chapters: [OfflineChapter], query: String, descending: Bool) -> [OfflineChapter] {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let matches = term.isEmpty ? chapters : chapters.filter { $0.title.localizedCaseInsensitiveContains(term) }
+    return descending ? Array(matches.reversed()) : matches
+  }
+}
+
+@MainActor struct ReaderChapterDirectory: View {
+  let chapters: [OfflineChapter]
+  let current: String
+  let tr: (String) -> String
+  let cancel: () -> Void
+  let select: (String) -> Void
+  @State private var query = ""
+  @State private var descending = false
+
+  var body: some View {
+    let matches = ReaderChapters.matching(chapters, query: query, descending: descending)
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text(tr("章节目录")).font(.headline)
+        Spacer()
+        Button(tr("取消"), action: cancel).keyboardShortcut(.cancelAction)
+      }
+      TextField(tr("搜索章节"), text: $query).textFieldStyle(.roundedBorder)
+      Toggle(tr("倒序"), isOn: $descending)
+      if matches.isEmpty {
+        Text(tr("没有结果")).foregroundStyle(.secondary)
+        Spacer()
+      } else {
+        ScrollViewReader { proxy in
+          List(matches, id: \.id) { chapter in
+            Button { select(chapter.id) } label: {
+              HStack {
+                Text(verbatim: chapter.title)
+                Spacer()
+                if chapter.id == current { Image(systemName: "checkmark").accessibilityHidden(true) }
+              }.frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(chapter.id == current ? [.isSelected] : [])
+            .id(chapter.id)
+          }
+          .onAppear { proxy.scrollTo(current, anchor: .center) }
+          .onChange(of: descending) { _ in proxy.scrollTo(current, anchor: .center) }
+          .onChange(of: query) { text in
+            if text.isEmpty { proxy.scrollTo(current, anchor: .center) }
+            else if let first = matches.first { proxy.scrollTo(first.id, anchor: .top) }
+          }
+        }
+      }
+    }.padding()
+    #if os(macOS)
+      .frame(minWidth: 420, minHeight: 320)
+    #endif
+  }
+}
+
 @MainActor struct NovelReader: View {
   let session: ProgressSession
   let key: ChapterKey
@@ -231,8 +290,6 @@ private enum NovelNotePanel: String, Identifiable {
   var changeChapter: ((ChapterKey) -> Void)?
   @Binding var navigationAnchor: NovelReaderAnchor?
   @State private var showingDirectory = false
-  @State private var chapterFilter = ""
-  @State private var descending = false
   @State private var document: NovelDocument?
   @State private var view: NovelPresentation?
   @State private var text: NSString = ""
@@ -240,6 +297,14 @@ private enum NovelNotePanel: String, Identifiable {
   @State private var cursor: Int32 = 0
   @State private var updated: Int64 = 0
   @State private var mode: NovelTextMode = .original
+  @Environment(\.autoTranslateContent) private var autoTranslate
+  @State private var translatedTitle: String?
+  private var translating: Bool {
+    autoTranslate && mode != .original && document != nil && phase == .active && !obscured
+  }
+  private var translationAnchor: Int32? {
+    translating && !speech.speaking && notePanel == nil ? sourcePosition / 400 : nil
+  }
   @State private var fontSize = 22.0
   @State private var style: NovelPreferences?
   @State private var viewport: CGSize = .zero
@@ -274,6 +339,12 @@ private enum NovelNotePanel: String, Identifiable {
 
   private var title: String {
     work.chapters.first(where: { $0.id == key.chapterId })?.title ?? work.title
+  }
+  private var chapterTitle: String {
+    document.flatMap { $0.title.isEmpty ? nil : $0.title } ?? title
+  }
+  private var displayTitle: String {
+    mode == .original ? chapterTitle : translatedTitle ?? chapterTitle
   }
   private var chapterIndex: Int? { work.chapters.firstIndex { $0.id == key.chapterId } }
   private var readingPalette:(CGColor,CGColor) {
@@ -313,10 +384,10 @@ private enum NovelNotePanel: String, Identifiable {
           .padding(.bottom, 76)
         }
       }
-      .sheet(isPresented:$seeking){ progressSheet }
-      .sheet(isPresented:$showingDirectory){ directorySheet }
-      .sheet(isPresented:$searchingChapter){ searchSheet }
-      .sheet(item:$notePanel){ panel in notesSheet(panel) }
+      .parkSheet(isPresented:$seeking){ progressSheet }
+      .parkSheet(isPresented:$showingDirectory){ directorySheet }
+      .parkSheet(isPresented:$searchingChapter){ searchSheet }
+      .parkSheet(item:$notePanel){ panel in notesSheet(panel) }
   }
   @ViewBuilder private var readerContent: some View {
     VStack(alignment:.leading) {
@@ -340,7 +411,16 @@ private enum NovelNotePanel: String, Identifiable {
       .alert(tr("进度已保存，清理失败，请在下载中重试"), isPresented: $cleanupPending) {
         Button(tr("确定"), role: .cancel) {}
       }
-    .task(id: retry) { await load() }
+    .task(id: "\(locale)/\(retry)") { await load() }
+    .task(id: translationAnchor) { await translateNearby() }
+    .task(id: translating) {
+      guard translating, let library = library ?? InstalledSources.library else { return }
+      let result = try? await session.translateVisibleText(chapterTitle, locale: locale, library: library)
+      if !Task.isCancelled { translatedTitle = result }
+    }
+    .onChange(of: autoTranslate) { enabled in
+      switchMode(enabled ? .translated : .original)
+    }
     .onChange(of: incognito) { enabled in
       if enabled { positions.discardQueued(); commitPosition = nil }
     }
@@ -386,7 +466,7 @@ private enum NovelNotePanel: String, Identifiable {
     if controls || view == nil {
     HStack {
       if showBack { Button(tr("返回"), action: leave).disabled(returning) }
-      Text(document.flatMap { $0.title.isEmpty ? nil : $0.title } ?? title).font(.subheadline.weight(.semibold)).lineLimit(2)
+      Text(displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
       Spacer()
       if let document, view != nil {
             Menu(tr("阅读设置")) {
@@ -405,7 +485,7 @@ private enum NovelNotePanel: String, Identifiable {
   }
   @ViewBuilder private func navigationMenu(_ document:NovelDocument) -> some View {
     if changeChapter != nil {
-      Button(tr("章节目录")) { chapterFilter = ""; descending = false; showingDirectory = true }
+      Button(tr("章节目录")) { showingDirectory = true }
       if let current = chapterIndex {
         Button(tr("上一章")) { goToChapter(work.chapters[current - 1].id) }.disabled(current == 0)
         Button(tr("下一章")) { goToChapter(work.chapters[current + 1].id) }.disabled(current + 1 >= work.chapters.count)
@@ -432,9 +512,13 @@ private enum NovelNotePanel: String, Identifiable {
     Button(tr("添加书签")) { notePanel = .bookmark }
     Button(tr("添加标注")) { notePanel = .selection }
     Button(tr("书签与标注")) { notePanel = .list }
-    if !document.translation.isEmpty {
+    if autoTranslate || !document.translation.isEmpty {
       ForEach(modes.indices, id: \.self) { i in
-        Button(tr(modes[i].1)) { switchMode(modes[i].0) }
+        if modes[i].0 != mode {
+          Button(tr(modes[i].1)) {
+            switchMode(modes[i].0)
+          }
+        }
       }
     }
     Button(tr("字号") + " +") { resize(to: min(42, fontSize + 2)) }.disabled(fontSize >= 42)
@@ -604,14 +688,17 @@ private enum NovelNotePanel: String, Identifiable {
   @ViewBuilder private var readerProgress: some View {
     if style?.novelShowStatus != false,let document {
       let progress=min(1,max(0,Double(sourcePosition)/Double(max(1,(document.text as NSString).length))))
-      HStack { Text(title).lineLimit(1);Spacer();Text(progress,format:.percent.precision(.fractionLength(0))).monospacedDigit() }
+      HStack { Text(displayTitle).lineLimit(1);Spacer();Text(progress,format:.percent.precision(.fractionLength(0))).monospacedDigit() }
         .font(.caption).foregroundColor(.secondary).accessibilityElement(children:.combine)
     }
   }
   @ViewBuilder private var progressSheet: some View {
     VStack(alignment:.leading,spacing:16){
-      Text(tr("阅读进度")).font(.headline)
-      Text(percent/100,format:.percent.precision(.fractionLength(0))).monospacedDigit()
+      HStack {
+        Text(tr("阅读进度")).font(.headline)
+        Spacer()
+        Text(percent/100,format:.percent.precision(.fractionLength(0))).monospacedDigit()
+      }
       Slider(value:$percent,in:0...100,step:1).accessibilityLabel(tr("阅读进度"))
       HStack {
         Button(tr("取消"),role:.cancel){seeking=false}
@@ -624,37 +711,21 @@ private enum NovelNotePanel: String, Identifiable {
       }
     }.padding()
   }
-  @ViewBuilder private var directorySheet: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text(tr("章节目录")).font(.headline)
-      TextField(tr("搜索章节"), text: $chapterFilter)
-      Toggle(tr("倒序"), isOn: $descending)
-      let matches = work.chapters.filter { chapterFilter.isEmpty || $0.title.localizedCaseInsensitiveContains(chapterFilter) }
-      if matches.isEmpty { Text(tr("没有结果")).foregroundStyle(.secondary) }
-      List(descending ? Array(matches.reversed()) : matches, id: \.id) { chapter in
-        Button { goToChapter(chapter.id) } label: {
-          HStack {
-            Text(chapter.title)
-            if chapter.id == key.chapterId { Image(systemName: "checkmark") }
-          }
-        }
-      }
-      Button(tr("取消")) { showingDirectory = false }.keyboardShortcut(.cancelAction)
-    }.padding()
-    #if os(macOS)
-      .frame(minWidth: 480, minHeight: 320)
-    #endif
+  private var directorySheet: some View {
+    ReaderChapterDirectory(chapters: work.chapters, current: key.chapterId, tr: tr,
+                           cancel: { showingDirectory = false }, select: goToChapter)
   }
   @ViewBuilder private var searchSheet: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(tr("本章搜索")).font(.headline)
       TextField(tr("搜索正文"), text: $query).textFieldStyle(.roundedBorder)
-      let matches = ChapterMatch.find(query, in: (document?.text ?? "") as NSString)
+      let matches = ChapterMatch.find(query, in: text)
       if !query.isEmpty && matches.isEmpty { Text(tr("没有结果")).foregroundStyle(.secondary) }
       List(matches) { hit in
         Button(hit.excerpt) {
           searchingChapter = false
-          jump(Int32(clamping: hit.id))
+          let offset = Int32(clamping: hit.id)
+          jump(view?.source(offset: offset) ?? offset, display: offset)
         }
       }
       Button(tr("取消")) { searchingChapter = false }
@@ -712,6 +783,8 @@ private enum NovelNotePanel: String, Identifiable {
   }
 
   private func load() async {
+    document = nil
+    translatedTitle = nil
     do {
       let settings = try await session.novelSettings()
       let engine = settings.translateEngine ?? "google"
@@ -742,9 +815,30 @@ private enum NovelNotePanel: String, Identifiable {
         try Task.checkCancellation()
       }
       document = body
-      try render(body, mode)
+      try render(body, autoTranslate ? .translated : .original)
       if navigationAnchor?.key == key { navigationAnchor = nil }
     } catch { if !Task.isCancelled { self.error = .load } }
+  }
+
+  private func translateNearby() async {
+    guard translationAnchor != nil, var body = document,
+          let library = library ?? InstalledSources.library else { return }
+    let engine = style?.translateEngine ?? "google"
+    let session = self.session, locale = self.locale
+    do {
+      let translator = try await session.novelTranslator(document: body, locale: locale, engine: engine, temporary: incognito)
+      while try await translator.step(near: sourcePosition, translate: { piece in
+        try await session.translateTag(piece, locale: locale, library: library, novelPassage: true)
+      }) {
+        body.translation = await translator.snapshot()
+        try Task.checkCancellation()
+        guard translationAnchor != nil else { return }
+        try render(body, mode)
+        document = body
+      }
+    } catch {
+      // The original and all successfully translated passages remain readable.
+    }
   }
 
   private func render(_ body: NovelDocument, _ mode: NovelTextMode) throws {

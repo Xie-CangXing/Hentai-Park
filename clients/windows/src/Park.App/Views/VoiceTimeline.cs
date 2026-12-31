@@ -56,8 +56,8 @@ public sealed class VoiceTimeline
             picker.SelectedIndex = Math.Max(0, captions.FindIndex(c => c.Id == choices.GetValueOrDefault(id)));
         }
         var merge = new CheckBox { Content = L.Tr("合并曲目时间轴与字幕"), IsChecked = joined };
-        var slider = new SeekSlider { Width = 240, Minimum = 0, Visibility = Visibility.Collapsed };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, L.Tr("合并曲目时间轴与字幕"));
+        var slider = new SeekSlider { HorizontalAlignment = HorizontalAlignment.Stretch, Minimum = 0, Visibility = Visibility.Collapsed };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, L.Tr("整部播放位置"));
         var stamp = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
         var cueMenu = new ComboBox { PlaceholderText = L.Tr("字幕时间轴"), MaxWidth = 280, Visibility = Visibility.Collapsed };
         var links = new List<(ChapterInfo Track, double Second)>();
@@ -89,7 +89,17 @@ public sealed class VoiceTimeline
             cueMenu.SelectedIndex = -1;
             jump(link.Track, link.Second, false);
         };
-        if (tracks.Count > 1) { bar.Children.Add(merge); bar.Children.Add(slider); bar.Children.Add(stamp); bar.Children.Add(cueMenu); }
+        var timeline = new StackPanel { Visibility = Visibility.Collapsed };
+        if (tracks.Count > 1)
+        {
+            bar.Children.Add(merge);
+            bar.Children.Add(cueMenu);
+            timeline.Children.Add(stamp);
+            timeline.Children.Add(slider);
+            bar.Children.Add(timeline);
+            bar.SizeChanged += (_, e) => timeline.Width = Math.Max(0, e.NewSize.Width);
+            if (bar.ActualWidth > 0) timeline.Width = bar.ActualWidth;
+        }
         merge.Click += (_, _) => { slider.CancelPreview(); joined = merge.IsChecked == true; };
         slider.Commit = seconds =>
         {
@@ -132,10 +142,11 @@ public sealed class VoiceTimeline
                 line.Text = cue != null && (cue.EndMs == null || cue.EndMs > now) ? cue.Text : "";
             }
             cueMenu.Visibility = joined ? Visibility.Visible : Visibility.Collapsed;
+            timeline.Visibility = joined ? Visibility.Visible : Visibility.Collapsed;
             slider.Visibility = combined ? Visibility.Visible : Visibility.Collapsed;
             if (!combined) { stamp.Text = joined ? $"{known} / {tracks.Count}" : ""; return; }
             slider.Sync(prefix + seconds, total);
-            stamp.Text = PlaybackClock.FormatTime(slider.Value) + " / " + PlaybackClock.FormatTime(slider.Maximum);
+            stamp.Text = $"{index + 1}/{tracks.Count}  ·  " + PlaybackClock.FormatTime(slider.Value) + " / " + PlaybackClock.FormatTime(slider.Maximum);
         };
         void Ended(MediaPlayer sender, object args) => bar.DispatcherQueue.TryEnqueue(() =>
         {

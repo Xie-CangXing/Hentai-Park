@@ -635,14 +635,25 @@ impl Player {
                 .set_value(if total > 0 { elapsed as f64 } else { 0. });
             elapsed
         };
-        let mut time = format!("{}:{:02}", elapsed / 60, elapsed % 60);
-        if total > 0 {
-            time.push_str(&format!(" / {}:{:02}", total / 60, total % 60));
-        }
+        let time = if total > 0 {
+            format!("{} / {}", playback_time(elapsed), playback_time(total))
+        } else {
+            playback_time(elapsed)
+        };
+        self.seek.update_property(&[gtk::accessible::Property::ValueText(&time)]);
         self.clock.set_text(&time);
         if seconds > 0 && seconds % 5 == 0 {
             self.save();
         }
+    }
+}
+
+fn playback_time(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    if minutes >= 60 {
+        format!("{}:{:02}:{:02}", minutes / 60, minutes % 60, seconds % 60)
+    } else {
+        format!("{}:{:02}", minutes, seconds % 60)
     }
 }
 
@@ -843,6 +854,7 @@ pub(super) fn mount(
     toggle.set_sensitive(false);
     let seek = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 1.0);
     seek.set_draw_value(false);
+    seek.update_property(&[gtk::accessible::Property::Label(&app.tr("播放位置"))]);
     seek.set_direction(gtk::TextDirection::Ltr);
     seek.set_hexpand(true);
     let choice = gtk::DropDown::from_strings(&[]);

@@ -1322,7 +1322,7 @@ export class SourceHost {
 
   constructor(
     private readonly runnerPath: string,
-    private readonly appVersion = '0.19.1',
+    private readonly appVersion = '0.19.2',
     private readonly options: SourceHostOptions = {},
   ) {
     this.browserExecutor = options.browserExecutor;
@@ -1743,6 +1743,8 @@ export class SourceHost {
             url,
             method: options.method ?? 'GET',
             headers,
+            // Browser video requests must start on the validated playback origin.
+            ...(!options.image && headers.origin ? { origin: headers.origin } : {}),
             responseType: 'base64',
             signal: options.signal,
             mode: 'browser',

@@ -1685,6 +1685,9 @@ fn render_detail(
         info.append(&text);
     }
     info.append(&dim_label(&string(&m, "name")));
+    if item["previewOnly"] == true || item["locked"] == true {
+        info.append(&dim_label(&shell.tr("公开预览，完整内容请到原站查看")));
+    }
     header.append(&info);
     page.body.append(&header);
     let actions = gtk::FlowBox::builder()
@@ -1747,6 +1750,25 @@ fn render_detail(
             management.append(&button(&shell.tr("迁移到其他站点"), move || {
                 migrate(s.clone(), target.clone(), work.clone())
             }));
+            // Re-evaluate the open detail on both a rule edit and its undo.
+            let host = Rc::downgrade(&shell);
+            let body = page.body.downgrade();
+            let (manifest, detail) = (m.clone(), item.clone());
+            let refresh: Rc<dyn Fn(bool)> = Rc::new(move |_| {
+                let (Some(host), Some(body)) = (host.upgrade(), body.upgrade()) else {
+                    return;
+                };
+                if let Some(current) = host.current_page().filter(|p| p.body == body) {
+                    current.scope.cancel();
+                    prepare_detail(host, current, manifest.clone(), (*detail).clone(), false);
+                }
+            });
+            if shell.app.pref("blockedWorks").get(format!("{site}:{}", string(&item, "id"))).is_none() {
+                let (s, src, work, update) = (shell.clone(), site.clone(), item.clone(), refresh.clone());
+                management.append(&button(&shell.tr("屏蔽作品"), move || {
+                    s.block_work(src.clone(), &string(&work, "id"), string(&work, "title"), Some(update.clone()));
+                }));
+            }
             for author in rows(&item["authors"])
                 .iter()
                 .filter_map(Value::as_str)
@@ -1760,55 +1782,12 @@ fn render_detail(
                     string(&item, "id"),
                 );
                 let key = format!("{src}:{}", name.to_lowercase());
-                let uid = format!("{src}:{id}");
-                let toggle = gtk::Button::new();
-                let author_name = name.clone();
-                let update = s.clone();
-                let caption = move |blocked| {
-                    format!(
-                        "{} · {}",
-                        update.tr(if blocked {
-                            "取消屏蔽"
-                        } else {
-                            "屏蔽作者"
-                        }),
-                        author_name
-                    )
-                };
-                toggle.set_label(&caption(!s.app.pref("blockedAuthors")[&key].is_null()));
-                let scope = page.scope.clone();
+                let blocked = !s.app.pref("blockedAuthors")[&key].is_null();
+                let label = s.tr(if blocked { "取消屏蔽" } else { "屏蔽作者" });
+                let toggle = gtk::Button::with_label(&format!("{label} · {name}"));
+                let update = refresh.clone();
                 toggle.connect_clicked(move |b| {
-                    let mut map = s.app.pref("blockedAuthors");
-                    if !map.is_object() {
-                        map = json!({})
-                    }
-                    let add = map[&key].is_null();
-                    if add {
-                        map[&key] = json!({"name":name,"works":[uid]})
-                    } else {
-                        map.as_object_mut().unwrap().remove(&key);
-                    }
-                    let (store, s, b, text) =
-                        (s.app.store.clone(), s.clone(), b.clone(), caption(add));
-                    let update = json!({"blockedAuthors":map}).to_string();
-                    b.set_sensitive(false);
-                    scope.run(
-                        move |_| {
-                            store
-                                .save_block_rules(update)
-                                .map_err(|_| "操作失败，请重试")
-                        },
-                        move |res| {
-                            b.set_sensitive(true);
-                            if res.is_ok() {
-                                s.app
-                                    .apply_preferences(vec![("blockedAuthors".into(), map)]);
-                                b.set_label(&text)
-                            } else {
-                                s.toast(&s.tr("操作失败，请重试"))
-                            }
-                        },
-                    );
+                    s.toggle_author_block(src.clone(), name.clone(), &id, b, update.clone());
                 });
                 management.append(&toggle);
             }
@@ -1857,19 +1836,21 @@ fn render_detail(
                 open_site(s.clone(), p.clone(), source.clone(), url.clone())
             });
             chip.add_css_class("park-action-tag");
-            authors.insert(&chip, -1);
+            wrap_chip(&chip);
+            append_chip(&authors, &chip);
         } else {
             let action = if rows(&item["authors"]).len() == 1 {
                 link.clone()
             } else {
                 Value::Null
             };
-            let chip = column(0);
+            let chip = row(0);
             term(&chip, shell.clone(), m.clone(), author, action);
             if let Some(button) = chip.first_child() {
                 button.add_css_class("park-action-tag");
+                wrap_chip(&button);
             }
-            authors.insert(&chip, -1);
+            append_chip(&authors, &chip);
         }
     }
     if authors.first_child().is_some() {
@@ -1922,7 +1903,7 @@ fn render_detail(
             if let Some(count) = tag["count"].as_u64() {
                 text.push_str(&format!("  {count}"));
             }
-            let chip = column(0);
+            let chip = row(0);
             term(&chip, shell.clone(), m.clone(), name, tag.clone());
             if let Some(button) = chip
                 .first_child()
@@ -1930,6 +1911,7 @@ fn render_detail(
             {
                 button.set_label(&text);
                 button.add_css_class("park-action-tag");
+                wrap_chip(&button);
                 button.set_tooltip_text(Some(name));
                 let subscription = (m["capabilities"]["subscriptionUpdates"] == true
                     && rows(&m["updateSubscriptions"]["dimensions"])
@@ -1950,8 +1932,12 @@ fn render_detail(
                         translate_visible(&shell, &label);
                     }
                 }
+                let more = gtk::Button::from_icon_name("view-more-symbolic");
+                more.set_tooltip_text(Some(&format!("{} · {name}", shell.tr("更多"))));
+                more.add_css_class("flat");
+                chip.append(&more);
                 tag_menu(
-                    &button,
+                    &button, &more,
                     shell.clone(),
                     &page.scope,
                     name,
@@ -1967,12 +1953,11 @@ fn render_detail(
                 }
             }
             if let Some(term) = tag["searchTerm"].as_str().filter(|v| !v.is_empty()) {
-                let choice = gtk::ToggleButton::with_label(&text);
-                choice.add_css_class("park-action-tag");
+                let choice = choice_button(&text);
                 candidates.push((term.to_owned(), tag["filters"].clone(), choice.clone()));
                 chip.append(&choice);
             }
-            flow.insert(&chip, -1);
+            append_chip(&flow, &chip);
         }
         if nested && flow.first_child().is_some() {
             let title = group["label"]
@@ -2233,6 +2218,7 @@ fn detail_flow() -> gtk::FlowBox {
 
 fn tag_menu(
     target: &gtk::Button,
+    more: &gtk::Button,
     shell: Rc<Shell>,
     scope: &Scope,
     name: &str,
@@ -2243,11 +2229,16 @@ fn tag_menu(
     let (name, ns, scope) = (name.to_owned(), ns.to_owned(), scope.clone());
     let gesture = gtk::GestureClick::new();
     gesture.set_button(3);
-    gesture.connect_pressed(move |g, _, _, _| {
-        let Some(widget) = g.widget() else { return };
+    let show = Rc::new(move |widget: gtk::Widget| {
         let pop = gtk::Popover::new();
         pop.set_parent(&widget);
-        pop.connect_closed(|p| p.unparent());
+        let trigger = widget.downgrade();
+        pop.connect_closed(move |p| {
+            p.unparent();
+            if let Some(trigger) = trigger.upgrade().filter(|w| w.is_mapped()) {
+                trigger.grab_focus();
+            }
+        });
         let menu = column(4);
         let (value, weak) = (name.clone(), pop.downgrade());
         menu.append(&button(&shell.tr("复制"), move || {
@@ -2304,7 +2295,11 @@ fn tag_menu(
                             )
                             .map_err(source_error)
                     },
-                    move |result| s.toast(&s.tr(result.err().unwrap_or("已添加更新订阅"))),
+                    move |result| s.toast(&s.tr(match result {
+                        Ok(true) => "已添加更新订阅",
+                        Ok(false) => "该订阅目标已存在",
+                        Err(key) => key,
+                    })),
                 );
             }));
         }
@@ -2340,7 +2335,35 @@ fn tag_menu(
         pop.set_child(Some(&menu));
         pop.popup();
     });
+    let popup = show.clone();
+    gesture.connect_pressed(move |g, _, _, _| {
+        if let Some(widget) = g.widget() { popup(widget); }
+    });
     target.add_controller(gesture);
+    for trigger in [target, more] {
+        let keys = gtk::EventControllerKey::new();
+        let popup = show.clone();
+        keys.connect_key_pressed(move |controller, key, _, modifiers| {
+            use gtk::gdk::{Key, ModifierType};
+            if key == Key::Menu || (key == Key::F10 && modifiers.contains(ModifierType::SHIFT_MASK)) {
+                if let Some(widget) = controller.widget() { popup(widget); }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        trigger.add_controller(keys);
+    }
+    let hold = gtk::GestureLongPress::new();
+    hold.set_touch_only(true);
+    let popup = show.clone();
+    hold.connect_pressed(move |gesture, _, _| {
+        if let Some(widget) = gesture.widget() {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            popup(widget);
+        }
+    });
+    target.add_controller(hold);
+    more.connect_clicked(move |b| show(b.clone().upcast()));
 }
 
 fn tag_selection(

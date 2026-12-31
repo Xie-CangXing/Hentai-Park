@@ -634,7 +634,7 @@ fn repository_list(
     bar.append(&count);
     bar.append(&install);
     let action = only.clone();
-    site_filters(&shell, out, rows(entries), move |found, active| {
+    site_filters(&page, &shell, out, rows(entries), move |found, active| {
         action.set_visible(active);
         action.set_sensitive(found.iter().any(|&i| choices[i].new.get()));
         let indices: HashSet<_> = found.into_iter().collect();

@@ -17,6 +17,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -54,6 +57,7 @@ internal fun HomeBar(
     showBlocked: Boolean,
     onToggleBlocked: () -> Unit,
     onTavern: () -> Unit,
+    onManageSites: () -> Unit,
     tabs: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -107,7 +111,7 @@ internal fun HomeBar(
             if (showShortcuts) IconButton(onClick = onRankings) {
                 Icon(
                     painterResource(R.drawable.ranking_action),
-                    contentDescription = prefs.tr("排行"),
+                    contentDescription = prefs.tr("排行榜"),
                     modifier = Modifier.size(20.dp),
                     tint = colors.onSurfaceVariant,
                 )
@@ -115,7 +119,7 @@ internal fun HomeBar(
             if (showShortcuts) IconButton(onClick = onReverseSearch) {
                 Icon(
                     painterResource(R.drawable.image_search_action),
-                    contentDescription = prefs.tr("搜图"),
+                    contentDescription = prefs.tr("图片反搜"),
                     modifier = Modifier.size(20.dp),
                     tint = colors.onSurfaceVariant,
                 )
@@ -143,12 +147,12 @@ internal fun HomeBar(
                 ) {
                     if (!showShortcuts) {
                         DropdownMenuItem(
-                            text = { Text(prefs.tr("排行")) },
+                            text = { Text(prefs.tr("排行榜")) },
                             leadingIcon = { Icon(painterResource(R.drawable.ranking_action), null) },
                             onClick = { menuExpanded = false; onRankings() },
                         )
                         DropdownMenuItem(
-                            text = { Text(prefs.tr("搜图")) },
+                            text = { Text(prefs.tr("图片反搜")) },
                             leadingIcon = { Icon(painterResource(R.drawable.image_search_action), null) },
                             onClick = { menuExpanded = false; onReverseSearch() },
                         )
@@ -189,6 +193,11 @@ internal fun HomeBar(
                             )
                         },
                         onClick = { menuExpanded = false; onToggleBlocked() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(prefs.tr("站点管理")) },
+                        leadingIcon = { Icon(painterResource(R.drawable.grid_action), null) },
+                        onClick = { menuExpanded = false; onManageSites() },
                     )
                     DropdownMenuItem(
                         text = { Text(prefs.tr("酒馆")) },
@@ -260,9 +269,24 @@ private fun DomainTabs(
             row.scrollToItem(index)
         }
     }
+    val surface = MaterialTheme.colorScheme.surface
     LazyRow(
         state = row,
-        modifier = modifier.selectableGroup().padding(end = if (current.isEmpty()) ParkGap.s else 0.dp),
+        modifier = modifier.selectableGroup().padding(end = if (current.isEmpty()) ParkGap.s else 0.dp)
+            .drawWithContent {
+                drawContent()
+                if (row.canScrollForward) {
+                    val fade = 16.dp.toPx().coerceAtMost(size.width)
+                    val ltr = layoutDirection == LayoutDirection.Ltr
+                    val start = if (ltr) size.width - fade else 0f
+                    val colors = listOf(surface.copy(alpha = 0f), surface)
+                    drawRect(
+                        Brush.horizontalGradient(if (ltr) colors else colors.reversed(), start, start + fade),
+                        topLeft = androidx.compose.ui.geometry.Offset(start, 0f),
+                        size = androidx.compose.ui.geometry.Size(fade, size.height),
+                    )
+                }
+            },
         horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {

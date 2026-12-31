@@ -18,17 +18,26 @@ extension ProgressSession {
         }
     }
 
-    public func blockHistoryWork(_ work: LibraryWork, author: String? = nil) async throws {
-        try await run { store, _ in try store.blockLibraryItem(source: work.source, work: work.workId, title: work.title, author: author) }
-        await MainActor.run { NotificationCenter.default.post(name: .parkHistoryChanged, object: nil) }
+    public func blockHistoryWork(_ work: LibraryWork, author: String? = nil) async throws -> LibraryBlockUndo? {
+        try await blockSiteWork(source: work.source, workId: work.workId, title: work.title, author: author)
     }
 
-    public func blockSiteWork(source: String, workId: String, title: String, author: String? = nil) async throws {
-        try await run { store, _ in try store.blockLibraryItem(source: source, work: workId, title: title, author: author) }
-        await MainActor.run {
-            NotificationCenter.default.post(name: .parkHistoryChanged, object: nil)
-            NotificationCenter.default.post(name: .parkHomeSiteVisibilityChanged, object: nil)
+    public func blockSiteWork(source: String, workId: String, title: String, author: String? = nil) async throws -> LibraryBlockUndo? {
+        let undo = try await run { store, _ in
+            try AppleContentRules.write {
+                try store.blockLibraryItemWithUndo(source: source, work: workId, title: title, author: author)
+            }
         }
+        if let undo { await Self.blockRulesChanged(id: undo.ruleId(), author: undo.isAuthor()) }
+        return undo
+    }
+
+    public func undoLibraryBlock(_ undo: LibraryBlockUndo) async throws -> Bool {
+        let restored = try await run { store, _ in
+            try AppleContentRules.write { try store.undoLibraryBlock(undo: undo) }
+        }
+        if restored { await Self.blockRulesChanged(id: undo.ruleId(), author: undo.isAuthor()) }
+        return restored
     }
 
     public func workCardHistoryByWork() async throws -> [LibraryWorkID: WorkCardHistory] {

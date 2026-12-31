@@ -47,10 +47,10 @@ internal fun InlineLoading() {
 }
 
 @Composable
-internal fun RowScope.ParkBarTitle(title: String, modifier: Modifier = Modifier) {
+internal fun RowScope.ParkBarTitle(title: String, modifier: Modifier = Modifier, maxLines: Int = 1) {
     Text(title, modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.SemiBold,
-        maxLines = 1, overflow = TextOverflow.Ellipsis)
+        maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

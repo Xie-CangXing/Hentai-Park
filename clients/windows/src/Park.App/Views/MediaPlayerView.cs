@@ -243,22 +243,68 @@ internal static class MediaPlayerView
             else audio.Player.IsMuted = !audio.Player.IsMuted;
         }
         var playButton = MediaIconButton("\uE768", L.Tr("播放"), TogglePlayback);
-        var muteButton = MediaIconButton("\uE767", L.Tr("静音"), ToggleMute);
         var fullButton = MediaIconButton("\uE740", L.Tr("全屏"), () => NativeWindowHelper.ToggleFullScreen(hostWindow));
+        var labelFullScreen = ReaderSurface.BindFullScreenButton(hostWindow, fullButton);
         if (isAudio) fullButton.Visibility = Visibility.Collapsed;
         if (!isAudio) leading.Children.Add(playButton);
+
+        // Keep the same focusable button across window changes. In compact layouts
+        // it opens a single panel containing the mute command and a percentage slider.
+        var compactVolumeLayout = false;
+        var muteButton = MediaIconButton("\uE767", L.Tr("静音"), () => { if (!compactVolumeLayout) ToggleMute(); });
         leading.Children.Add(muteButton);
-        var volumeSlider = new Slider { Minimum = 0, Maximum = 1, StepFrequency = .05, Width = 110, Value = audio.Player.Volume, VerticalAlignment = VerticalAlignment.Center };
         var syncingVolume = false;
-        NameControl(volumeSlider, L.Tr("音量"));
-        volumeSlider.FlowDirection = FlowDirection.LeftToRight;
-        volumeSlider.ValueChanged += (_, e) =>
+        Slider VolumeSlider(double width)
         {
-            if (syncingVolume) return;
-            audio.Player.IsMuted = false;
-            audio.Player.Volume = e.NewValue;
-        };
+            var slider = new Slider
+            {
+                Minimum = 0, Maximum = 100, StepFrequency = 5, SmallChange = 5, LargeChange = 10,
+                MinWidth = 0, Width = width, VerticalAlignment = VerticalAlignment.Center,
+                FlowDirection = FlowDirection.LeftToRight,
+            };
+            NameControl(slider, L.Tr("音量"));
+            slider.ValueChanged += (_, args) =>
+            {
+                if (syncingVolume) return;
+                audio.Player.IsMuted = false;
+                audio.Player.Volume = args.NewValue / 100;
+            };
+            return slider;
+        }
+        var volumeSlider = VolumeSlider(110);
         leading.Children.Add(volumeSlider);
+        var compactVolume = VolumeSlider(164);
+        var compactMute = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
+        compactMute.Click += (_, _) => ToggleMute();
+        var volumeFlyout = new Flyout
+        {
+            Content = new StackPanel { Spacing = 8, Children = { compactVolume, compactMute } },
+        };
+        var choosingVolume = false;
+        volumeFlyout.Opening += (_, _) => choosingVolume = true;
+        volumeFlyout.Closed += (_, _) =>
+        {
+            choosingVolume = false;
+            ShowControls();
+        };
+        (int Percent, bool Muted, bool Compact)? lastVolume = null;
+        void SyncVolume()
+        {
+            var muted = audio.Player.IsMuted || audio.Player.Volume == 0;
+            var percent = muted ? 0 : (int)Math.Round(audio.Player.Volume * 100);
+            if (lastVolume == (percent, muted, compactVolumeLayout)) return;
+            lastVolume = (percent, muted, compactVolumeLayout);
+            syncingVolume = true;
+            compactVolume.Value = volumeSlider.Value = percent;
+            syncingVolume = false;
+            var label = L.Tr("音量 {percent}%", new Dictionary<string, object?> { ["percent"] = percent });
+            var command = L.Tr(muted ? "取消静音" : "静音");
+            compactVolume.Header = label;
+            compactMute.Content = command;
+            ((FontIcon)muteButton.Content).Glyph = muted ? "\uE74F" : "\uE767";
+            NameControl(muteButton, compactVolumeLayout ? label : command);
+        }
+        SyncVolume();
         var skipButtons = new List<Button>(2);
         if (isAudio)
         {
@@ -316,11 +362,36 @@ internal static class MediaPlayerView
             speed.Flyout = rates;
             secondary.Children.Add(speed);
         }
+        actionRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        actionRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        playerSurface.SizeChanged += (_, e) =>
+        {
+            var inset = e.NewSize.Width < 300 ? 6 : 16;
+            overlay.Padding = new Thickness(inset, 0, inset, 12);
+        };
         actionRow.SizeChanged += (_, e) =>
         {
-            var available = isAudio ? (e.NewSize.Width - 148) / 2 - 44 : e.NewSize.Width - 280;
-            volumeSlider.Visibility = available < 56 ? Visibility.Collapsed : Visibility.Visible;
+            // Allow space for transport (140) and both gaps (8) in audio mode,
+            // or play, mute, rate and the three view commands in video mode.
+            var width = e.NewSize.Width;
+            var available = isAudio ? (width - 148) / 2 - 44 : width - 280;
+            var compact = available < 56;
+            compactVolumeLayout = compact;
+            if (!compact && choosingVolume) volumeFlyout.Hide();
+            muteButton.Flyout = compact ? volumeFlyout : null;
+            if (compact && volumeSlider.FocusState == FocusState.Keyboard) muteButton.Focus(FocusState.Keyboard);
+            volumeSlider.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             volumeSlider.Width = Math.Clamp(available, 56, 110);
+            var stack = width < (isAudio ? 252 : 264);
+            Grid.SetRow(leading, stack && isAudio ? 1 : 0);
+            Grid.SetColumnSpan(leading, stack && !isAudio ? 3 : 1);
+            Grid.SetColumn(transport, stack ? 0 : 1);
+            Grid.SetColumnSpan(transport, stack ? 3 : 1);
+            transport.HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetRow(secondary, stack ? 1 : 0);
+            Grid.SetColumn(secondary, stack && !isAudio ? 0 : 2);
+            Grid.SetColumnSpan(secondary, stack && !isAudio ? 3 : 1);
+            SyncVolume();
         };
         overlay.Children.Add(actionRow);
         playerSurface.Children.Add(overlay);
@@ -370,15 +441,13 @@ internal static class MediaPlayerView
             if (!isAudio && e.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse && OnPicture(e.OriginalSource))
                 pictureClick.Start();
         };
-        bool? wasPlaying = null, wasMuted = null, wasFull = null;
+        bool? wasPlaying = null;
         var playbackUiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         playbackUiTimer.Tick += (_, _) =>
         {
             if (!playerSurface.IsLoaded || playerElement.MediaPlayer == null) return;
             var session = audio.Player.PlaybackSession;
             var playing = session.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing;
-            var muted = audio.Player.IsMuted || audio.Player.Volume == 0;
-            var full = hostWindow.AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
             if (playing) SavePosition(periodic: true);
             else if (wasPlaying == true && session.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused) SavePosition();
             if (playing != wasPlaying)
@@ -387,18 +456,6 @@ internal static class MediaPlayerView
                 ((FontIcon)playButton.Content).Glyph = playing ? "\uE769" : "\uE768";
                 NameControl(playButton, L.Tr(playing ? "暂停" : "播放"));
                 ShowControls();
-            }
-            if (muted != wasMuted)
-            {
-                wasMuted = muted;
-                ((FontIcon)muteButton.Content).Glyph = muted ? "\uE74F" : "\uE767";
-                NameControl(muteButton, L.Tr(muted ? "取消静音" : "静音"));
-            }
-            if (full != wasFull)
-            {
-                wasFull = full;
-                ((FontIcon)fullButton.Content).Glyph = full ? "\uE73F" : "\uE740";
-                NameControl(fullButton, L.Tr(full ? "退出全屏" : "全屏"));
             }
             if (!isLive)
             {
@@ -416,10 +473,8 @@ internal static class MediaPlayerView
                 var elapsed = PlaybackClock.FormatTime(seekSlider.Previewing ? seekSlider.Value : session.Position.TotalSeconds);
                 timeLabel.Text = total > 0 ? $"{elapsed} / {PlaybackClock.FormatTime(total)}" : elapsed;
             }
-            syncingVolume = true;
-            volumeSlider.Value = muted ? 0 : audio.Player.Volume;
-            syncingVolume = false;
-            if (!isAudio && playing && !choosingRate && !pointerOverControls && !seekSlider.Previewing &&
+            SyncVolume();
+            if (!isAudio && playing && !choosingRate && !choosingVolume && !pointerOverControls && !seekSlider.Previewing &&
                 Environment.TickCount64 - lastInput > 2800 &&
                 FocusManager.GetFocusedElement(rootGrid.XamlRoot) is not Control { FocusState: FocusState.Keyboard })
                 playerScrim.Visibility = overlay.Visibility = Visibility.Collapsed;
@@ -580,6 +635,11 @@ internal static class MediaPlayerView
         rootGrid.Unloaded += (_, _) => hostWindow.AppWindow.Changed -= OnWindowChanged;
         rootGrid.RefreshLabels = () =>
         {
+            lastVolume = null;
+            SyncVolume();
+            labelFullScreen();
+            NameControl(volumeSlider, L.Tr("音量"));
+            NameControl(compactVolume, L.Tr("音量"));
             ParkKit.SetTonalButtonLabel(cleanBtn, L.Tr(clean ? "带信息" : "仅视频"));
             NameControl(pipBtn, L.Tr("置顶画中画"));
             NameControl(theaterBtn, L.Tr("剧场宽屏"));
@@ -604,6 +664,11 @@ internal static class MediaPlayerView
             pictureClick.Stop();
             ShowControls();
             bool first = !e.KeyStatus.WasKeyDown;
+            if (!isAudio && ReaderSurface.HandleFullScreen(hostWindow, e.Key, !first))
+            {
+                e.Handled = true;
+                return;
+            }
             switch (e.Key)
             {
                 case VirtualKey.Left or VirtualKey.Right:
@@ -627,9 +692,6 @@ internal static class MediaPlayerView
                     if (first) { theater = !theater; ArrangeEpisodes(); }
                     break;
                 case VirtualKey.F when !isAudio:
-                    if (first) NativeWindowHelper.ToggleFullScreen(hostWindow);
-                    break;
-                case VirtualKey.Escape when hostWindow.AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen:
                     if (first) NativeWindowHelper.ToggleFullScreen(hostWindow);
                     break;
                 default: return;

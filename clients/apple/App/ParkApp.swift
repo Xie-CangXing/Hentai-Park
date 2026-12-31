@@ -9,7 +9,7 @@ import UIKit
 import AppKit
 #endif
 
-private struct PrivacyObscuredKey: EnvironmentKey { static let defaultValue = false }
+private struct PrivacyMessageKey: EnvironmentKey { static let defaultValue: String? = nil }
 private struct CoverBlurKey: EnvironmentKey { static let defaultValue = false }
 private struct DataSavingModeKey: EnvironmentKey { static let defaultValue = DataSavingMode.off }
 private struct SearchSuggestionsKey: EnvironmentKey { static let defaultValue = false }
@@ -35,10 +35,11 @@ extension EnvironmentValues {
         get { self[CoverBlurKey.self] }
         set { self[CoverBlurKey.self] = newValue }
     }
-    var privacyObscured: Bool {
-        get { self[PrivacyObscuredKey.self] }
-        set { self[PrivacyObscuredKey.self] = newValue }
+    fileprivate var privacyMessage: String? {
+        get { self[PrivacyMessageKey.self] }
+        set { self[PrivacyMessageKey.self] = newValue }
     }
+    var privacyObscured: Bool { privacyMessage != nil }
 }
 
 @main
@@ -136,6 +137,7 @@ struct ParkApp: App {
     @Published private var protection = LibraryLockState()
     var locked: Bool { protection.locked }
     @Published private(set) var failed = false
+    @Published private(set) var failureKey = "保存失败，请重试"
     @Published private(set) var busy = false
     private var authentication: LAContext?
     private var copy = try? CopyCatalog(locale: Locale.preferredLanguages.first ?? "en", pluginJson: nil)
@@ -155,6 +157,7 @@ struct ParkApp: App {
         guard !busy, privacy == nil || confirmAge || afterRestore else { return }
         busy = true
         failed = false
+        failureKey = "保存失败，请重试"
         defer { busy = false }
         do {
             let session = try await ProgressSession.openApplicationLibrary()
@@ -198,6 +201,7 @@ struct ParkApp: App {
         guard privacy?.adultConfirmed == true, !locked, !busy else { return }
         busy = true
         failed = false
+        failureKey = "保存失败，请重试"
         defer { busy = false }
         do {
             let session = try await ProgressSession.openApplicationLibrary()
@@ -213,10 +217,13 @@ struct ParkApp: App {
         guard !busy else { return }
         busy = true
         failed = false
+        failureKey = "保存失败，请重试"
         defer { busy = false }
         do {
             if name == "appLock", enabled, privacy?.appLock != true {
+                failureKey = "无法验证身份，请检查设备解锁设置。"
                 guard try await authenticateOwner(reason: "验证身份以开启应用锁") else { failed = true; return }
+                failureKey = "保存失败，请重试"
             }
             let session = try await ProgressSession.openApplicationLibrary()
             do {
@@ -233,6 +240,7 @@ struct ParkApp: App {
         guard !busy else { return }
         busy = true
         failed = false
+        failureKey = "保存失败，请重试"
         defer { busy = false }
         do {
             let session = try await ProgressSession.openApplicationLibrary()
@@ -253,6 +261,7 @@ struct ParkApp: App {
         guard !busy else { return }
         busy = true
         failed = false
+        failureKey = "保存失败，请重试"
         defer { busy = false }
         do {
             let session = try await ProgressSession.openApplicationLibrary()
@@ -265,12 +274,26 @@ struct ParkApp: App {
     }
     private func authenticateOwner(reason: String) async throws -> Bool {
         let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        var reasonUnavailable: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &reasonUnavailable) else {
+            if reasonUnavailable?.code == LAError.Code.passcodeNotSet.rawValue {
+                failureKey = "请先在系统设置中启用设备密码。"
+            }
+            return false
+        }
         authentication = context
         defer { if authentication === context { authentication = nil } }
-        let accepted = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: tr(reason))
-        guard authentication === context, !Task.isCancelled else { throw LAError(.appCancel) }
-        return accepted
+        do {
+            let accepted = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: tr(reason))
+            guard authentication === context, !Task.isCancelled else { throw LAError(.appCancel) }
+            return accepted
+        } catch {
+            guard authentication === context, !Task.isCancelled else { throw LAError(.appCancel) }
+            if let failure = error as? LAError, failure.code == .passcodeNotSet {
+                failureKey = "请先在系统设置中启用设备密码。"
+            }
+            throw error
+        }
     }
 
     func unlockWhenActive() async {
@@ -280,6 +303,7 @@ struct ParkApp: App {
 
     func unlock() async {
         guard locked, !busy else { return }
+        failureKey = "无法验证身份，请检查设备解锁设置。"
         failed = false
         busy = true
         defer { busy = false }
@@ -290,6 +314,78 @@ struct ParkApp: App {
             return
         } catch { failed = true }
     }
+}
+
+private var screenPrivacyExplanation: String {
+    #if os(macOS)
+    return "窗口失去焦点时隐藏内容，无法阻止截屏。"
+    #else
+    return "离开应用或检测到录屏时隐藏内容，无法阻止截屏。"
+    #endif
+}
+
+private enum ScreenPrivacy {
+    static func message(inactive: Bool, captured: Bool, secureScreen: Bool?, appLock: Bool?) -> String? {
+        guard secureScreen == true || appLock == true else { return nil }
+        if captured { return "停止录屏或屏幕镜像后返回应用。" }
+        return inactive ? "切回此窗口即可显示内容。" : nil
+    }
+}
+
+private struct PrivacyPlaceholder: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "eye.slash").font(.title).accessibilityHidden(true)
+            Text(text).multilineTextAlignment(.center)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background)
+        .allowsHitTesting(false)
+    }
+}
+
+// Presentations have a separate view hierarchy. Apply the same per-window
+// message to their roots without dismissing a draft or resetting navigation.
+private struct PrivacyCover: ViewModifier {
+    @Environment(\.privacyMessage) private var message
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(message != nil)
+            .accessibilityHidden(message != nil)
+            .allowsHitTesting(message == nil)
+            .opacity(message == nil ? 1 : 0)
+            .overlay {
+                if let message { PrivacyPlaceholder(text: message) }
+            }
+    }
+}
+
+extension View {
+    func parkSheet<Panel: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+                                @ViewBuilder content: @escaping () -> Panel) -> some View {
+        sheet(isPresented: isPresented, onDismiss: onDismiss) { content().modifier(PrivacyCover()) }
+    }
+
+    func parkSheet<Item: Identifiable, Panel: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
+                                                   @ViewBuilder content: @escaping (Item) -> Panel) -> some View {
+        sheet(item: item, onDismiss: onDismiss) { item in content(item).modifier(PrivacyCover()) }
+    }
+
+    #if os(iOS)
+    func parkFullScreenCover<Panel: View>(isPresented: Binding<Bool>,
+                                          @ViewBuilder content: @escaping () -> Panel) -> some View {
+        fullScreenCover(isPresented: isPresented) { content().modifier(PrivacyCover()) }
+    }
+
+    func parkFullScreenCover<Item: Identifiable, Panel: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
+                                                             @ViewBuilder content: @escaping (Item) -> Panel) -> some View {
+        fullScreenCover(item: item, onDismiss: onDismiss) { item in content(item).modifier(PrivacyCover()) }
+    }
+    #endif
 }
 
 @MainActor private struct BrowserProgressBanner: View {
@@ -334,33 +430,37 @@ struct ParkApp: App {
     var body: some View {
         Group {
             if let settings = access.privacy {
+                let message = ScreenPrivacy.message(inactive: inactive, captured: captured,
+                                                    secureScreen: settings.secureScreen, appLock: settings.appLock)
+                    .map { access.tr($0) }
                 if settings.adultConfirmed != true {
                     AppleOnboardingPanel(access: access, confirmingAge: true)
                 } else if access.locked {
                     VStack {
                         Text(access.tr("HentaiPark 已锁定"))
+                        if access.failed { Text(access.tr(access.failureKey)) }
                         Button(access.tr(access.failed ? "重试" : "解锁")) { Task { await access.unlock() } }.disabled(access.busy)
                     }
                     .onAppear { tryAutomaticUnlock() }
                     .onChange(of: phase) { _ in tryAutomaticUnlock() }
                     .onChange(of: access.busy) { _ in tryAutomaticUnlock() }
                 } else if settings.onboarded != true {
-                    let obscured = (inactive || captured) && (settings.secureScreen == true || settings.appLock == true)
                     AppleOnboardingPanel(access: access)
-                        .opacity(obscured ? 0 : 1).accessibilityHidden(obscured).allowsHitTesting(!obscured)
+                        .modifier(PrivacyCover())
+                        .environment(\.privacyMessage, message)
                 } else {
-                    let hide = (inactive && (settings.secureScreen == true || settings.appLock == true))
-                        || (captured && (settings.secureScreen == true || settings.appLock == true))
                     LibraryWindow(access: access, group: $group, destination: $destination)
+                        .modifier(ParkToastHost(incognito: settings.incognito == true))
                         .overlay(alignment: .bottom) { BrowserProgressBanner(tr: access.tr) }
                         .environment(\.blurCovers, settings.blurCovers == true)
                         .environment(\.autoTranslateContent, settings.autoTranslateContent == true)
                         .environment(\.dataSavingMode, settings.savingMode)
                         .environment(\.onlineSearchSuggestions, settings.onlineSearchSuggestions == true && settings.incognito != true)
-                        .environment(\.privacyObscured,hide)
-                        .opacity(hide ? 0 : 1).accessibilityHidden(hide).allowsHitTesting(!hide)
+                        .modifier(PrivacyCover())
+                        .environment(\.privacyMessage, message)
                 }
             } else if access.failed {
+                Text(access.tr("无法读取文件，请重试"))
                 Button(access.tr("重试")) { Task { await access.load() } }
             } else { ParkPageLoading() }
         }
@@ -384,13 +484,75 @@ struct ParkApp: App {
 
 #if os(macOS)
 private struct LibraryWindowActions {
-    let navigate: (Int) -> Void
-    let search: () -> Void
-    let refresh: () -> Void
+    let navigate: ((Int) -> Void)?
+    let search: (() -> Void)?
+    let refresh: (() -> Void)?
     let goBack: (() -> Void)?
+    let searchPanel: Bool
+    let isCurrent: () -> Bool
+
+    // A sheet and its presenting window can both contribute focused values.
+    // Only the visible surface may handle commands.
+    static func resolve(window: Self?, page: LibraryPageActions?) -> Self? {
+        guard page?.obscured != true else { return nil }
+        guard let window else {
+            guard let page, page.searchPanel else { return nil }
+            return Self(navigate: nil, search: page.search, refresh: nil, goBack: page.goBack,
+                        searchPanel: true, isCurrent: { true })
+        }
+        guard window.isCurrent() else { return nil }
+        guard let page, page.searchPanel == window.searchPanel else { return window }
+        // A menu command can have been resolved before a modal transition.
+        let search = page.search.map { focus in
+            { if window.isCurrent() { focus() } }
+        }
+        return Self(navigate: window.navigate, search: search ?? window.search,
+                    refresh: window.refresh, goBack: { if window.isCurrent() { page.goBack() } },
+                    searchPanel: window.searchPanel, isCurrent: window.isCurrent)
+    }
 }
+
+private struct LibraryPageActions {
+    let searchPanel: Bool
+    let obscured: Bool
+    let search: (() -> Void)?
+    let goBack: () -> Void
+}
+
+private struct LibraryPageKey: FocusedValueKey { typealias Value = LibraryPageActions }
+private struct LibrarySearchPanelKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues {
+    var librarySearchPanel: Bool {
+        get { self[LibrarySearchPanelKey.self] }
+        set { self[LibrarySearchPanelKey.self] = newValue }
+    }
+}
+
+private struct LibraryPageCommands: ViewModifier {
+    @Environment(\.librarySearchPanel) private var inPanel
+    @Environment(\.privacyObscured) private var obscured
+    let search: (() -> Void)?
+    let back: () -> Void
+
+    func body(content: Content) -> some View {
+        // macOS 12 requires a nonoptional scene value. Resolve visibility before routing commands.
+        content.focusedSceneValue(\.libraryPageActions,
+            LibraryPageActions(searchPanel: inPanel, obscured: obscured, search: search, goBack: back))
+    }
+}
+
+extension View {
+    func libraryPageCommands(search: (() -> Void)? = nil, back: @escaping () -> Void) -> some View {
+        modifier(LibraryPageCommands(search: search, back: back))
+    }
+}
+
 private struct LibraryActionsKey: FocusedValueKey { typealias Value = LibraryWindowActions }
 private extension FocusedValues {
+    var libraryPageActions: LibraryPageActions? {
+        get { self[LibraryPageKey.self] }
+        set { self[LibraryPageKey.self] = newValue }
+    }
     var libraryActions: LibraryWindowActions? {
         get { self[LibraryActionsKey.self] }
         set { self[LibraryActionsKey.self] = newValue }
@@ -399,21 +561,23 @@ private extension FocusedValues {
 
 @MainActor private struct LibraryCommands: Commands {
     @ObservedObject var access: LibraryAccess
-    @FocusedValue(\.libraryActions) private var actions
+    @FocusedValue(\.libraryActions) private var window
+    @FocusedValue(\.libraryPageActions) private var page
+    private var actions: LibraryWindowActions? { LibraryWindowActions.resolve(window: window, page: page) }
     var body: some Commands {
         CommandMenu(access.tr("书库")) {
             ForEach(Array(librarySections.enumerated()), id: \.offset) { index, label in
-                Button(access.tr(label)) { actions?.navigate(index) }
+                Button(access.tr(label)) { actions?.navigate?(index) }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-                    .disabled(actions == nil || access.locked)
+                    .disabled(actions?.navigate == nil || access.locked)
             }
             Divider()
-            Button(access.tr("搜索")) { actions?.search() }
+            Button(access.tr("搜索")) { actions?.search?() }
                 .keyboardShortcut(KeyEquivalent("f"), modifiers: .command)
-                .disabled(actions == nil || access.locked)
-            Button(access.tr("刷新")) { actions?.refresh() }
+                .disabled(actions?.search == nil || access.locked)
+            Button(access.tr("刷新")) { actions?.refresh?() }
                 .keyboardShortcut(KeyEquivalent("r"), modifiers: .command)
-                .disabled(actions == nil || access.locked)
+                .disabled(actions?.refresh == nil || access.locked)
             Button(access.tr("返回")) { actions?.goBack?() }
                 .keyboardShortcut(KeyEquivalent("["), modifiers: .command)
                 .disabled(actions?.goBack == nil || access.locked)
@@ -477,9 +641,8 @@ private extension FocusedValues {
                 }
             }
         }
-        .opacity(obscured ? 0 : 1)
-        .allowsHitTesting(!obscured)
-        .accessibilityHidden(obscured)
+        .modifier(PrivacyCover())
+        .environment(\.privacyMessage, obscured ? access.tr("切回此窗口即可显示内容。") : nil)
         .background(DesktopWindowActivity(main: $mainWindow))
         .frame(minWidth: 680, minHeight: 480)
         .task {
@@ -581,15 +744,205 @@ private enum AppleSettingsSection: String, Hashable, CaseIterable, Identifiable 
 private enum LibraryDestination {
     case authorPlaylists, reverseImage
     case tavernHistory(String)
-    case sites, manageSites, localTavern, search, subscriptions, updates(Int64?), rankings, recordings, categories
+    case sites, manageSites, localTavern, subscriptions, updates(Int64?), rankings, recordings, categories
     case settings(AppleSettingsSection)
-    case site(InstalledSite)
-    case domainSearch(String)
+    case site(InstalledSite, LibraryDetailPath)
+    case search(String?, LibrarySearchDraft)
     case references(String, [InstalledSite])
-    case work(LibraryWork), chapter(ChapterKey)
+    case work(LibraryWork, LibraryDetailPath), chapter(ChapterKey)
+
+    // Replace the suspended path so a disappearing view cannot put identifiers
+    // from the old account back into the next visit.
+    @MainActor func afterAccountChange(_ source: String) -> Self {
+        switch self {
+        case .site(let site, let path) where site.key == source:
+            path.clear()
+            return .site(site, LibraryDetailPath())
+        case .search(let domain, let draft) where draft.visit?.site == source:
+            draft.forgetVisit()
+            let fresh = LibrarySearchDraft()
+            fresh.query = draft.query
+            fresh.domain = draft.domain
+            fresh.hidePreviews = draft.hidePreviews
+            return .search(domain, fresh)
+        default: return self
+        }
+    }
+}
+
+// Keep the first visible work, not its pixel offset. Grid and split-view
+// widths can change while another section is active.
+enum LibraryScrollArea: Hashable {
+    case discovery, favorites, downloads, profile, siteFavorites
+}
+
+private enum LibraryScrollAnchor: Equatable {
+    case work(LibraryWorkID)
+    case section(String)
+}
+
+private struct LibraryTopWork: PreferenceKey {
+    struct Marker: Equatable {
+        let id: LibraryScrollAnchor
+        let top: CGFloat
+    }
+    static var defaultValue: Marker? { nil }
+    static func reduce(value: inout Marker?, nextValue: () -> Marker?) {
+        if let next = nextValue(), next.top < (value?.top ?? .greatestFiniteMagnitude) { value = next }
+    }
+}
+
+struct LibraryRowMarker: View {
+    let area: LibraryScrollArea
+    private let id: LibraryScrollAnchor
+
+    init(area: LibraryScrollArea, id: LibraryWorkID) {
+        self.area = area
+        self.id = .work(id)
+    }
+    init(area: LibraryScrollArea, section: String) {
+        self.area = area
+        self.id = .section(section)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let frame = geometry.frame(in: .named(area))
+            Color.clear.preference(key: LibraryTopWork.self,
+                value: frame.maxY > 0 ? LibraryTopWork.Marker(id: id, top: frame.minY) : nil)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private final class LibraryScrollPositions {
+    private var ids: [LibraryScrollArea: LibraryScrollAnchor] = [:]
+    private var owners: [LibraryScrollArea: UUID] = [:]
+
+    var siteFavoriteID: String? {
+        guard case .section(let id)? = ids[.siteFavorites] else { return nil }
+        return id
+    }
+
+    func begin(_ area: LibraryScrollArea, owner: UUID, domains: [String]) -> LibraryScrollAnchor? {
+        owners[area] = owner
+        if area == .discovery, case .section(let id)? = ids[area], !domains.contains(id) {
+            ids[area] = nil
+        }
+        return ids[area]
+    }
+
+    func remember(_ marker: LibraryTopWork.Marker, in area: LibraryScrollArea, owner: UUID) {
+        guard owners[area] == owner else { return }
+        // A row below the header must not hide history or queue controls on return.
+        ids[area] = marker.top <= 24 ? marker.id : nil
+    }
+
+    func end(_ area: LibraryScrollArea, owner: UUID) {
+        if owners[area] == owner { owners[area] = nil }
+    }
+
+    func clear() {
+        ids.removeAll()
+        owners.removeAll()
+    }
+}
+
+// One window, one selected site. No returned works, account data or cursors
+// survive a remount. The folder is revalidated before its first page loads.
+@MainActor final class SiteShelfVisit: ObservableObject {
+    let id = UUID()
+    @Published private(set) var folder: String?
+    fileprivate let positions = LibraryScrollPositions()
+
+    func choose(_ id: String?) {
+        guard folder != id else { return }
+        positions.clear()
+        folder = id
+    }
+
+    var previousWork: String? { positions.siteFavoriteID }
+
+    func filterChanged() { positions.clear() }
+
+    func reconcile(_ available: [String]) {
+        if let folder, !available.contains(folder) { choose(nil) }
+    }
+}
+
+private struct AvailableHomeDomains: PreferenceKey {
+    static var defaultValue: [String] { [] }
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+private struct RestoreLibraryPosition: ViewModifier {
+    let area: LibraryScrollArea
+    let positions: LibraryScrollPositions
+    let enabled: Bool
+    @State private var owner = UUID()
+    @State private var domains: [String] = []
+
+    private var ready: Bool { enabled && (area != .discovery || !domains.isEmpty) }
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { reader in
+            content
+                .coordinateSpace(name: area)
+                .onPreferenceChange(AvailableHomeDomains.self) { values in
+                    if area == .discovery { domains = values }
+                }
+                .task(id: ready) {
+                    guard ready else { positions.end(area, owner: owner); return }
+                    // Discovery builds its groups only after the local site list arrives.
+                    switch positions.begin(area, owner: owner, domains: domains) {
+                    case .work(let id)?: reader.scrollTo(id, anchor: .top)
+                    case .section(let id)?: reader.scrollTo(id, anchor: .top)
+                    case nil: break
+                    }
+                }
+                .onPreferenceChange(LibraryTopWork.self) { marker in
+                    if ready, let marker { positions.remember(marker, in: area, owner: owner) }
+                }
+                .onDisappear { positions.end(area, owner: owner) }
+        }
+    }
+}
+
+extension View {
+    @MainActor func restoringSiteFavorites(_ visit: SiteShelfVisit, enabled: Bool) -> some View {
+        modifier(RestoreLibraryPosition(area: .siteFavorites, positions: visit.positions, enabled: enabled))
+    }
+}
+
+@MainActor private struct RecentChangeMenu: View {
+    @ObservedObject var center: ParkToastCenter
+    let session: ProgressSession
+    let tr: (String) -> String
+
+    var body: some View {
+        if !center.recent.isEmpty {
+            Menu {
+                ForEach(center.recent) { change in
+                    Button {
+                        center.undoRecent(change.id, session: session, tr: tr)
+                    } label: {
+                        let action = tr(change.command)
+                            .replacingOccurrences(of: "{title}", with: change.title)
+                        Text(action + " · " + change.work.source)
+                    }
+                }
+            } label: {
+                Label(tr(center.recentTitle), systemImage: "arrow.uturn.backward")
+            }
+        }
+    }
 }
 
 @MainActor private struct LibraryWindow: View {
+    @Environment(\.windowToasts) private var toasts
     @ObservedObject var access: LibraryAccess
     @EnvironmentObject private var downloads: DownloadQueue
     @StateObject private var model = LibraryModel()
@@ -598,6 +951,11 @@ private enum LibraryDestination {
     @StateObject private var downloadSelection = DownloadSelection()
     @Environment(\.colorScheme) private var scheme
     @State private var homeRefresh = 0
+    @State private var savedRoutes: [Int: LibraryDestination] = [:]
+    @State private var scrollPositions = LibraryScrollPositions()
+    @State private var savedAnchors: [Int: NovelReaderAnchor] = [:]
+    @State private var subscriptionParent: LibraryDestination?
+    @State private var searchPresented = false
     @State private var interactionSources = Set<String>()
     @StateObject private var siteDisplayOrder = SiteDisplayOrder()
     @Binding var group: Int
@@ -618,6 +976,7 @@ private enum LibraryDestination {
     @State private var historyReader: LibraryDestination?
     @State private var historyNovelAnchor: NovelReaderAnchor?
     @State private var showingComicExports = false
+    @Environment(\.privacyObscured) private var obscured
     private let labels = librarySections
     private let symbols = ["safari", "heart", "arrow.down.circle", "person.crop.circle"]
     @Environment(\.sizeCategory) private var textSize
@@ -627,11 +986,13 @@ private enum LibraryDestination {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject private var notices = SubscriptionNotifications.shared
     @Environment(\.windowSceneIdentifier) private var sceneIdentifier
-    @Environment(\.privacyObscured) private var obscured
-
     private func openNotification() {
         guard phase == .active, !obscured, let sceneIdentifier, notices.take(scene: sceneIdentifier) else { return }
-        group = 1
+        // Use the same section switch as the sidebar, even for a deep link.
+        // A repeated notification must not replace the route beneath it.
+        choose(1)
+        if case .subscriptions? = destination { return }
+        subscriptionParent = access.privacy?.incognito == false ? destination : nil
         destination = .subscriptions
     }
     #endif
@@ -722,14 +1083,27 @@ private enum LibraryDestination {
 
     #if os(macOS)
     private var windowActions: LibraryWindowActions {
-        LibraryWindowActions(
-            navigate: choose,
-            search: { destination = .search },
+        let inSearch = searchPresented
+        let isCurrent = {
+            !access.locked && !obscured && searchPresented == inSearch
+                && presentedHistory == nil && historyReader == nil
+                && !showServiceSettings && !showingComicExports && !importingComic
+        }
+        if inSearch {
+            return LibraryWindowActions(navigate: nil, search: nil, refresh: nil,
+                                        goBack: { if isCurrent() { searchPresented = false } },
+                                        searchPanel: true, isCurrent: isCurrent)
+        }
+        return LibraryWindowActions(
+            navigate: { if isCurrent() { choose($0) } },
+            search: model.session == nil ? nil : { if isCurrent(), model.session != nil { searchPresented = true } },
             refresh: {
+                guard isCurrent() else { return }
                 if group == 0 { homeRefresh += 1 }
                 else { retry += 1 }
             },
-            goBack: destination == nil ? nil : { leaveChapter() }
+            goBack: destination == nil ? nil : { if isCurrent() { leaveChapter() } },
+            searchPanel: false, isCurrent: isCurrent
         )
     }
     #endif
@@ -737,7 +1111,19 @@ private enum LibraryDestination {
     var body: some View {
         libraryLayout
         .environmentObject(siteDisplayOrder)
-        .sheet(item: $presentedHistory, onDismiss: restoreDomain) { scope in
+        #if os(macOS)
+        .parkSheet(isPresented: $searchPresented) {
+            if let session = model.session {
+                AggregateSearchPage(session: session, locale: access.locale, incognito: access.privacy?.incognito == true,
+                                    tr: access.tr, back: { searchPresented = false }, focusOnOpen: true)
+                    .environment(\.librarySearchPanel, true)
+                    .environmentObject(siteDisplayOrder)
+                    .modifier(ParkToastHost(incognito: access.privacy?.incognito == true))
+                    .frame(minWidth: 540, minHeight: 420)
+            }
+        }
+        #endif
+        .parkSheet(item: $presentedHistory, onDismiss: restoreDomain) { scope in
             if let session = model.session {
                 HistoryShelf(session: session, model: model, locale: access.locale, incognito: access.privacy?.incognito == true, tr: access.tr, scope: scope, resume: { work,chapter in
                     historyNovelAnchor=nil
@@ -745,25 +1131,51 @@ private enum LibraryDestination {
                 })
                 .parkSheetDetents(false)
                 #if os(iOS)
-                .fullScreenCover(isPresented:historyReaderPresented){detail(showBack:true,history:true)}
+                .parkFullScreenCover(isPresented:historyReaderPresented){detail(showBack:true,history:true)}
                 #else
-                .sheet(isPresented:historyReaderPresented){detail(showBack:true,history:true)}
+                .parkSheet(isPresented:historyReaderPresented){detail(showBack:true,history:true)}
                 #endif
             }
         }
-        .sheet(isPresented: $showServiceSettings) {
+        .parkSheet(isPresented: $showServiceSettings) {
             if let session = model.session {
                 TavernServicePage(session: session, library: InstalledSources.library, tr: access.tr)
                     .parkSheetDetents()
             }
         }
-        .sheet(isPresented: $showingComicExports) {
+        .parkSheet(isPresented: $showingComicExports) {
             if let session = model.session {
                 ComicExportShelf(jobs: downloads.exports, session: session, tr: access.tr)
                     .parkSheetDetents()
             }
         }
         .modifier(WindowLibraryRefresh(model: model, shelf: shelf, retry: retry))
+        .onReceive(NotificationCenter.default.publisher(for: .parkSiteAccountChanged)) { event in
+            guard let source = event.object as? String else { return }
+            shelfSource.accountChanged(source)
+            savedRoutes = savedRoutes.mapValues { $0.afterAccountChange(source) }
+            subscriptionParent = subscriptionParent?.afterAccountChange(source)
+        }
+        .onChange(of: access.privacy?.incognito) { _ in
+            switch destination {
+            case .search(let domain, _)?:
+                destination = .search(domain, LibrarySearchDraft())
+            case .site(let site, let path)?:
+                path.clear()
+                destination = .site(site, LibraryDetailPath())
+            case .work(_, let path)?: path.clear()
+            default: break
+            }
+            savedRoutes.removeAll()
+            savedAnchors.removeAll()
+            subscriptionParent = nil
+            scrollPositions.clear()
+            shelfSource.select(nil)
+            returnDomain = nil
+            domainSite = nil
+            shelf.finishSelection()
+            downloadSelection.finish()
+        }
         #if os(iOS)
         .onAppear { openNotification() }
         .onChange(of: notices.pending) { _ in openNotification() }
@@ -798,13 +1210,27 @@ private enum LibraryDestination {
 
     private func choose(_ index: Int) {
         if index != group {
-            returnDomain = nil
+            searchPresented = false
+            if access.privacy?.incognito == false {
+                savedRoutes[group] = destination
+                savedAnchors[group] = novelAnchor
+                if group == 0, let selectedDomain { returnDomain = selectedDomain }
+                destination = savedRoutes.removeValue(forKey: index)
+                novelAnchor = savedAnchors.removeValue(forKey: index)
+            } else {
+                // An inbound deep link can switch sections before onChange runs.
+                shelfSource.select(nil)
+                savedRoutes.removeAll()
+                savedAnchors.removeAll()
+                subscriptionParent = nil
+                destination = nil
+                novelAnchor = nil
+                returnDomain = nil
+                domainSite = nil
+            }
             selectedDomain = nil
-            domainSite = nil
-            shelf.finishSelection()
-            downloadSelection.finish()
-            destination = nil
             group = index
+            restoreDomain()
         }
     }
 
@@ -937,7 +1363,7 @@ private enum LibraryDestination {
                         .accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: 0)
-                Button { destination = .search } label: {
+                Button { destination = .search(nil, LibrarySearchDraft()) } label: {
                     Label(access.tr("搜索"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
                         .font(.body.weight(.medium))
                         .frame(minWidth: 44, minHeight: 44)
@@ -987,6 +1413,8 @@ private enum LibraryDestination {
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .background(LibraryRowMarker(area: .profile, section: title))
+        .id(title)
     }
 
     private func isSettingsSelected(_ section: AppleSettingsSection) -> Bool {
@@ -1050,7 +1478,7 @@ private enum LibraryDestination {
                         profileRow(icon: "bell", title: "订阅与通知", subtitle: access.privacy?.subscriptionNotifications == true ? "已启用" : "已关闭", selected: isSettingsSelected(.subscriptions)) {
                             destination = .settings(.subscriptions)
                         }
-                        profileRow(icon: "line.3.horizontal.decrease.circle", title: "内容过滤", subtitle: "屏蔽标签", selected: isSettingsSelected(.filter)) {
+                        profileRow(icon: "line.3.horizontal.decrease.circle", title: "内容过滤", subtitle: "管理屏蔽的作品、作者和标签", selected: isSettingsSelected(.filter)) {
                             destination = .settings(.filter)
                         }
                     }
@@ -1075,6 +1503,8 @@ private enum LibraryDestination {
                 #else
                 .listStyle(.inset)
                 #endif
+                .modifier(RestoreLibraryPosition(area: .profile, positions: scrollPositions,
+                    enabled: access.privacy?.incognito == false))
             }
             .parkPageSurface()
         } else if model.failed {
@@ -1105,14 +1535,16 @@ private enum LibraryDestination {
                         HomeSiteGroups(session: session, library: library, interests: access.privacy?.homeCategories ?? [],
                             locale: access.locale, incognito: access.privacy?.incognito == true, revision: homeRefresh, tr: access.tr,
                             selectedDomain: $selectedDomain, returnDomain: $returnDomain, domainSite: $domainSite,
-                            history: { presentedHistory = .domain($0) }, search: { destination = .domainSearch($0) },
+                            history: { presentedHistory = .domain($0) }, search: { destination = .search($0, LibrarySearchDraft()) },
                             references: { destination = .references($0, $1) },
-                            capabilities: { interactionSources = Set($0.filter(\.interaction).map(\.key)) }) { destination = .site($0) }
+                            capabilities: { interactionSources = Set($0.filter(\.interaction).map(\.key)) }) { destination = .site($0, LibraryDetailPath()) }
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
+            .modifier(RestoreLibraryPosition(area: .discovery, positions: scrollPositions,
+                enabled: access.privacy?.incognito == false))
             .modifier(HomeShelfViewport())
             .modifier(HomeRefresh(enabled: true, refresh: { homeRefresh += 1 }))
             .parkPageSurface()
@@ -1141,6 +1573,9 @@ private enum LibraryDestination {
                         Menu {
                             Button { destination = .subscriptions } label: { Label(access.tr("订阅更新"), systemImage: "bell") }
                             Button { destination = .categories } label: { Label(access.tr("管理分类"), systemImage: "folder") }
+                            if access.privacy?.incognito == false, let toasts, let session = model.session {
+                                RecentChangeMenu(center: toasts, session: session, tr: access.tr)
+                            }
                         } label: {
                             Image(systemName: "ellipsis")
                         }.buttonStyle(ParkGlassPillButtonStyle())
@@ -1204,6 +1639,8 @@ private enum LibraryDestination {
                                         .padding(.vertical, ParkGap.s)
                                 }
                             }
+                            .modifier(RestoreLibraryPosition(area: .favorites, positions: scrollPositions,
+                                enabled: access.privacy?.incognito == false && shelfSource.site == nil))
                             .parkPageSurface()
                             .opacity(shelfSource.site == nil ? 1 : 0)
                             .allowsHitTesting(shelfSource.site == nil)
@@ -1211,8 +1648,8 @@ private enum LibraryDestination {
                             if let site = shelfSource.site, let library = InstalledSources.library, let session = model.session {
                                 SiteFavoritesShelf(session: session, library: library, site: site, locale: access.locale,
                                     incognito: access.privacy?.incognito == true, tr: access.tr, options: shelf,
-                                    origin: shelfSource, width: proxy.size.width)
-                                    .id(site.key)
+                                    origin: shelfSource, visit: shelfSource.visit, width: proxy.size.width)
+                                    .id(shelfSource.visit.id)
                             }
                         }
                     }
@@ -1251,6 +1688,8 @@ private enum LibraryDestination {
                         .padding(.horizontal, ParkGap.page)
                         .padding(.vertical, ParkGap.s)
                     }
+                    .modifier(RestoreLibraryPosition(area: .downloads, positions: scrollPositions,
+                        enabled: access.privacy?.incognito == false))
                     .parkPageSurface()
                 } else {
                     List {
@@ -1275,6 +1714,8 @@ private enum LibraryDestination {
                             }
                         }
                     }
+                    .modifier(RestoreLibraryPosition(area: .downloads, positions: scrollPositions,
+                        enabled: access.privacy?.incognito == false))
                     .parkPageSurface()
                 }
             }
@@ -1290,8 +1731,8 @@ private enum LibraryDestination {
             let readable = work.pendingDeletion == nil && work.downloadStatus == 3 && ["comic","novel","video","bundle"].contains(work.media)
             let hasDetail = work.source != "local" && work.media != "bundle"
             let ids = work.chapters.map(\.id)
-            let coverAction = DownloadTileAction.resolve(grid: grid, cover: true, canShowDetail: hasDetail, canRead: readable, saved: work.historyChapter, chapters: ids)
-            let titleAction = DownloadTileAction.resolve(grid: grid, cover: false, canShowDetail: hasDetail, canRead: readable, saved: work.historyChapter, chapters: ids)
+            let coverAction = DownloadTileAction.resolve(cover: true, canShowDetail: hasDetail, canRead: readable, saved: work.historyChapter, chapters: ids)
+            let titleAction = DownloadTileAction.resolve(cover: false, canShowDetail: hasDetail, canRead: readable, saved: work.historyChapter, chapters: ids)
             VStack(alignment: .leading, spacing: 8) {
                 if downloadSelection.selecting {
                     Button {
@@ -1321,7 +1762,7 @@ private enum LibraryDestination {
                             .frame(width: grid ? nil : 52, height: grid ? 114 : 62)
                             .frame(maxWidth: grid ? .infinity : nil).contentShape(Rectangle())
                     }.buttonStyle(.borderless).disabled(coverAction == .unavailable)
-                        .accessibilityLabel(Text(access.tr(grid ? "继续阅读" : "作品详情") + " " + work.title))
+                        .accessibilityLabel(Text(access.tr(coverAction == .details ? "作品详情" : "继续阅读") + " " + work.title))
                         .accessibilityIdentifier("download-cover:" + work.source + ":" + work.workId)
                     let name = LibraryTitle(work: work, session: session, locale: access.locale).font(.subheadline.weight(.medium))
                         .multilineTextAlignment(.leading).lineLimit(textSize.isAccessibilityCategory ? nil : 3)
@@ -1339,6 +1780,7 @@ private enum LibraryDestination {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
              .accessibilityElement(children: .contain)
+             .background(LibraryRowMarker(area: .downloads, id: work.libraryID))
              .modifier(DownloadSelectionGesture(grid: grid, work: work, selection: downloadSelection, tr: access.tr))
              .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                  if !grid && !downloadSelection.selecting, let state = work.downloadStatus, state != 3,
@@ -1393,7 +1835,9 @@ private enum LibraryDestination {
         if let state = work.downloadStatus, state != 3, !work.invalidDownload, work.pendingDeletion == nil {
             let resume = state == 2 || state == 4
             HStack {
-                Text(access.tr(state == 4 ? "下载失败" : state == 2 ? "已暂停" : state == 1 ? "下载中" : "等待下载")).foregroundColor(.secondary)
+                DownloadTransferProgress(session: session, work: work, state: state,
+                    label: access.tr(state == 4 ? "下载失败" : state == 2 ? "已暂停" : state == 1 ? "下载中" : "等待下载"))
+                    .id(state)
                 Spacer()
                 Button(access.tr(resume ? (state == 4 ? "重试" : "继续") : "暂停")) {
                     Task { await downloads.toggle(work, resume: resume, fallback: session) }
@@ -1419,12 +1863,11 @@ private enum LibraryDestination {
             SubscriptionPage(session: session, locale: access.locale, incognito: access.privacy?.incognito == true, tr: access.tr, back: back)
         } else if case .rankings? = route.wrappedValue, let session = model.session {
             ChartPage(session: session, locale: access.locale, incognito: access.privacy?.incognito == true, tr: access.tr, back: back)
-        } else if case .domainSearch(let domain)? = route.wrappedValue, let session = model.session {
+        } else if case .search(let domain, let draft)? = route.wrappedValue, let session = model.session {
             AggregateSearchPage(session: session, locale: access.locale, incognito: access.privacy?.incognito == true,
-                                tr: access.tr, back: back, category: domain)
-        } else if case .search? = route.wrappedValue, let session = model.session {
-            AggregateSearchPage(session: session, locale: access.locale, incognito: access.privacy?.incognito == true,
-                                tr: access.tr, back: back)
+                                tr: access.tr, back: back, category: domain,
+                                libraryDraft: access.privacy?.incognito == false ? draft : nil)
+                .id(ObjectIdentifier(draft))
         } else if case .reverseImage? = route.wrappedValue, let session = model.session, let library = InstalledSources.library {
             ReverseImagePage(session: session, library: library, locale: access.locale,
                              incognito: access.privacy?.incognito == true, tr: access.tr, back: back)
@@ -1449,13 +1892,16 @@ private enum LibraryDestination {
             SourceDirectory(session:session, locale:access.locale, incognito:access.privacy?.incognito==true, tr:access.tr, close:back)
         } else if case .manageSites? = route.wrappedValue, let session = model.session, let library = InstalledSources.library {
             SiteOrderView(session: session, library: library, locale: access.locale, tr: access.tr, back: back)
-        } else if case .site(let site)? = route.wrappedValue, let session = model.session, let library = InstalledSources.library {
+        } else if case .site(let site, let path)? = route.wrappedValue, let session = model.session, let library = InstalledSources.library {
             SourceResults(session: session, library: library, site: site, locale: access.locale,
-                incognito: access.privacy?.incognito == true, tr: access.tr, close: back).id(site.id)
+                incognito: access.privacy?.incognito == true, tr: access.tr,
+                libraryPath: access.privacy?.incognito == false ? path : nil, close: back).id(ObjectIdentifier(path))
         } else if case .tavernHistory(let sessionID)? = route.wrappedValue,let session=model.session{
             TavernSessionsPage(session:session,incognito:access.privacy?.incognito==true,tr:access.tr,close:back,initialSessionID:sessionID).id(sessionID)
-        } else if case .work(let onlineWork)? = route.wrappedValue, let session = model.session {
-            StoredSiteDetails(session:session,source:onlineWork.source,workId:onlineWork.workId,title:onlineWork.title,locale:access.locale,incognito:access.privacy?.incognito==true,tr:access.tr,back:back).id(onlineWork)
+        } else if case .work(let onlineWork, let path)? = route.wrappedValue, let session = model.session {
+            StoredSiteDetails(session: session, source: onlineWork.source, workId: onlineWork.workId, title: onlineWork.title,
+                locale: access.locale, incognito: access.privacy?.incognito == true, tr: access.tr,
+                libraryPath: access.privacy?.incognito == false ? path : nil, back: back).id(ObjectIdentifier(path))
         } else if case .chapter(let key)? = route.wrappedValue, let session = model.session, let work = model.works?.first(where: {
             $0.source == key.source && $0.workId == key.workId
         }) {
@@ -1501,7 +1947,7 @@ private enum LibraryDestination {
         switch previous {
         case .chapter(let key)?:
             model.invalidate([LibraryWorkID(source: key.source, work: key.workId)], history: true)
-        case .work(let work)?:
+        case .work(let work, _)?:
             model.invalidate([work.libraryID], history: true)
         case .tavernHistory(let id)?:
             model.invalidate([LibraryWorkID(source: "tavern-session", work: id)], history: true)
@@ -1518,12 +1964,18 @@ private enum LibraryDestination {
 
     private func leaveChapter() {
         refreshAfterReading(destination)
+        if group == 1, case .subscriptions? = destination, let parent = subscriptionParent {
+            subscriptionParent = nil
+            destination = parent
+            return
+        }
         destination = nil
+        novelAnchor = nil
         restoreDomain()
     }
 
     private func showDetails(_ work:LibraryWork){
-        destination = work.source=="tavern-session" ? .tavernHistory(work.workId):.work(work)
+        destination = work.source == "tavern-session" ? .tavernHistory(work.workId) : .work(work, LibraryDetailPath())
     }
     private func open(_ work: LibraryWork, _ chapter: String) {
         if work.source=="tavern-session"{destination = .tavernHistory(work.workId);return}
@@ -1624,6 +2076,17 @@ private extension UIWindow {
 }
 #endif
 
+private struct ComicDirectoryAction: ViewModifier {
+    let enabled: Bool
+    let label: String
+    let open: () -> Void
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled { content.accessibilityAction(named: Text(label)) { open() } }
+        else { content }
+    }
+}
+
 @MainActor struct PageReader: View {
     let incognito:Bool
     let tr:(String)->String
@@ -1640,6 +2103,8 @@ private extension UIWindow {
     @State private var current: Int32 = 0
     @State private var count: Int32 = 0
     @State private var sliderPage: Double?
+    @State private var readerWidth: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var readerTypeSize
     @State private var requested: Int32?
     @State private var retry = 0
     @State private var busy = true
@@ -1650,6 +2115,7 @@ private extension UIWindow {
     @State private var prefetch:Task<Void,Never>?
     @State private var appearance: ComicAppearance?
     @State private var showAppearance = false
+    @State private var showChapters = false
     @State private var orientationBeforeAppearance: String?
     @State private var controlsVisible = true
     @StateObject private var display = ReaderDisplayActivity()
@@ -1682,6 +2148,24 @@ private extension UIWindow {
         guard let first = pages.firstIndex(where: { $0.first == current || $0.second == current }) else { return nil }
         if trailingHalf, pages[first].half != nil, first + 1 < pages.count, pages[first + 1].first == current { return first + 1 }
         return first
+    }
+
+    private var pageDescription: String {
+        guard count > 0 else { return "" }
+        let prefix = tr("页码") + " · "
+        if readingSettings?.effective != .vertical {
+            let pages = spreads
+            if let i = ordinal(in: pages) {
+                let spread = pages[i]
+                if let second = spread.second {
+                    return prefix + "\(spread.first + 1)–\(second + 1) / \(count)"
+                }
+                if let half = spread.half {
+                    return prefix + "\(current + 1) / \(count) · " + tr(half == .left ? "左" : "右")
+                }
+            }
+        }
+        return prefix + "\(current + 1) / \(count)"
     }
 
     private func changeMode(_ operation: @escaping () async throws -> Void) {
@@ -1726,6 +2210,74 @@ private extension UIWindow {
         .buttonStyle(ParkCircleGlassButtonStyle())
         .accessibilityLabel(Text(tr("阅读设置")))
         .disabled(savingMode)
+    }
+
+    private var sliderValue: String {
+        "\(Int((sliderPage ?? Double(current)).rounded()) + 1) / \(count)"
+    }
+
+    @ViewBuilder private var pageSlider: some View {
+        if count > 1 {
+            Slider(value: Binding(get: { sliderPage ?? Double(current) }, set: { sliderPage = $0 }),
+                   in: 0...Double(count - 1), step: 1, onEditingChanged: { editing in
+                if !editing, let sliderPage {
+                    self.sliderPage = nil
+                    turn(Int32(sliderPage.rounded()))
+                }
+            }, label: { Text(tr("页码")) })
+            .labelsHidden()
+            .tint(Color.accentColor)
+            .accessibilityValue(Text(sliderValue))
+            .accessibilityIdentifier("reader-progress")
+        } else {
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var pageControls: some View {
+        let stacked = readerWidth < 520 || readerTypeSize.isAccessibilitySize
+        return VStack(spacing: 4) {
+            if stacked && count > 1 { pageSlider }
+            HStack(spacing: 12) {
+                Button { advance(-1) } label: { Image(systemName: "chevron.left") }
+                    .buttonStyle(ParkCircleGlassButtonStyle(size: 34))
+                    .disabled(busy || !canAdvance(-1))
+                    .accessibilityLabel(Text(tr("上一页")))
+                    #if os(macOS)
+                    .keyboardShortcut(readingSettings?.effective == .rightToLeft ? .rightArrow : .leftArrow, modifiers: [])
+                    #else
+                    .keyboardShortcut(.pageUp, modifiers: [])
+                    #endif
+                if !stacked { pageSlider } else { Spacer(minLength: 0) }
+                if count > 0 {
+                    Text(sliderValue).font(.subheadline.monospacedDigit())
+                        .environment(\.layoutDirection, .leftToRight)
+                        .fixedSize()
+                }
+                if stacked { Spacer(minLength: 0) }
+                if changeChapter != nil && work.chapters.count > 1 {
+                    Menu {
+                        Button(tr("章节目录")) { showChapters = true }
+                        Button(tr("上一章")) { openAdjacent(-1) }.disabled(adjacent(-1) == nil)
+                        Button(tr("下一章")) { openAdjacent(1) }.disabled(adjacent(1) == nil)
+                    } label: {
+                        Image(systemName: "list.bullet")
+                    }
+                    .accessibilityLabel(Text(tr("章节目录")))
+                    .buttonStyle(ParkCircleGlassButtonStyle(size: 34))
+                    .disabled(busy)
+                }
+                Button { advance(1) } label: { Image(systemName: "chevron.right") }
+                    .buttonStyle(ParkCircleGlassButtonStyle(size: 34))
+                    .disabled(busy || !canAdvance(1))
+                    .accessibilityLabel(Text(tr("下一页")))
+                    #if os(macOS)
+                    .keyboardShortcut(readingSettings?.effective == .rightToLeft ? .leftArrow : .rightArrow, modifiers: [])
+                    #else
+                    .keyboardShortcut(.pageDown, modifiers: [])
+                    #endif
+            }
+        }
     }
 
     var body: some View {
@@ -1796,6 +2348,18 @@ private extension UIWindow {
             } else { ParkPageLoading() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(work.title))
+        .accessibilityValue(Text(verbatim: pageDescription))
+        .accessibilityAction(named: Text(tr("上一页"))) {
+            if !busy && count > 0 && canAdvance(-1) { advance(-1) }
+        }
+        .accessibilityAction(named: Text(tr("下一页"))) {
+            if !busy && count > 0 && canAdvance(1) { advance(1) }
+        }
+        .accessibilityAction(named: Text(tr("切换阅读工具栏"))) { controlsVisible.toggle() }
+        .modifier(ComicDirectoryAction(enabled: changeChapter != nil && work.chapters.count > 1,
+                                       label: tr("章节目录"), open: { showChapters = true }))
         .overlay(alignment: .top) {
             if controlsVisible {
                 HStack(spacing: 10) {
@@ -1808,13 +2372,6 @@ private extension UIWindow {
                     }
                     Text(work.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Spacer()
-                    if count > 0 {
-                        Text("\(Int(sliderPage ?? Double(current)) + 1)/\(count)")
-                            .font(.caption.weight(.medium).monospacedDigit())
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .parkGlassCard(cornerRadius: 16)
-                    }
                     modeMenu
                 }
                 .padding(.horizontal, 16)
@@ -1831,49 +2388,7 @@ private extension UIWindow {
         }
         .overlay(alignment: .bottom) {
             if controlsVisible {
-                HStack(spacing: 12) {
-                    Button { advance(-1) } label: { Image(systemName: "chevron.left") }
-                        .buttonStyle(ParkCircleGlassButtonStyle(size: 34))
-                        .disabled(busy || !canAdvance(-1))
-                        .accessibilityLabel(Text(tr("上一页")))
-                        #if os(macOS)
-                        .keyboardShortcut(readingSettings?.effective == .rightToLeft ? .rightArrow : .leftArrow, modifiers: [])
-                        #else
-                        .keyboardShortcut(.pageUp, modifiers: [])
-                        #endif
-                    if count > 1 {
-                        Slider(value: Binding(get: { sliderPage ?? Double(current) }, set: { sliderPage = $0 }),
-                            in: 0...Double(count - 1), step: 1, onEditingChanged: { editing in
-                                if !editing, let sliderPage {
-                                    self.sliderPage = nil
-                                    turn(Int32(sliderPage.rounded()))
-                                }
-                            }, label: { Text(tr("页码")) })
-                            .tint(Color.accentColor)
-                            .accessibilityIdentifier("reader-progress")
-                    } else {
-                        Spacer()
-                    }
-                    if changeChapter != nil && work.chapters.count > 1 {
-                        Menu {
-                            Button(tr("上一章")) { openAdjacent(-1) }.disabled(adjacent(-1) == nil)
-                            Button(tr("下一章")) { openAdjacent(1) }.disabled(adjacent(1) == nil)
-                        } label: {
-                            Image(systemName: "list.bullet")
-                        }
-                        .buttonStyle(ParkCircleGlassButtonStyle(size: 34))
-                        .disabled(busy)
-                    }
-                    Button { advance(1) } label: { Image(systemName: "chevron.right") }
-                        .buttonStyle(ParkCircleGlassButtonStyle(size: 34))
-                        .disabled(busy || !canAdvance(1))
-                        .accessibilityLabel(Text(tr("下一页")))
-                        #if os(macOS)
-                        .keyboardShortcut(readingSettings?.effective == .rightToLeft ? .leftArrow : .rightArrow, modifiers: [])
-                        #else
-                        .keyboardShortcut(.pageDown, modifiers: [])
-                        #endif
-                }
+                pageControls
                 .environment(\.layoutDirection, readingSettings?.effective == .rightToLeft ? .rightToLeft : .leftToRight)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -1886,7 +2401,7 @@ private extension UIWindow {
         #if os(iOS)
         .statusBar(hidden: !controlsVisible)
         .background {
-            if phase == .active, !obscured, originalSelection == nil, !showAppearance, zoomAnchor == nil {
+            if phase == .active, !obscured, originalSelection == nil, !showAppearance, !showChapters, zoomAnchor == nil {
                 ReaderHardwareKeys(rtl: readingSettings?.effective == .rightToLeft,
                                    vertical: readingSettings?.effective == .vertical,
                                    showsPageButtons: controlsVisible,
@@ -1901,7 +2416,7 @@ private extension UIWindow {
         }
         #else
         .background(ReaderKeyboard { keyCode in
-            guard !busy, !obscured, originalSelection == nil, !showAppearance, zoomAnchor == nil else { return false }
+            guard !busy, !obscured, originalSelection == nil, !showAppearance, !showChapters, zoomAnchor == nil else { return false }
             let delta: Int32
             switch keyCode {
             case 123: delta = readingSettings?.effective == .rightToLeft ? 1 : -1
@@ -1917,8 +2432,14 @@ private extension UIWindow {
         })
         #endif
         .background(GeometryReader { area in
-            Color.clear.onAppear { landscape = area.size.width > area.size.height }
-                .onChange(of: area.size) { landscape = $0.width > $0.height }
+            Color.clear.onAppear {
+                readerWidth = area.size.width
+                landscape = area.size.width > area.size.height
+            }
+            .onChange(of: area.size) {
+                readerWidth = $0.width
+                landscape = $0.width > $0.height
+            }
         })
         .task(id: retry) { await load() }
          .task(id: settingsRevision) {
@@ -1934,10 +2455,18 @@ private extension UIWindow {
             } catch { if !Task.isCancelled { modeError = true } }
          }
          .onReceive(NotificationCenter.default.publisher(for: .parkReaderModeChanged)) { _ in settingsRevision += 1 }
-         .sheet(isPresented: $showAppearance, onDismiss: { orientationBeforeAppearance = nil }) {
+         .parkSheet(isPresented: $showChapters) {
+            ReaderChapterDirectory(chapters: work.chapters, current: key.chapterId, tr: tr,
+                                   cancel: { showChapters = false }) { id in
+                showChapters = false
+                guard id != key.chapterId else { return }
+                changeChapter?(ChapterKey(source: key.source, workId: key.workId, chapterId: id))
+            }
+         }
+         .parkSheet(isPresented: $showAppearance, onDismiss: { orientationBeforeAppearance = nil }) {
             if let appearance { ReaderAppearanceForm(original: appearance, vertical: readingSettings?.effective == .vertical, session: session, tr: tr) }
          }
-         .sheet(item: $originalSelection) { selection in
+         .parkSheet(item: $originalSelection) { selection in
              if let images { OriginalPageActions(session: session, images: images, index: selection.id, tr: tr) }
          }
          .onAppear { display.set(holdingDisplay) }
@@ -2436,6 +2965,44 @@ private struct HomeShelfViewport: ViewModifier {
     }
 }
 
+private struct HomePreviewRetries {
+    private(set) var failures = Set<String>()
+    private var attempts: [String: Int] = [:]
+
+    func attempt(_ key: String) -> Int { attempts[key] ?? 0 }
+
+    mutating func report(_ key: String, attempt: Int, retryable: Bool) {
+        guard self.attempt(key) == attempt else { return }
+        if retryable { failures.insert(key) }
+        else { failures.remove(key) }
+    }
+
+    mutating func retry(_ keys: Set<String>) {
+        for key in failures.intersection(keys) {
+            attempts[key, default: 0] += 1
+            failures.remove(key)
+        }
+    }
+
+    mutating func restrict(to keys: Set<String>) {
+        failures.formIntersection(keys)
+        attempts = attempts.filter { keys.contains($0.key) }
+    }
+
+    static func grouped(_ error: Error, appending: Bool) -> Bool {
+        guard !appending else { return false }
+        switch error {
+        case SourceFailure.Network, SourceFailure.Connection, SourceFailure.Timeout,
+             SourceFailure.ReceiveTimeout, SourceFailure.Dns, SourceFailure.Proxy: return true
+        default: return false
+        }
+    }
+
+    static func shouldAppend(request: Int, completed: Int, sameScope: Bool, hasNext: Bool) -> Bool {
+        request > 0 && request != completed && sameScope && hasNext
+    }
+}
+
 @MainActor private struct HomeSiteGroups: View {
     @EnvironmentObject private var displayOrder: SiteDisplayOrder
     let session: ProgressSession
@@ -2467,6 +3034,7 @@ private struct HomeShelfViewport: ViewModifier {
     @Environment(\.dataSavingMode) private var savingMode
     private var dataSaver: Bool { !savingMode.showsHomeFeeds }
     @State private var feedRevision = 0
+    @State private var previewRetries = HomePreviewRetries()
     @State private var optionsSite: InstalledSite?
     @StateObject private var translation = TranslationPage()
 
@@ -2520,6 +3088,18 @@ private struct HomeShelfViewport: ViewModifier {
     }
 
     var body: some View {
+        let visibleCategories = categories.filter { option in
+            let rows = displayOrder.ordered(sites.filter { $0.isBrowsableSite && $0.category == option.id })
+            let catalogs = displayOrder.ordered(sites.filter { $0.offersReference(in: option.id) })
+            return (!rows.isEmpty || !catalogs.isEmpty) && (interests.isEmpty || interests.contains(option.id))
+        }
+        let previewKeys = Set(visibleCategories.flatMap { option -> [String] in
+            guard !dataSaver else { return [] }
+            let rows = displayOrder.ordered(sites.filter { $0.isBrowsableSite && $0.category == option.id })
+            return rows.prefix(expandedDomains.contains(option.id) ? rows.count : 1)
+                .filter { !hidden.contains($0.key) && $0.entryFeed != nil }.map(\.key)
+        })
+        let failures = previewRetries.failures.intersection(previewKeys)
         VStack(alignment: .leading, spacing: 14) {
             if dataSaver {
                 Text(tr(savingMode.searchOnlySources
@@ -2539,15 +3119,18 @@ private struct HomeShelfViewport: ViewModifier {
                     scopeMenus
                 }
             }
+            if failures.count > 1 {
+                Button {
+                    previewRetries.retry(failures)
+                } label: {
+                    Label(tr("重试失败的站点") + " · " + String(failures.count), systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(ParkGlassPillButtonStyle())
+            }
             if failed || catalogUnavailable {
                 Button(tr("站点加载失败，请重试")) { attempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
             }
             LazyVStack(alignment: .leading, spacing: 20) {
-                let visibleCategories = categories.filter { option in
-                    let rows = displayOrder.ordered(sites.filter { $0.isBrowsableSite && $0.category == option.id })
-                    let catalogs = displayOrder.ordered(sites.filter { $0.offersReference(in: option.id) })
-                    return (!rows.isEmpty || !catalogs.isEmpty) && (interests.isEmpty || interests.contains(option.id))
-                }
                 ForEach(visibleCategories) { option in
                     let rows = displayOrder.ordered(sites.filter { $0.isBrowsableSite && $0.category == option.id })
                     let isExpanded = expandedDomains.contains(option.id)
@@ -2628,15 +3211,29 @@ private struct HomeShelfViewport: ViewModifier {
                                     }
                                 }
                                 if previewVisible {
+                                    let generation = previewRetries.attempt(site.key)
                                     HomeFeedPreview(session: session, library: library, site: site, locale: locale,
-                                                    incognito: incognito, tr: tr, translation: translation, revision: feedRevision)
+                                                    incognito: incognito, tr: tr, translation: translation, revision: feedRevision,
+                                                    retryPreviews: generation,
+                                                    reportFailure: { retryable in
+                                                        previewRetries.report(site.key, attempt: generation, retryable: retryable)
+                                                    })
                                 }
                             }
                         }
                     }
+                    .background(LibraryRowMarker(area: .discovery, section: option.id))
+                    .id(option.id)
                 }
             }
-        }.onChange(of: revision) { _ in
+        }
+        .preference(key: AvailableHomeDomains.self, value: visibleCategories.map(\.id))
+        // Lazily unmounted rows retain their failure until retried or removed from this scope.
+        .onChange(of: previewKeys) { keys in previewRetries.restrict(to: keys) }
+        .onChange(of: incognito) { _ in previewRetries = HomePreviewRetries() }
+        .onChange(of: locale) { _ in previewRetries = HomePreviewRetries() }
+        .onChange(of: feedRevision) { _ in previewRetries = HomePreviewRetries() }
+        .onChange(of: revision) { _ in
             if !dataSaver { feedRevision += 1 }
             attempt += 1
         }.onReceive(NotificationCenter.default.publisher(for: .parkSiteOrderChanged)) { _ in
@@ -2657,16 +3254,16 @@ private struct HomeShelfViewport: ViewModifier {
                 capabilities(values)
                 failed = false
             } catch { if !Task.isCancelled { failed = true } }
-        }.sheet(item: $optionsSite) { site in
+        }.parkSheet(item: $optionsSite) { site in
             SiteSettingsPage(session: session, library: library, site: site, locale: locale, tr: tr,
                              changed: { attempt += 1 }, signedIn: { optionsSite = nil })
         }
         #if os(iOS)
-        .fullScreenCover(item: $selectedDomain, onDismiss: continueFromDomain) { option in
+        .parkFullScreenCover(item: $selectedDomain, onDismiss: continueFromDomain) { option in
             domainPage(for: option)
         }
         #else
-        .sheet(item: $selectedDomain, onDismiss: continueFromDomain) { option in
+        .parkSheet(item: $selectedDomain, onDismiss: continueFromDomain) { option in
             domainPage(for: option).frame(minWidth: 520, minHeight: 460)
         }
         #endif
@@ -2808,9 +3405,12 @@ private struct HomeShelfViewport: ViewModifier {
     let tr: (String) -> String
     @ObservedObject var translation: TranslationPage
     let revision: Int
+    var retryPreviews: Int = 0
+    var reportFailure: ((Bool) -> Void)? = nil
     @StateObject private var prompt = SitePrompt()
     @State private var works: [SiteWork] = []
     @State private var selected: SiteWork?
+    @State private var loadError = "加载失败"
     @State private var failed = false
     @State private var retry = 0
     @State private var manualRetry = false
@@ -2887,14 +3487,19 @@ private struct HomeShelfViewport: ViewModifier {
                 Text(tr("暂无内容")).font(.subheadline).foregroundStyle(.secondary)
             }
             if failed {
-                Text(tr("加载失败"))
-                Button(tr("重试")) {
+                Button {
+                    // A failed next page still owns the last successful cursor and shelf.
+                    reportFailure?(false)
                     manualRetry = true
-                    appendRevision = 0
                     retry += 1
+                } label: {
+                    Label(tr(loadError) + " · " + tr("重试"), systemImage: "arrow.clockwise")
+                        .multilineTextAlignment(.leading)
+                        .frame(minHeight: 44)
                 }
             }
-        }.task(id: "\(revision)/\(retry)/\(appendRevision)/\(incognito)/\(locale)/\(site.entryFeed?.key ?? "")") {
+        }
+        .task(id: "\(revision)/\(retry)/\(retryPreviews)/\(appendRevision)/\(incognito)/\(locale)/\(site.entryFeed?.key ?? "")") {
             let partition: String? = incognito ? nil : (try? await session.previewPartition(library, source: site.key))
             guard !Task.isCancelled else { return }
             let identity = "\(site.key)|\(site.entryFeed?.key ?? "")|\(locale)|\(partition ?? "")"
@@ -2902,16 +3507,16 @@ private struct HomeShelfViewport: ViewModifier {
             if partition != nil, loadedScope == scope, !manualRetry, !failed,
                completedAppend == appendRevision, let lastSuccess,
                (0...900).contains(Date().timeIntervalSince(lastSuccess)) { return }
-            let append = appendRevision > 0 && appendRevision != completedAppend && loadedScope == scope && !manualRetry
+            let append = HomePreviewRetries.shouldAppend(request: appendRevision, completed: completedAppend,
+                                                          sameScope: loadedScope == scope, hasNext: hasNext)
             if partition == nil {
                 await HomePreviewCache.shared.clear(site: site.key)
                 guard !Task.isCancelled else { return }
             }
+            failed = false
             if append {
-                guard hasNext else { return }
                 loadingMore = true
             } else {
-                failed = false
                 loading = true
                 loadingMore = false
                 // Cached rows are placeholders, not a previous page of the new response.
@@ -2954,6 +3559,7 @@ private struct HomeShelfViewport: ViewModifier {
                     page = try await fetch(nil)
                 }
                 try Task.checkCancellation()
+                reportFailure?(false)
                 let incoming = (page.items + page.sections.flatMap(\.items))
                     .filter { seenIDs.insert($0.id).inserted }
                 if append {
@@ -2986,6 +3592,8 @@ private struct HomeShelfViewport: ViewModifier {
             } catch {
                 if !Task.isCancelled {
                     failed = true
+                    loadError = siteMessage(error)
+                    reportFailure?(HomePreviewRetries.grouped(error, appending: append))
                     switch error {
                     case SourceFailure.LoginRequired, SourceFailure.AccessDenied:
                         works = []
@@ -2996,7 +3604,7 @@ private struct HomeShelfViewport: ViewModifier {
                 }
             }
         }.siteConfirmation(prompt, tr: tr)
-        .sheet(item: $selected) { work in
+        .parkSheet(item: $selected) { work in
             SiteDetails(session: session, library: library, site: site, workId: work.id, preview: showingSnapshot ? nil : work, locale: locale,
                         incognito: incognito, tr: tr, close: { selected = nil })
             #if os(macOS)
@@ -3189,7 +3797,7 @@ private struct MissingRestoredSite:Identifiable {
         Section { Button(tr("备份与恢复")) {
             restored = false; failed = false; message = nil; retryBackup = nil; missingSites = []; reviewingSite=nil; open = true
         } }
-            .sheet(isPresented: $open) {
+            .parkSheet(isPresented: $open) {
                 VStack(alignment: .leading) {
                     HStack {
                         Text(tr("备份与恢复")).font(.headline)
@@ -3256,7 +3864,7 @@ private struct MissingRestoredSite:Identifiable {
                 .frame(minWidth: 420, minHeight: 340)
                 #endif
                 .interactiveDismissDisabled(busy)
-                .sheet(item:$reviewingSite){item in
+                .parkSheet(item:$reviewingSite){item in
                     RestoredSiteReviewPage(item:item,session:session,tr:tr,close:{reviewingSite=nil},
                       resolved:{missingSites.removeAll{$0.id==item.id};reviewingSite=nil}).id(item.id)
                 }
@@ -3272,7 +3880,7 @@ private struct MissingRestoredSite:Identifiable {
                     Button(tr("删除"), role: .destructive) { change { try await session.deleteBackup(url) } }
                     Button(tr("取消"), role: .cancel) {}
                 } message: { Text($0.lastPathComponent) }
-                .sheet(isPresented: Binding(get: { selectedBackup != nil }, set: { if !$0 { selectedBackup = nil } }),
+                .parkSheet(isPresented: Binding(get: { selectedBackup != nil }, set: { if !$0 { selectedBackup = nil } }),
                        onDismiss: { password = "" }) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(tr("恢复备份？")).font(.headline)
@@ -3300,7 +3908,7 @@ private struct MissingRestoredSite:Identifiable {
                     .frame(minWidth: 380, minHeight: 240)
                     #endif
                 }
-                .sheet(isPresented: $creating, onDismiss: { password = ""; confirmation = "" }) {
+                .parkSheet(isPresented: $creating, onDismiss: { password = ""; confirmation = "" }) {
                     VStack(alignment: .leading) {
                         Text(tr("备份内容")).font(.headline)
                         ScrollView {
@@ -3460,7 +4068,7 @@ private extension Notification.Name {
                     return ""
                 }
             }
-            .sheet(isPresented: $choosingSite) {
+            .parkSheet(isPresented: $choosingSite) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(tr("清除哪个站点的 Cookie？")).font(.headline)
                     Picker(tr("站点"), selection: $chosen) {
@@ -3733,6 +4341,7 @@ private struct AppleSettingsForm<Content: View>: View {
                         get: { access.privacy?.secureScreen == true },
                         set: { value in Task { await access.updatePrivacy("secureScreen", enabled: value) } }
                     ))
+                    Text(access.tr(screenPrivacyExplanation)).font(.footnote).foregroundStyle(.secondary)
                     Toggle(access.tr("应用锁"), isOn: Binding(
                         get: { access.privacy?.appLock == true },
                         set: { value in Task { await access.updatePrivacy("appLock", enabled: value) } }
@@ -3818,7 +4427,7 @@ private struct AppleSettingsForm<Content: View>: View {
         }
         .parkPageSurface()
         .disabled(access.busy)
-        .sheet(isPresented: $subscriptionSettings) {
+        .parkSheet(isPresented: $subscriptionSettings) {
             if let session {
                 SubscriptionPage(session: session, locale: access.locale, incognito: access.privacy?.incognito == true,
                     tr: access.tr, back: { subscriptionSettings = false }, fromSettings: true)
@@ -3827,18 +4436,18 @@ private struct AppleSettingsForm<Content: View>: View {
                 #endif
             }
         }
-        .sheet(isPresented:$searchTranslationSettings){
+        .parkSheet(isPresented:$searchTranslationSettings){
           if let session{SearchTranslationPanel(session:session,library:nil,original:nil,tr:access.tr,close:{searchTranslationSettings=false},accepted:{_ in})}
         }
-        .sheet(isPresented: $dictionaries) {
+        .parkSheet(isPresented: $dictionaries) {
             if let session, let library = InstalledSources.library {
                 AppleTagPacks(session: session, library: library, initialLocale: access.locale, tr: access.tr)
             }
         }
-        .sheet(isPresented: $shortVideoSettings) {
+        .parkSheet(isPresented: $shortVideoSettings) {
             if let session { ShortVideoSettings(session: session, tr: access.tr, close: { shortVideoSettings = false }) }
         }
-        .sheet(isPresented: $runtimeLog) {
+        .parkSheet(isPresented: $runtimeLog) {
             if let session { AppleRuntimeLogPage(session: session, tr: access.tr) }
         }
     }
@@ -3870,10 +4479,17 @@ private struct AppleSettingsForm<Content: View>: View {
     }
 
     private func privacyToggle(_ title: String, key: String, enabled: Bool) -> some View {
-        Toggle(access.tr(title), isOn: Binding(
+        Toggle(isOn: Binding(
             get: { enabled },
             set: { value in Task { await access.updatePrivacy(key, enabled: value) } }
-        ))
+        )) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(access.tr(title))
+                Text(access.tr(key == "secureScreen" ? screenPrivacyExplanation :
+                               key == "appLock" ? "返回应用时需通过设备身份验证。" : "在列表与预览中模糊所有封面"))
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
         .toggleStyle(.switch)
         .frame(minHeight: 44)
     }
@@ -3981,7 +4597,7 @@ private struct AppleSettingsForm<Content: View>: View {
 
     private func footer(width: CGFloat) -> some View {
         VStack(spacing: 8) {
-            if access.failed { Text(access.tr("保存失败，请重试")).foregroundColor(.red) }
+            if access.failed { Text(access.tr(access.failureKey)).foregroundColor(.red) }
             if choosingInterests && width < actionWidth + 40 {
                 secondary
                 primary
@@ -4227,10 +4843,10 @@ private struct AppleSettingsForm<Content: View>: View {
             Button(tr("更新策略")) { updates = true }
             Button(tr("下载并发设置")) { limits = true }
         }
-        .sheet(isPresented: $limits) {
+        .parkSheet(isPresented: $limits) {
             DownloadLimitSettings(session: session, tr: tr, changed: downloads.refresh, wifiChanged: downloads.changeWiFiRule)
         }
-        .sheet(isPresented: $updates) {
+        .parkSheet(isPresented: $updates) {
             FavoriteUpdatesPage(session: session, locale: locale, incognito: incognito, tr: tr,
                 back: { updates = false }, category: nil, showFilters: true)
         }
@@ -4299,7 +4915,7 @@ private struct AppleSettingsForm<Content: View>: View {
                     ForEach(ComicReadingMode.allCases, id: \.self) { Text(tr($0.label)).tag($0) }
                 }
                 Button(tr("外观")) { appearance = true }
-                    .sheet(isPresented: $appearance, onDismiss: { edit.reload() }) {
+                    .parkSheet(isPresented: $appearance, onDismiss: { edit.reload() }) {
                         if let comic { ReaderAppearanceForm(original: comic, vertical: mode == .vertical, session: session, tr: tr) }
                     }
             }

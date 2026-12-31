@@ -141,7 +141,14 @@ export class TavernLibrary {
   this.db.exec('SAVEPOINT tavern_asset_del');try{this.db.prepare('DELETE FROM tavern_conversations WHERE asset_id=?').run(assetId);this.db.prepare('DELETE FROM tavern_assets WHERE asset_id=?').run(assetId);this.db.exec('RELEASE tavern_asset_del');}catch(error){this.db.exec('ROLLBACK TO tavern_asset_del;RELEASE tavern_asset_del');throw error;}return {deleted:true};}
  removeConversation(assetId:string,conversationId:string,version?:number){const prior=this.db.prepare('SELECT version,asset_id FROM tavern_conversations WHERE conversation_id=?').get(conversationId);if(!prior||prior.asset_id!==assetId)throw contentError('NOT_FOUND',404);if(version!==undefined&&Number(prior.version)!==version)throw contentError('CONFLICT',409);this.db.prepare('DELETE FROM tavern_conversations WHERE conversation_id=?').run(conversationId);return {deleted:true};}
  async listModels(input:Row,signal?:AbortSignal){
-  if(input.connectionId!==undefined){if(!this.connections)throw contentError('CONFIG',503);const stored=await this.connections.credentials(contentText(input.connectionId,128));input={...stored,...input,endpoint:input.endpoint??stored.endpoint,apiKey:input.apiKey||stored.apiKey};}
+  if(input.connectionId!==undefined){
+    if(!this.connections)throw contentError('CONFIG',503);
+    const stored=await this.connections.credentials(contentText(input.connectionId,128));
+    // A saved key is bound to the complete normalized endpoint, including its base path.
+    const endpoint=normalizeConnectionEndpoint(input.endpoint??stored.endpoint);
+    if(endpoint!==stored.endpoint)throw contentError('CONFLICT',409);
+    input={...input,endpoint,apiKey:input.apiKey||stored.apiKey};
+  }
   const url=new URL(normalizeConnectionEndpoint(input.endpoint)),local=url.protocol==='http:';if(local&&!this.allowLoopbackAi)throw contentError('LOCAL_AI_DISABLED',403);
   const key=contentText(input.apiKey??'',16384,true);if(local&&key)throw contentError('INSECURE_KEY',400);
   const isAnthropic=url.hostname==='api.anthropic.com'||/\/anthropic\b/i.test(url.pathname);

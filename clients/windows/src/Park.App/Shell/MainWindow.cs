@@ -107,7 +107,20 @@ public sealed class MainWindow : Window
     private Button _backButton = null!;
     private Button _forwardButton = null!;
     // The shell keeps the global shortcut available on pages with a more specific search.
-    internal static readonly object LocalSearchPage = new();
+    internal sealed record LocalSearchPage(Action Focus, Func<bool>? Available = null);
+
+    private bool TryFocusSearch(bool global)
+    {
+        if (IsGated || CurrentActiveView is not { } view || view is ReaderSurface) return false;
+        if (!global && view.Tag is LocalSearchPage local)
+        {
+            if (local.Available?.Invoke() == false) return false;
+            local.Focus();
+            return true;
+        }
+        FocusGlobalSearch();
+        return true;
+    }
     private Button _globalSearchAction = null!;
     private AutoSuggestBox _globalSearchBox = null!;
     private Button _incognitoPill = null!;
@@ -116,8 +129,52 @@ public sealed class MainWindow : Window
     private bool _syncingTabView;
     private Grid _tabsContentHost = null!;
     private Border _primaryStageHost = null!;
+    internal static async Task RestoreBackupAsync(string file, string? password)
+    {
+        foreach (var window in OpenWindows) window.ClearToasts();
+        try { await AppHost.Instance.Backups.RestoreAsync(file, password); }
+        finally { foreach (var window in OpenWindows) window.ClearToasts(); }
+    }
+
     private Border _toastHost = null!;
+    private sealed record ToastRequest(string Message, string? Label, Action? Action, InfoBarSeverity Severity,
+        int DurationMs, IUndoBatch? Batch = null);
+
+    private readonly Queue<ToastRequest> _pendingToasts = new();
+    private ToastRequest? _activeRequest;
     private InfoBar? _activeToast;
+    internal int NoticeEpoch { get; private set; }
+
+    private readonly RecentFavoriteChanges _recentFavorites = new();
+    private readonly RecentBlockChanges _recentBlocks = new();
+    private readonly HashSet<object> _restoringChanges = new(ReferenceEqualityComparer.Instance);
+
+    private void ClearToasts()
+    {
+        NoticeEpoch++;
+        _recentFavorites.Clear();
+        _recentBlocks.Clear();
+        _pendingToasts.Clear();
+        FinishToast();
+    }
+
+    private void FinishToast()
+    {
+        _toastTimer?.Stop();
+        _toastTimer = null;
+        _activeRequest = null;
+        _activeToast = null;
+        if (_toastHost is null) return;
+        _toastHost.Visibility = Visibility.Collapsed;
+        _toastHost.Child = null;
+        while (!IsGated && _pendingToasts.TryDequeue(out var next))
+        {
+            if (next.Batch?.Count == 0) continue;
+            PresentToast(next);
+            break;
+        }
+    }
+
     private InfoBar? _browserNotice;
     private InfoBar? _browserProgress;
     private readonly Dictionary<Guid, string> _browserSteps = new();
@@ -264,7 +321,7 @@ public sealed class MainWindow : Window
         {
             _tray?.Dispose();
             _tray = null;
-            _toastTimer?.Stop();
+            ClearToasts();
             ClearShareRequest();
             Park.Engine.Runtime.BrowserProgress.Changed -= OnBrowserProgress;
             OpenWindows.Remove(this);
@@ -357,11 +414,7 @@ public sealed class MainWindow : Window
 
         // Global Ctrl+K, Alt+Left, Alt+Right, Ctrl+W keyboard accelerators
         var ctrlK = new KeyboardAccelerator { Key = VirtualKey.K, Modifiers = VirtualKeyModifiers.Control };
-        ctrlK.Invoked += (_, e) =>
-        {
-            e.Handled = true;
-            if (!IsGated) FocusGlobalSearch();
-        };
+        ctrlK.Invoked += (_, e) => e.Handled = TryFocusSearch(global: true);
         _rootGrid.KeyboardAccelerators.Add(ctrlK);
 
         var altLeft = new KeyboardAccelerator { Key = VirtualKey.Left, Modifiers = VirtualKeyModifiers.Menu };
@@ -398,12 +451,7 @@ public sealed class MainWindow : Window
         _rootGrid.KeyboardAccelerators.Add(ctrlW);
 
         var ctrlF = new KeyboardAccelerator { Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control };
-        ctrlF.Invoked += (_, e) =>
-        {
-            if (IsGated || CurrentActiveView is ReaderSurface) return;
-            e.Handled = true;
-            FocusGlobalSearch();
-        };
+        ctrlF.Invoked += (_, e) => e.Handled = TryFocusSearch(global: false);
         _rootGrid.KeyboardAccelerators.Add(ctrlF);
 
         var ctrlComma = new KeyboardAccelerator { Key = (VirtualKey)0xBC, Modifiers = VirtualKeyModifiers.Control };
@@ -605,59 +653,204 @@ public sealed class MainWindow : Window
         int durationMs = 4200)
     {
         if (string.IsNullOrWhiteSpace(message)) return;
+        var epoch = NoticeEpoch;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_closing || _toastHost is null) return;
-            _toastTimer?.Stop();
-
-            var c = ParkTheme.Current;
-            var bar = new InfoBar
-            {
-                Message = message,
-                Severity = severity,
-                IsOpen = true,
-                IsClosable = true,
-                Background = ParkKit.AcrylicSurfaceBrush(),
-                BorderBrush = c.OutlineVariant,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-            };
-            if (!string.IsNullOrWhiteSpace(actionLabel) && action is not null)
-            {
-                var btn = ParkKit.TonalButton(actionLabel, onClick: () =>
-                {
-                    bar.IsOpen = false;
-                    _toastHost.Visibility = Visibility.Collapsed;
-                    action();
-                });
-                btn.MinHeight = 28;
-                btn.Padding = new Thickness(10, 3, 10, 3);
-                bar.ActionButton = btn;
-            }
-            bar.CloseButtonClick += (_, _) =>
-            {
-                _toastTimer?.Stop();
-                _toastHost.Visibility = Visibility.Collapsed;
-            };
-
-            _activeToast = bar;
-            _toastHost.Child = bar;
-            _toastHost.Visibility = Visibility.Visible;
-            ParkKit.FadeIn(_toastHost, 120);
-
-            if (_toastTimer is null)
-            {
-                _toastTimer = new DispatcherTimer();
-                _toastTimer.Tick += (_, _) =>
-                {
-                    _toastTimer.Stop();
-                    if (_activeToast is not null) _activeToast.IsOpen = false;
-                    _toastHost.Visibility = Visibility.Collapsed;
-                };
-            }
-            _toastTimer.Interval = TimeSpan.FromMilliseconds(durationMs);
-            _toastTimer.Start();
+            if (epoch == NoticeEpoch)
+                PresentToast(new(message, actionLabel, action, severity, durationMs));
         });
+    }
+
+    internal FrameworkElement RecentFavoritesPanel(Action refresh, Control fallback) =>
+        RecentPanel(_recentFavorites, RestoreFavoriteAsync, refresh, fallback);
+
+    internal FrameworkElement RecentBlocksPanel(Action refresh, Control fallback) =>
+        RecentPanel(_recentBlocks, RestoreBlockAsync, refresh, fallback);
+
+    private FrameworkElement RecentPanel<T>(RecentChanges<T> changes, Func<T, Task<bool>> restore,
+        Action refresh, Control fallback) where T : class =>
+        changes.CreatePanel(async change =>
+        {
+            if (IsGated || AppSettings.Instance.Incognito) return;
+            var epoch = NoticeEpoch;
+            try
+            {
+                var restored = await restore(change);
+                if (epoch == NoticeEpoch && !IsGated && (!restored || _activeToast?.ActionButton == null))
+                    ShowToast(L.Tr(restored ? "已恢复" : "内容已更改，无法撤销"),
+                        severity: restored ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
+            }
+            catch (Exception)
+            {
+                if (epoch == NoticeEpoch && !IsGated)
+                    ShowToast(L.Tr("操作失败，请重试"), severity: InfoBarSeverity.Error);
+            }
+        }, refresh, fallback);
+
+    private Task<bool> RestoreFavoriteAsync(Park.Native.Bindings.FavoriteUndo change) =>
+        RestoreChangeAsync(_recentFavorites, change, () => AppHost.Instance.Library.UndoFavoriteAsync(change));
+
+    private Task<bool> RestoreBlockAsync(BlockEdit edit) =>
+        RestoreChangeAsync(_recentBlocks, edit, () => AppSettings.Instance.UndoBlockAsync(edit.Change));
+
+    private async Task<bool> RestoreChangeAsync<T>(RecentChanges<T> changes, T change, Func<Task<bool>> restore) where T : class
+    {
+        if (!_restoringChanges.Add(change)) return false;
+        var epoch = NoticeEpoch;
+        try
+        {
+            var restored = await restore();
+            if (epoch != NoticeEpoch || IsGated) return false;
+            // A version conflict expires the command. A write failure leaves it available for retry.
+            changes.Forget(change);
+            foreach (var pending in _pendingToasts) (pending.Batch as UndoBatch<T>)?.Forget(change);
+            if (_activeRequest?.Batch is UndoBatch<T> current && _activeToast != null)
+            {
+                current.Forget(change);
+                if (current.Count == 0) FinishToast();
+                else UpdateUndoToast(_activeToast, current);
+            }
+            return restored;
+        }
+        finally { _restoringChanges.Remove(change); }
+    }
+
+    internal void OfferFavoriteUndo(Park.Native.Bindings.FavoriteUndo change, string title)
+    {
+        if (IsGated || change.Favorite == change.WasFavorite) return;
+        _recentFavorites.Remember(change, title);
+        OfferUndo(change, now => new FavoriteUndoBatch(change, now), RestoreFavoriteAsync);
+    }
+
+    internal void ForgetBlock(bool authors, string identity)
+    {
+        bool Matches(BlockEdit edit) => edit.Change.Authors == authors && edit.Change.Identity == identity;
+        _recentBlocks.ForgetWhere(Matches);
+        foreach (var pending in _pendingToasts) (pending.Batch as BlockUndoBatch)?.ForgetWhere(Matches);
+        if (_activeRequest?.Batch is not BlockUndoBatch current || _activeToast == null) return;
+        current.ForgetWhere(Matches);
+        if (current.Count == 0) FinishToast();
+        else UpdateUndoToast(_activeToast, current);
+    }
+
+    internal void OfferBlockUndo(BlockEdit change)
+    {
+        if (IsGated) return;
+        _recentBlocks.Remember(change, change.Name);
+        OfferUndo(change, now => new BlockUndoBatch(change, now), RestoreBlockAsync);
+    }
+
+    private void OfferUndo<T>(T change, Func<long, UndoBatch<T>> create, Func<T, Task<bool>> restore) where T : class
+    {
+        var now = Environment.TickCount64;
+        var current = _activeRequest?.Batch as UndoBatch<T>;
+        current?.RemoveSuperseded(change);
+        foreach (var pending in _pendingToasts) (pending.Batch as UndoBatch<T>)?.RemoveSuperseded(change);
+        // Once a user has focused or hovered the action, don't change the number of items it will undo.
+        var last = _pendingToasts.Count > 0 ? _pendingToasts.Last().Batch as UndoBatch<T>
+            : _toastTimer?.IsEnabled == true ? current : null;
+        var appended = last?.TryAppend(change, now) == true;
+        if (current?.Count == 0) FinishToast();
+        else if (current != null && _activeToast != null)
+        {
+            UpdateUndoToast(_activeToast, current);
+            if (appended && current == last && _toastTimer?.IsEnabled == true)
+            {
+                _toastTimer.Stop();
+                _toastTimer.Start();
+            }
+        }
+        if (appended) return;
+
+        var batch = create(now);
+        var epoch = NoticeEpoch;
+        bool Available() => epoch == NoticeEpoch && !IsGated;
+        PresentToast(new("", L.Tr("撤销"), async () =>
+        {
+            var failed = await batch.RestoreAsync(restore, Available);
+            if (!Available()) return;
+            if (failed == 0)
+            {
+                // Don't queue a stale success message behind the next actionable notice.
+                if (_activeToast?.ActionButton == null) ShowToast(L.Tr("已恢复"));
+            }
+            else ShowToast(L.Tr(batch.FailureKey, new Dictionary<string, object?> { ["count"] = failed }),
+                severity: InfoBarSeverity.Warning);
+        }, InfoBarSeverity.Informational, 8000, batch));
+    }
+
+    private static void UpdateUndoToast(InfoBar bar, IUndoBatch batch)
+    {
+        var args = new Dictionary<string, object?> { ["count"] = batch.Count };
+        bar.Message = batch.Message;
+        if (bar.ActionButton is Button button)
+        {
+            var label = batch.Count == 1 ? L.Tr("撤销") : L.Tr("撤销这 {count} 项", args);
+            button.Content = label;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+        }
+    }
+
+    private void PresentToast(ToastRequest request)
+    {
+        if (IsGated || _toastHost is null) return;
+        if (_activeToast?.ActionButton != null)
+        {
+            _pendingToasts.Enqueue(request);
+            return;
+        }
+        _toastTimer?.Stop();
+        var bar = new InfoBar
+        {
+            Message = request.Message,
+            Severity = request.Severity,
+            IsOpen = true,
+            IsClosable = true,
+            Background = ParkKit.AcrylicSurfaceBrush(),
+            BorderBrush = ParkTheme.Current.OutlineVariant,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+        };
+        if (!string.IsNullOrWhiteSpace(request.Label) && request.Action is { } action)
+        {
+            var button = ParkKit.TonalButton(request.Label, onClick: () =>
+            {
+                if (_activeToast != bar || IsGated) return;
+                FinishToast();
+                action();
+            });
+            button.MinHeight = 44;
+            button.MinWidth = 44;
+            button.Padding = new Thickness(10, 3, 10, 3);
+            bar.ActionButton = button;
+        }
+        if (request.Batch != null) UpdateUndoToast(bar, request.Batch);
+        bar.CloseButtonClick += (_, _) => { if (_activeToast == bar) FinishToast(); };
+        _activeRequest = request;
+        _activeToast = bar;
+        var timer = _toastTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(request.Action == null ? request.DurationMs : Math.Max(request.DurationMs, 8000))
+        };
+        bool over = false, focused = false;
+        void UpdateTimer()
+        {
+            timer.Stop();
+            if (!over && !focused && _activeToast == bar) timer.Start();
+        }
+        bar.PointerEntered += (_, _) => { over = true; UpdateTimer(); };
+        bar.PointerExited += (_, _) => { over = false; UpdateTimer(); };
+        bar.GotFocus += (_, _) => { focused = true; UpdateTimer(); };
+        bar.LostFocus += (_, _) => { focused = false; UpdateTimer(); };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (_activeToast == bar && !over && !focused) FinishToast();
+        };
+        _toastHost.Child = bar;
+        _toastHost.Visibility = Visibility.Visible;
+        ParkKit.FadeIn(_toastHost, 120);
+        UpdateTimer();
     }
 
     private void UpdateGlobalSearch(bool expanded = false)
@@ -674,7 +867,7 @@ public sealed class MainWindow : Window
             _globalSearchBox.Visibility = Visibility.Collapsed;
             return;
         }
-        var local = !expanded && ReferenceEquals(CurrentActiveView?.Tag, LocalSearchPage);
+        var local = !expanded && (CurrentActiveView?.Tag is LocalSearchPage);
         _globalSearchAction.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
         _globalSearchBox.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -682,7 +875,8 @@ public sealed class MainWindow : Window
     private void FocusGlobalSearch()
     {
         UpdateGlobalSearch(expanded: true);
-        _globalSearchBox.Focus(FocusState.Programmatic);
+        _globalSearchBox.UpdateLayout();
+        _globalSearchBox.Focus(FocusState.Keyboard);
     }
 
     private Grid BuildTitleBar(ParkBrushScheme c)
@@ -804,6 +998,8 @@ public sealed class MainWindow : Window
         _globalSearchAction.HorizontalAlignment = HorizontalAlignment.Center;
         _globalSearchAction.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(_globalSearchAction, _globalSearchBox.PlaceholderText);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAcceleratorKey(_globalSearchAction, "Ctrl+K");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAcceleratorKey(_globalSearchBox, "Ctrl+K");
         _globalSearchBox.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             if (_closing || _globalSearchBox.XamlRoot is not { } root) return;
@@ -815,10 +1011,11 @@ public sealed class MainWindow : Window
         _globalSearchBox.KeyDown += (_, args) =>
         {
             if (args.Key != VirtualKey.Escape || _globalSearchBox.IsSuggestionListOpen ||
-                !ReferenceEquals(CurrentActiveView?.Tag, LocalSearchPage)) return;
+                !(CurrentActiveView?.Tag is LocalSearchPage)) return;
             args.Handled = true;
             UpdateGlobalSearch();
-            _globalSearchAction.Focus(FocusState.Programmatic);
+            _globalSearchAction.UpdateLayout();
+            _globalSearchAction.Focus(FocusState.Keyboard);
         };
         searchContainer.Children.Add(_globalSearchAction);
         searchContainer.Children.Add(_globalSearchBox);
@@ -950,6 +1147,7 @@ public sealed class MainWindow : Window
             Visibility = Visibility.Collapsed,
             Padding = new Thickness(4, 2, 4, 0),
         };
+        _tabView.SizeChanged += (_, _) => FitTabHeaders(_tabView);
         _tabView.SelectionChanged += (_, _) =>
         {
             if (_syncingTabView) return;
@@ -1008,6 +1206,85 @@ public sealed class MainWindow : Window
         return nav;
     }
 
+    private static (string Prefix, string Suffix) SplitTabTitle(string title)
+    {
+        var elements = System.Globalization.StringInfo.ParseCombiningCharacters(title);
+        if (elements.Length <= 12) return (title, "");
+        var cut = elements[^5];
+        if (!title[cut..].Any(char.IsDigit)) return (title, "");
+        // Leave short volume labels intact, including the space before "Vol.12" or "Том 12".
+        if (char.IsLetter(title, cut) && char.IsLetter(title, elements[^6]))
+        {
+            for (var i = 6; i <= 10; i++)
+            {
+                if (!char.IsWhiteSpace(title, elements[^i])) continue;
+                return (title[..elements[^i]], title[elements[^i]..]);
+            }
+            if (title[cut] is >= '\u0600' and <= '\u08ff') return (title, "");
+        }
+        return (title[..cut], title[cut..]);
+    }
+
+    private static FrameworkElement TabHeading(string title, string? source)
+    {
+        var (prefix, suffix) = SplitTabTitle(title);
+        var header = new Grid { MaxWidth = 260 };
+        if (source is not null)
+        {
+            header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            header.Children.Add(new TextBlock
+            {
+                Text = source, MaxWidth = 96, Margin = new Thickness(0, 0, 6, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis, Foreground = ParkTheme.Current.OnSurfaceVariant,
+            });
+        }
+        var name = new TextBlock { Text = prefix, TextTrimming = TextTrimming.CharacterEllipsis };
+        Grid.SetColumn(name, header.ColumnDefinitions.Count);
+        header.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        header.Children.Add(name);
+        if (suffix.Length != 0)
+        {
+            var end = new TextBlock { Text = suffix };
+            Grid.SetColumn(end, header.ColumnDefinitions.Count);
+            header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            header.Children.Add(end);
+        }
+        return header;
+    }
+
+    private static string CompactTabSource(string source)
+    {
+        var elements = System.Globalization.StringInfo.ParseCombiningCharacters(source);
+        if (elements.Length <= 8) return source;
+        return source[..elements[2]] + "…" + source[elements[^5]..];
+    }
+
+    private static TabViewItem CreateTabItem(string title, string glyph, bool primary, string? source, string? shortSource)
+    {
+        var label = source is null ? title : title + " · " + source;
+        var item = new TabViewItem
+        {
+            Header = TabHeading(title, shortSource),
+            IconSource = new FontIconSource { Glyph = glyph },
+            IsClosable = !primary,
+        };
+        ToolTipService.SetToolTip(item, label);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, label);
+        return item;
+    }
+
+    private static void FitTabHeaders(TabView view)
+    {
+        if (view.ActualWidth <= 0) return;
+        // Allow for the TabView scroll arrows plus icon, close button and tab padding.
+        var width = Math.Clamp(view.ActualWidth - 172, 120, 260);
+        foreach (var item in view.TabItems.OfType<TabViewItem>())
+        {
+            if (item.Header is Grid header && header.MaxWidth != width)
+                header.MaxWidth = width;
+        }
+    }
+
     private void RebuildTabStrip()
     {
         if (_tabView is null) return;
@@ -1019,17 +1296,26 @@ public sealed class MainWindow : Window
             if (_tabs.Count <= 1) return;
 
             TabViewItem? activeItem = null;
+            var sources = _tabs.ToDictionary(tab => tab, tab => tab.InitialWork is { } work
+                ? WorkCardBuilder.SourceLabel(work.Source, AppHost.Instance.Sources.GetSource(work.Source)?.Manifest) : null);
+            var badges = new Dictionary<WorkspaceTab, string>();
+            foreach (var group in _tabs.GroupBy(tab => tab.Title, StringComparer.CurrentCultureIgnoreCase))
+            {
+                if (group.Count() < 2) continue;
+                foreach (var match in group.Where(tab => sources[tab] != null)
+                             .GroupBy(tab => CompactTabSource(sources[tab]!), StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var number = 0;
+                    var ambiguous = match.Count() > 1;
+                    foreach (var tab in match.OrderBy(tab => tab.Id, StringComparer.Ordinal))
+                        badges[tab] = ambiguous ? $"{++number} · {match.Key}" : match.Key;
+                }
+            }
             foreach (var tab in _tabs)
             {
                 var captured = tab;
-                var item = new TabViewItem
-                {
-                    Header = tab.Title.Length > 26 ? tab.Title[..26] + "…" : tab.Title,
-                    IconSource = new FontIconSource { Glyph = tab.Glyph },
-                    IsClosable = !tab.IsPrimary,
-                    Tag = tab,
-                };
-                ToolTipService.SetToolTip(item, tab.Title);
+                var item = CreateTabItem(tab.Title, tab.Glyph, tab.IsPrimary, sources[tab], badges.GetValueOrDefault(tab));
+                item.Tag = tab;
                 if (!tab.IsPrimary)
                 {
                     item.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
@@ -1042,6 +1328,7 @@ public sealed class MainWindow : Window
                 _tabView.TabItems.Add(item);
                 if (ReferenceEquals(tab, _activeTab)) activeItem = item;
             }
+            FitTabHeaders(_tabView);
             if (activeItem is not null) _tabView.SelectedItem = activeItem;
         }
         finally { _syncingTabView = false; }
@@ -1460,7 +1747,7 @@ public sealed class MainWindow : Window
         _lockOverlay.Visibility = (!needsOnboarding && _locked) ? Visibility.Visible : Visibility.Collapsed;
         foreach (var child in _rootGrid.Children.Take(2))
             child.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
-        if (_toastHost is not null && IsGated) _toastHost.Visibility = Visibility.Collapsed;
+        if (IsGated) ClearToasts();
         if (_browserProgress is not null) _browserProgress.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
         if (_browserNotice is not null) _browserNotice.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
         if (_compactPlayer is not null) _compactPlayer.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
@@ -1569,6 +1856,7 @@ public sealed class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (key == "incognito") ClearToasts();
             if (_incognitoPill is not null)
                 _incognitoPill.Visibility = AppSettings.Instance.Incognito ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1624,6 +1912,8 @@ public sealed class MainWindow : Window
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_globalSearchBox, L.Tr("全局搜索"));
             ParkKit.SetTonalButtonLabel(_globalSearchAction, L.Tr("全局搜索"));
             ToolTipService.SetToolTip(_globalSearchAction, _globalSearchBox.PlaceholderText);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAcceleratorKey(_globalSearchAction, "Ctrl+K");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAcceleratorKey(_globalSearchBox, "Ctrl+K");
             ((StackPanel)_incognitoPill.Content).Children.OfType<TextBlock>().Single().Text = L.Tr("无痕浏览");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_incognitoPill, L.Tr("无痕浏览"));
             ToolTipService.SetToolTip(_incognitoPill, L.Tr("无痕浏览"));
@@ -1750,6 +2040,11 @@ public sealed class MainWindow : Window
         StopVerification?.Invoke();
         // Closing may have originated in AppWindow.Closing itself.
         await Task.Yield();
+        if (!await TavernSessionView.TryCloseDraftAsync(Content.XamlRoot))
+        {
+            _closing = false;
+            return;
+        }
         if (OpenWindows.FirstOrDefault(window => window != this && !window._allowClose) is { } next)
         {
             AppHost.Instance.Sources.HostWindowHandle = NativeWindowHelper.GetHwnd(next);

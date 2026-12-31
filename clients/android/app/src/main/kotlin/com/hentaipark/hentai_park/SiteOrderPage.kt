@@ -66,11 +66,13 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
     var confirmReset by remember { mutableStateOf(false) }
     var categories by rememberSaveable { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
+    var reordering by remember { mutableStateOf(false) }
     var dragged by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     var managing by rememberSaveable { mutableStateOf(false) }
+    var ordering by rememberSaveable { mutableStateOf(false) }
     var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var batchBusy by remember { mutableStateOf(false) }
     var batchFailures by remember { mutableStateOf(emptyList<String>()) }
@@ -104,13 +106,14 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
         try {
             sites = JSONObject(sourceCall(context) { s,r -> s.pluginRegistry(r) })
                 .getJSONArray("sources").objects().sortedBy { it.optLong("order") }
+            if (reordering) list.keepPositionOnReorder()
             if (bundled.isEmpty()) bundled = withContext(Dispatchers.IO) {
                 context.assets.open("sources/index.json").bufferedReader().use { JSONObject(it.readText()) }
                     .getJSONArray("sources").objects().associateBy { it.getString("key") }
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
-        finally { loading = false }
+        finally { loading = false; reordering = false }
     }
     fun write(action: suspend () -> Unit) {
         if (saving || probe != null) return
@@ -126,7 +129,10 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
         val before = sites.indexOfFirst { it.getString("key")==id }
         val after = sites.indexOfFirst { it.getString("key")==destination }
         if (before == after || before < 0 || after < 0) return
-        write { sourceCall(context) { s,r -> s.movePlugin(id,destination,after > before,r) } }
+        write {
+            sourceCall(context) { s,r -> s.movePlugin(id,destination,after > before,r) }
+            reordering = true
+        }
     }
     selected?.let { id ->
         val site = sites.firstOrNull { it.getString("key") == id }
@@ -147,6 +153,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
     fun closePage() {
         when {
             settings -> settings = false
+            ordering -> ordering = false
             managing -> if (!batchBusy) { managing = false; picked = emptyList(); batchFailures = emptyList() }
             else -> leave()
         }
@@ -217,7 +224,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
         }
     } else SettingsLayout(prefs, prefs.tr("站点管理"), ::closePage, backEnabled = !batchBusy,
         showHeader = !compactSearchIme(), actions = {
-        IconButton(onClick = { adding = true }, enabled = canEdit && !managing) {
+        IconButton(onClick = { adding = true }, enabled = canEdit && !managing && !ordering) {
             Icon(painterResource(R.drawable.add_action), prefs.tr("添加站点"))
         }
     }) {
@@ -252,7 +259,13 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
                     picked = if (allPicked) picked - visibleKeys.toSet() else (picked + visibleKeys).distinct()
                 }
                 ParkTool(prefs.tr("取消选择"), R.drawable.close_action, !batchBusy) { managing = false; picked = emptyList(); batchFailures = emptyList() }
+            } else if (ordering) {
+                ParkTool(prefs.tr("完成"), enabled = !saving) { ordering = false }
             } else {
+                ParkTool(prefs.tr("排序"), enabled = canEdit && visibleSites.size > 1) {
+                    if (!list.canScrollBackward) list.requestScrollToItem(0)
+                    ordering = true
+                }
                 ParkTool(prefs.tr("批量操作"), R.drawable.select_action, canEdit && visibleSites.isNotEmpty()) { managing = true }
                 ParkTool(prefs.tr("站点设置"), R.drawable.tune) { settings = true }
             }
@@ -264,8 +277,8 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
         if (probe != null || checking || (loading && sites.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failed) Failure("站点加载失败，请重试", prefs::tr) { failed = false; revision++ }
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (!managing && visibleSites.size > 1) item {
-                Text(prefs.tr("拖动修改保存的站点顺序。测速只临时调整显示，恢复原显示顺序后按此排列。"),
+            if (ordering && visibleSites.size > 1) item {
+                Text(prefs.tr("拖动排序，或点按手柄上移、下移。测速只会临时改变显示顺序。"),
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -299,7 +312,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
                     val wideSupporting=listOfNotNull(subtitle.takeIf(String::isNotBlank), summary.takeIf(String::isNotBlank)).joinToString("\n")
                     val tools:@Composable ()->Unit = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Switch(enabled, onCheckedChange={ value ->
+                            if (!ordering) Switch(enabled, onCheckedChange={ value ->
                                 write {
                                     sourceCall(context) { service, request ->
                                         service.setPluginEnabled(id, value, request)
@@ -307,18 +320,20 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
                                     }
                                 }
                             }, enabled=canEdit)
-                            Box(Modifier.size(48.dp), contentAlignment=Alignment.Center) {
-                                OrderHandle(list,id,canEdit,prefs.tr("排序")+" "+name,
+                            else Box(Modifier.size(48.dp), contentAlignment=Alignment.Center) {
+                                OrderHandle(list, id, canEdit, prefs.tr("排序") + " " + name, prefs,
+                                    visibleSites.getOrNull(i - 1)?.getString("key"), visibleSites.getOrNull(i + 1)?.getString("key"),
                                     moving={ active -> if (active) dragged=id else if (dragged==id) dragged=null }) {
                                     target -> (target as? String)?.let { move(id,it) }
                                 }
                             }
                         }
                     }
-                    val openSite=Modifier.combinedClickable(enabled=canEdit,
-                        onClick={ selected=id },
-                        onLongClick={ managing=true; picked=listOf(id) }
-                    ).semantics {
+                    val openSite = (if (ordering) Modifier else Modifier.combinedClickable(
+                        enabled = canEdit,
+                        onClick = { selected = id },
+                        onLongClick = { managing = true; picked = listOf(id) },
+                    )).semantics(mergeDescendants = ordering) {
                         customActions = buildList {
                             if (canEdit && i>0) add(CustomAccessibilityAction(prefs.tr("上移")) { move(id,visibleSites[i-1].getString("key")); true })
                             if (canEdit && i+1<visibleSites.size) add(CustomAccessibilityAction(prefs.tr("下移")) { move(id,visibleSites[i+1].getString("key")); true })
@@ -386,7 +401,11 @@ private fun DomainOrderPage(prefs: ReaderPreferences, leave: () -> Unit) {
         if (saving) return
         saving = true
         scope.launch {
-            try { prefs.saveDomainOrder(values); failed = false }
+            try {
+                prefs.saveDomainOrder(values)
+                list.keepPositionOnReorder()
+                failed = false
+            }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed = true }
             finally { saving = false }
@@ -399,7 +418,7 @@ private fun DomainOrderPage(prefs: ReaderPreferences, leave: () -> Unit) {
     BackHandler { if (!saving) leave() }
     SettingsLayout(prefs, prefs.tr("分类顺序"), leave, backEnabled = !saving) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(prefs.tr("拖动调整分类的顺序；发现页、搜索和分类栏都会按这个顺序排列。"),
+            Text(prefs.tr("拖动排序，或点按手柄上移、下移。发现页、搜索和分类栏都会采用这个顺序。"),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             ParkTool(prefs.tr("恢复默认顺序"), R.drawable.restore_order, !saving) { reset = true }
             if (failed) Text(prefs.tr("保存失败，请重试"), color = MaterialTheme.colorScheme.error)
@@ -408,7 +427,8 @@ private fun DomainOrderPage(prefs: ReaderPreferences, leave: () -> Unit) {
             itemsIndexed(domains,key={_,domain -> domain}) { i,domain ->
                 val label = prefs.tr(domainNames[domain] ?: domain)
                 ListItem(headlineContent={Text(label)},trailingContent={
-                    OrderHandle(list,domain,!saving,prefs.tr("排序")+" "+label,moving={}) { target ->
+                    OrderHandle(list, domain, !saving, prefs.tr("排序") + " " + label, prefs,
+                        domains.getOrNull(i - 1), domains.getOrNull(i + 1)) { target ->
                         move(i,domains.indexOf(target as? String))
                     }
                 }, modifier=Modifier.semantics {

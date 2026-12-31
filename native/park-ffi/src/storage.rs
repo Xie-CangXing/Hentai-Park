@@ -87,6 +87,7 @@ impl Request {
 #[derive(uniffi::Object)]
 pub struct ProgressStore {
     ledger: Ledger,
+    pub(crate) block_undos: std::sync::Mutex<Vec<std::sync::Weak<crate::LibraryBlockUndo>>>,
     pub(crate) chats:
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<crate::TavernChat>>>,
     pub(crate) images: Arc<park_media::ImagePool>,
@@ -260,6 +261,7 @@ impl ProgressStore {
             .clamp(2, 12);
         Ok(Arc::new(Self {
             ledger: Ledger::new(db)?,
+            block_undos: Default::default(),
             chats: Default::default(),
             images: park_media::ImagePool::new(16, image_concurrency as usize),
             image_cache_limit: settings["cacheLimitMb"]

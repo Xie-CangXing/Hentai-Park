@@ -205,6 +205,30 @@ extension Notification.Name {
   #endif
 }
 
+struct DownloadRemoval {
+  let total: Int
+  var deleted = 0
+  var failures = 0
+  var examples: [String] = []
+  var stopping = false
+  var running = true
+  var processed: Int { deleted + failures }
+  var remaining: Int { total - processed }
+
+  func summary(_ tr: (String) -> String) -> String {
+    if running {
+      return tr("已处理 {done}/{total} 项")
+        .replacingOccurrences(of: "{done}", with: String(processed))
+        .replacingOccurrences(of: "{total}", with: String(total))
+    }
+    let result = tr("已删除 {done} 项，失败 {failed} 项")
+      .replacingOccurrences(of: "{done}", with: String(deleted))
+      .replacingOccurrences(of: "{failed}", with: String(failures))
+    return remaining == 0 ? result : result + " · " +
+      tr("未执行 {count} 项").replacingOccurrences(of: "{count}", with: String(remaining))
+  }
+}
+
 @MainActor final class DownloadSelection: ObservableObject {
   @Published var status: Int32?
   @Published var kind: String?
@@ -212,6 +236,41 @@ extension Notification.Name {
   @Published var selecting = false
   @Published var busy = false
   @Published var selected = Set<LibraryWorkID>()
+  @Published private(set) var removal: DownloadRemoval?
+
+  func stopRemoval() {
+    guard removal?.running == true else { return }
+    removal?.stopping = true
+  }
+
+  func dismissRemoval() {
+    if removal?.running == false { removal = nil }
+  }
+
+  // The window owns progress across sidebar changes. Never interrupt a file operation
+  // midway, and do not start another after the selection or privacy context is gone.
+  func removeSelected(_ snapshot: [LibraryWork], remove: @MainActor (LibraryWork) async throws -> Void) async {
+    guard !busy, selecting, !snapshot.isEmpty, snapshot.allSatisfy({ selected.contains($0.libraryID) }) else { return }
+    busy = true
+    defer { busy = false }
+    removal = DownloadRemoval(total: snapshot.count)
+    for work in snapshot {
+      guard removal?.stopping == false, !Task.isCancelled else { break }
+      guard selected.contains(work.libraryID) else { continue }
+      do {
+        try await remove(work)
+        guard removal != nil else { return }
+        selected.remove(work.libraryID)
+        removal?.deleted += 1
+      } catch {
+        guard removal != nil else { return }
+        removal?.failures += 1
+        if let count = removal?.examples.count, count < 3 { removal?.examples.append(work.title) }
+      }
+    }
+    removal?.running = false
+    if selected.isEmpty { selecting = false }
+  }
 
   func rows(_ works: [LibraryWork]) -> [LibraryWork] {
     works.filter { work in
@@ -228,6 +287,7 @@ extension Notification.Name {
   }
 
   func finish() {
+    removal = nil
     selected.removeAll()
     selecting = false
   }
@@ -344,8 +404,8 @@ extension Notification.Name {
           ForEach(kinds, id: \.0) { kind, label in Text(tr(label)).tag(Optional(kind)) }
         }.pickerStyle(.inline)
       } label: {
-        Label(tr(kinds.first { $0.0 == selection.kind }?.1 ?? "全部类型"), systemImage: "square.stack")
-      }.buttonStyle(ParkGlassPillButtonStyle())
+        ParkFilterLabel(title: tr(kinds.first { $0.0 == selection.kind }?.1 ?? "全部类型"))
+      }.buttonStyle(.borderless)
         .accessibilityLabel(Text(tr("媒体类型")))
         .accessibilityValue(Text(tr(kinds.first { $0.0 == selection.kind }?.1 ?? "全部")))
       Menu {
@@ -357,11 +417,16 @@ extension Notification.Name {
         }.pickerStyle(.inline)
       } label: {
         let label = selection.status.flatMap { statuses.indices.contains(Int($0)) ? statuses[Int($0)] : nil }
-        Label(tr(label ?? "下载状态"), systemImage: "line.3.horizontal.decrease")
-      }.buttonStyle(ParkGlassPillButtonStyle())
+        ParkFilterLabel(title: tr(label ?? "下载状态"))
+      }.buttonStyle(.borderless)
+      .accessibilityLabel(Text(tr("下载状态")))
+      .accessibilityValue(Text(tr(selection.status.flatMap { statuses.indices.contains(Int($0)) ? statuses[Int($0)] : nil } ?? "全部")))
       Button { selection.selecting = true } label: {
-        Label(tr("批量选择"), systemImage: "checkmark.circle")
-      }.buttonStyle(ParkGlassPillButtonStyle()).disabled(selectable.isEmpty)
+        Text(tr("批量选择"))
+          #if os(iOS)
+          .frame(minHeight: 44).contentShape(Rectangle())
+          #endif
+      }.buttonStyle(.borderless).disabled(selectable.isEmpty)
     }
   }
 
@@ -404,7 +469,7 @@ extension Notification.Name {
           if needsTools { modeButton() }
           actions
         }
-      }.padding(.horizontal, 16)
+      }.padding(.horizontal, 16).disabled(busy)
       Group {
         if selection.selecting {
           ParkFlowLayout {
@@ -416,13 +481,32 @@ extension Notification.Name {
             }.disabled(selectedWorks.isEmpty)
           }
         } else if needsTools { filters }
-      }.padding(.horizontal, 16).padding(.vertical, 3)
+      }.padding(.horizontal, 16).padding(.vertical, 3).disabled(busy)
       if let importMessage { Text(tr(importMessage)).padding(.horizontal) }
+      if let removal = selection.removal {
+        VStack(alignment: .leading, spacing: 4) {
+          ParkFlowLayout {
+            Text(removal.summary(tr)).monospacedDigit().accessibilityAddTraits(.updatesFrequently)
+            if removal.running {
+              if removal.stopping { Text(tr("正在完成当前项…")).foregroundStyle(.secondary) }
+              else if removal.remaining > 1 {
+                Button(tr("停止后续删除")) { selection.stopRemoval() }
+                  .buttonStyle(ParkGlassPillButtonStyle())
+              }
+            } else {
+              Button(tr("关闭")) { selection.dismissRemoval() }.buttonStyle(ParkGlassPillButtonStyle())
+            }
+          }
+          if !removal.running && !removal.examples.isEmpty {
+            Text(removal.examples.joined(separator: "、")).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
+          }
+        }.padding(.horizontal)
+      }
       if failed { Text(tr("操作失败，请重试")).padding(.horizontal) }
       if catalogFailed {
         HStack {
           Text(tr("站点加载失败，请重试"))
-          Button(tr("重试")) { catalogRetry += 1 }
+          Button(tr("重试")) { catalogRetry += 1 }.disabled(busy)
         }.padding(.horizontal)
       }
     }
@@ -430,8 +514,8 @@ extension Notification.Name {
     .onChange(of: selectable.map(\.libraryID)) { ids in selection.selected.formIntersection(ids) }
     .onChange(of: selection.kind) { _ in selection.finish() }
     .onChange(of: selection.status) { _ in selection.finish() }
-    .sheet(isPresented: $showFolders) { FolderBooks(tr: tr, incognito: incognito).id(incognito) }
-    .sheet(isPresented: $showLimits) {
+    .parkSheet(isPresented: $showFolders) { FolderBooks(tr: tr, incognito: incognito).id(incognito) }
+    .parkSheet(isPresented: $showLimits) {
       DownloadLimitSettings(session: session, tr: tr, changed: queue.refresh, wifiChanged: queue.changeWiFiRule)
     }
     .fileImporter(isPresented: $showImport, allowedContentTypes: [.zip, UTType(filenameExtension: "cbz") ?? .archive]) { result in
@@ -458,7 +542,6 @@ extension Notification.Name {
       do { try await selection.loadSiteKinds(session, sources: untypedSources) }
       catch { if !Task.isCancelled { catalogFailed = true } }
     }
-    .disabled(busy)
     .alert(tr("删除下载？"), isPresented: $confirming) {
       Button(tr("删除"), role: .destructive) {
         let snapshot = selectedWorks
@@ -466,17 +549,12 @@ extension Notification.Name {
           importMessage = "选择已变化，请重新确认。"
           return
         }
-        selection.busy = true; failed = false
+        failed = false
         importMessage = nil
         Task {
-          defer { selection.busy = false }
-          do {
-            for work in snapshot {
-              try await queue.remove(work, fallback: session)
-              selection.selected.remove(work.libraryID)
-            }
-            selection.finish()
-          } catch { failed = true }
+          await selection.removeSelected(snapshot) { work in
+            try await queue.remove(work, fallback: session)
+          }
         }
       }
       Button(tr("取消"), role: .cancel) {}
@@ -511,6 +589,47 @@ extension Notification.Name {
   private struct CatalogRequest: Equatable {
     let sources: Set<String>
     let retry: Int
+  }
+}
+
+@MainActor struct DownloadTransferProgress: View {
+  let session: ProgressSession
+  let work: LibraryWork
+  let state: Int32
+  let label: String
+  @Environment(\.scenePhase) private var phase
+  @State private var info: DownloadRowInfo?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 6) {
+        if state == 1 && (info?.total ?? 0) == 0 {
+          ProgressView().controlSize(.small)
+        }
+        Text(label)
+        if let info, info.total > 0 {
+          Text("\(info.done) / \(info.total)").monospacedDigit()
+        } else if let info, info.bytes > 0 {
+          Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: info.bytes), countStyle: .file))
+            .monospacedDigit()
+        }
+      }.font(.subheadline).foregroundStyle(.secondary)
+      if let info, info.total > 0 {
+        ProgressView(value: Double(min(info.done, info.total)), total: Double(info.total))
+          .progressViewStyle(.linear)
+      }
+    }
+    .accessibilityElement(children: .combine)
+    .task(id: phase) {
+      guard phase == .active else { return }
+      repeat {
+        let snapshot = try? await session.downloadRowInfo(work)
+        guard !Task.isCancelled else { return }
+        info = snapshot
+        guard state == 1 else { return }
+        do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+      } while !Task.isCancelled
+    }
   }
 }
 
@@ -554,7 +673,7 @@ extension Notification.Name {
       .task(id: videoRevision) {
         if work.media == "video" { videoInfo = try? await session.videoDownloadInfo(work) }
       }
-      .sheet(isPresented: $choosingLine) {
+      .parkSheet(isPresented: $choosingLine) {
         DownloadLinePicker(session: session, work: work, tr: tr)
       }
       .sheet(isPresented: Binding(get: { shareEpisode != nil }, set: { if !$0 { shareEpisode = nil } })) {
@@ -562,7 +681,7 @@ extension Notification.Name {
           VideoEpisodeShare(session: session, work: work, chapter: chapter, tr: tr)
         }
       }
-      .sheet(isPresented: $editing) {
+      .parkSheet(isPresented: $editing) {
         ChapterRemovalSheet(work: work, session: session, tr: tr)
       }
       .alert(tr("删除下载？"), isPresented: $confirming) {
@@ -753,7 +872,7 @@ extension Notification.Name {
     Button(tr("分类")) { editing = true }.buttonStyle(.borderless)
       .accessibilityHint(Text(work.title))
       .accessibilityIdentifier("category:" + work.source + ":" + work.workId)
-      .sheet(isPresented: $editing) { DownloadCategorySheet(work: work, session: session, tr: tr) }
+      .parkSheet(isPresented: $editing) { DownloadCategorySheet(work: work, session: session, tr: tr) }
   }
 }
 
@@ -977,7 +1096,7 @@ extension Notification.Name {
         }
       }.disabled(jobs.running(work.libraryID, pdf: true))
     }
-    .sheet(isPresented: $choosing) {
+    .parkSheet(isPresented: $choosing) {
       VStack(alignment: .leading, spacing: 16) {
         Text(tr("导出 PDF")).font(.headline)
         Picker(tr("每个文件最多页数"), selection: $limit) {

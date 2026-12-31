@@ -2,6 +2,7 @@ package com.hentaipark.hentai_park
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,11 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.platform.ViewConfiguration
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
@@ -36,10 +33,16 @@ import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.*
 import uniffi.park_ffi.*
 
+// Keep the viewport on the same rows instead of following the moved key off screen.
+internal fun LazyListState.keepPositionOnReorder() {
+    requestScrollToItem(firstVisibleItemIndex, firstVisibleItemScrollOffset)
+}
+
 @Composable
 internal fun OrderHandle(list: LazyListState, key: Any, enabled: Boolean, label: String,
-                         moving: (Boolean) -> Unit = {}, width: Dp = 48.dp, compact: Boolean = false,
-                         move: (Any) -> Unit) {
+                         prefs: ReaderPreferences, previous: Any?, next: Any?,
+                         moving: (Boolean) -> Unit = {}, move: (Any) -> Unit) {
+    var expanded by remember(key, previous, next, enabled) { mutableStateOf(false) }
     var active by remember(key) { mutableStateOf(false) }
     var pointer by remember { mutableFloatStateOf(0f) }
     val latestMove by rememberUpdatedState(move)
@@ -63,15 +66,11 @@ internal fun OrderHandle(list: LazyListState, key: Any, enabled: Boolean, label:
             if (delta != 0f) list.scrollBy(delta)
         }
     }
-    val viewConfiguration = LocalViewConfiguration.current
-    val handleConfiguration = remember(viewConfiguration, compact) {
-        if (!compact) viewConfiguration else object : ViewConfiguration by viewConfiguration {
-            override val minimumTouchTargetSize = DpSize(24.dp, 24.dp)
-        }
-    }
-    val handleSize = if (compact) Modifier.size(24.dp) else Modifier.width(width).height(48.dp)
-    CompositionLocalProvider(LocalViewConfiguration provides handleConfiguration) {
-        Box(handleSize.pointerInput(key, enabled) {
+    Box {
+        Box(Modifier.size(48.dp).clickable(
+            enabled = enabled && (previous != null || next != null),
+            role = Role.Button, onClick = { expanded = true },
+        ).pointerInput(key, enabled) {
             if (!enabled) return@pointerInput
             try {
                 detectDragGestures(onDragStart = {
@@ -91,6 +90,15 @@ internal fun OrderHandle(list: LazyListState, key: Any, enabled: Boolean, label:
                 }
             } finally { if (active) { active = false; latestMoving(false) } }
         }, contentAlignment=Alignment.Center) { Icon(painterResource(R.drawable.drag_handle), label) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for ((target, text) in listOf(previous to "上移", next to "下移")) {
+                if (target == null) continue
+                DropdownMenuItem(text = { Text(prefs.tr(text)) }, onClick = {
+                    expanded = false
+                    if (enabled) latestMove(target)
+                })
+            }
+        }
     }
 }
 
@@ -195,12 +203,13 @@ internal fun CategoryManager(store: ProgressStore, prefs: ReaderPreferences, lea
         catch (cancel: CancellationException) { throw cancel }
         catch (_: StorageException) { error="加载失败" }
     }
-    fun write(action: () -> Unit) {
+    fun write(reordering: Boolean = false, action: () -> Unit) {
         if (busy) return
         busy=true
         scope.launch {
             try {
                 rows=withContext(Dispatchers.IO) { action(); store.libraryCategories(null,null) }
+                if (reordering) list.keepPositionOnReorder()
                 edit=false; delete=null; error=null
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: StorageException.Conflict) {
@@ -219,7 +228,7 @@ internal fun CategoryManager(store: ProgressStore, prefs: ReaderPreferences, lea
         val to=ids.indexOf(destination)
         if (to<0 || !ids.remove(id)) return
         ids.add(to,id)
-        write { store.reorderCategories(ids) }
+        write(reordering = true) { store.reorderCategories(ids) }
     }
     fun begin(row: LibraryCategory?) { target=row; name=row?.name.orEmpty(); error=null; edit=true }
     fun confirmName() {
@@ -283,7 +292,8 @@ internal fun CategoryManager(store: ProgressStore, prefs: ReaderPreferences, lea
                     IconButton(enabled=!busy,onClick={error=null;delete=row}) {
                         Icon(painterResource(R.drawable.delete_action),prefs.tr("删除"))
                     }
-                    OrderHandle(list,row.id,!busy,prefs.tr("排序")+" "+row.name,width=40.dp) { id -> (id as? Long)?.let { move(row.id,it) } }
+                    OrderHandle(list, row.id, !busy, prefs.tr("排序") + " " + row.name, prefs,
+                        rows?.getOrNull(index - 1)?.id, rows?.getOrNull(index + 1)?.id) { id -> (id as? Long)?.let { move(row.id,it) } }
                 }
                 HorizontalDivider()
             }

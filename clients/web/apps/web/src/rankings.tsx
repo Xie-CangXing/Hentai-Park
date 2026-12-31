@@ -699,29 +699,17 @@ export function RankingsPage({ search, navigate }: { search: string; navigate: (
                 <div className="ranking-body">
                   <div className="ranking-main">
                     {item.coverAuthorization ? (
-                      directDetailHref ? (
-                        <a
-                          href={directDetailHref}
-                          className={`ranking-cover ${activeCategory === 'jav' ? 'is-jav' : ''}`}
-                          onClick={(e) => jump(e, directDetailHref, navigate)}
-                          aria-label={item.title}
-                        >
-                          <CoverImage authorization={item.coverAuthorization} alt="" className="ranking-cover-img" allowUnblur={!item.coverBlurred} />
-                        </a>
-                      ) : hasDetail ? (
-                        <button
-                          type="button"
-                          className={`ranking-cover ${activeCategory === 'jav' ? 'is-jav' : ''}`}
-                          onClick={openCrossDetail}
-                          aria-label={item.title}
-                        >
-                          <CoverImage authorization={item.coverAuthorization} alt="" className="ranking-cover-img" allowUnblur={!item.coverBlurred} />
-                        </button>
-                      ) : (
-                        <div className={`ranking-cover ${activeCategory === 'jav' ? 'is-jav' : ''}`}>
-                          <CoverImage authorization={item.coverAuthorization} alt={item.title} className="ranking-cover-img" allowUnblur={!item.coverBlurred} />
-                        </div>
-                      )
+                      <div className={`ranking-cover ${activeCategory === 'jav' ? 'is-jav' : ''}`} data-blurred={item.coverBlurred}>
+                        <CoverImage authorization={item.coverAuthorization} alt={hasDetail ? '' : item.title}
+                          className="ranking-cover-img" allowUnblur sourceBlurred={item.coverBlurred} />
+                        {directDetailHref ? (
+                          <a className="ranking-cover-open" href={directDetailHref} aria-label={item.title}
+                            onClick={e => jump(e, directDetailHref, navigate)} />
+                        ) : hasDetail ? (
+                          <button type="button" className="ranking-cover-open" onClick={openCrossDetail}
+                            aria-label={item.title} />
+                        ) : null}
+                      </div>
                     ) : null}
 
                     <div className="ranking-info-top">

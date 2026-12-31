@@ -256,6 +256,7 @@ media: { mode: 'native', scope: 'session', origin: 'https://example.com' },
 ```
 
 - `media.mode`는 `'native'` 또는 `'browser'`입니다. `media.origin`은 플러그인의 소속 사이트에 속해야 하고, HTTPS 기본 포트 443을 쓰며, 인증 정보·쿼리·프래그먼트를 포함하지 않습니다.
+- 브라우저 모드에서는 `videos()`가 반환하는 `headers.Origin`으로 HLS 재생을 시작할 출처를 지정할 수 있습니다. `domains`에 속한 HTTPS 출처만 입력하며, 생략하면 `media.origin`을 사용합니다.
 - `'native'`: 사이트 Cookie, Authorization, 프록시 인증을 쓰지 않는 별도 클라이언트로 연결 전에 각 리디렉션을 검사합니다. `Referer`, `Origin`, `Accept`, `Accept-Language`만 허용합니다. 앞의 둘은 언어 하위 도메인을 포함한 선언된 사이트에 속하며 `Origin`에는 origin만 포함합니다.
 - 선택 항목인 `media.referrerDomains`는 네이티브 동영상 미디어에서만 사용하며 유효한 공개 도메인을 최대 16개 지정합니다(하위 도메인 포함). 위 사이트 도메인 제한의 예외로 `Referer` 허용 출처만 추가합니다. `Origin`, 미디어 URL, 문서 탐색 또는 Cookie 권한은 확장하지 않으며 `imageNetwork`나 브라우저 미디어에는 사용할 수 없습니다.
 - 응답은 스트리밍 중에 크기를 제한하고 최종 주소를 다시 확인합니다. 재생목록 최대 2 MiB, 세그먼트 최대 32 MiB, AES-128 키는 정확히 16바이트입니다. 초과, 빈 응답, 허용되지 않은 주소는 모두 거부합니다.

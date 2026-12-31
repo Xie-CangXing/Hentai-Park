@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useId, useEffect, useRef, useState } from 'react';
 import { confirmAction } from '@hentai-park/design-system';
 import { api, request } from './api.js';
 import { t } from './i18n.js';
@@ -16,6 +16,17 @@ export type TavernConnection = {
   version: number;
 };
 
+function serviceAddress(text: string) {
+  try {
+    const address = new URL(text.trim());
+    if (address.username || address.password || address.search || address.hash) return null;
+    if (address.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname)) return address;
+    return address.protocol === 'https:' ? address : null;
+  } catch {
+    return null;
+  }
+}
+
 const field = { flexDirection: 'column' as const, alignItems: 'stretch', gap: 8, width: '100%', maxWidth: '36rem', minWidth: 0 };
 
 export function TavernConnectionEditor({
@@ -32,12 +43,19 @@ export function TavernConnectionEditor({
   const [endpoint, setEndpoint] = useState('');
   const [model, setModel] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
+  const endpointHint = useId();
+  const keyHint = useId();
   const [apiKey, setApiKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const address = serviceAddress(endpoint);
+  const local = address?.protocol === 'http:';
+  const invalidAddress = !!endpoint.trim() && !address;
+  const sameService = !!selected && !!address && address.href.replace(/\/+$/, '') === selected.endpoint;
+  const keepKey = selected?.hasKey && sameService && !clearKey && !local;
   const callback = useRef(onSelect);
   callback.current = onSelect;
 
@@ -76,16 +94,17 @@ export function TavernConnectionEditor({
 
   const changed = () => {
     setDirty(true);
+    setMessage('');
     callback.current(undefined, false);
   };
 
   const fetchModels = async () => {
-    if (!endpoint.trim()) return;
+    if (!address) return;
     setBusy(true);
     setMessage('');
     try {
       const res = await api.tavernListModels({
-        connectionId: selected?.connectionId,
+        connectionId: keepKey && !apiKey ? selected?.connectionId : undefined,
         endpoint: endpoint.trim(),
         ...(apiKey ? { apiKey } : {}),
       });
@@ -124,7 +143,7 @@ export function TavernConnectionEditor({
           }),
         }),
       });
-      await load();
+      setItems(previous => [value, ...previous.filter(item => item.connectionId !== value.connectionId)]);
       choose(value);
       setMessage(t('模型连接已安全保存。'));
     } catch (error) {
@@ -155,34 +174,50 @@ export function TavernConnectionEditor({
         {t('服务地址 ')}
         <input
           type="url"
+          aria-label={t('服务地址')}
+          aria-invalid={invalidAddress || undefined}
           disabled={disabled || busy}
           value={endpoint}
           onChange={(e) => {
             if (e.target.value !== endpoint) {
               setApiKey('');
+              setAvailableModels([]);
               setClearKey(false);
             }
             setEndpoint(e.target.value);
             changed();
           }}
-          placeholder="https://api.openai.com/v1 / https://api.anthropic.com/v1"
+          placeholder="https://api.openai.com/v1"
+          aria-describedby={endpointHint}
         />
+        <small id={endpointHint}>
+          {t("支持 OpenAI 兼容接口与 Anthropic Messages 接口。本机模式支持无密钥的 HTTP 回环服务；密钥加密保存在当前实例。")}
+          {invalidAddress && <span role="alert"> {t('请使用 HTTPS 或本机回环地址，且不要包含账号、查询参数或片段。')}</span>}
+        </small>
       </label>
       <label className="form-row" style={field}>
         {t('API密钥 ')}
         <input
           type="password"
           autoComplete="off"
-          disabled={disabled || busy}
+          aria-label={t('API密钥')}
+          disabled={disabled || busy || local || clearKey}
           value={apiKey}
-          placeholder={selected?.hasKey && !dirty ? t('已保存；留空保持现有密钥') : t('可选；HTTP本机服务必须留空')}
+          aria-describedby={keyHint}
           onChange={(e) => {
             setApiKey(e.target.value);
             changed();
           }}
         />
+        <small id={keyHint} aria-live="polite">
+          {selected?.hasKey && !sameService
+            ? t('更换服务地址后不会沿用原密钥。保存时会移除原密钥。') + ' '
+            : null}
+          {keepKey ? t('已保存；留空保持现有密钥') : clearKey
+            ? t('清除此连接的密钥') : t('可选；HTTP本机服务必须留空')}
+        </small>
       </label>
-      {selected?.hasKey ? (
+      {selected?.hasKey && sameService ? (
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44 }}>
           <input
             type="checkbox"
@@ -190,6 +225,7 @@ export function TavernConnectionEditor({
             checked={clearKey}
             onChange={(e) => {
               setClearKey(e.target.checked);
+              if (e.target.checked) setApiKey('');
               changed();
             }}
           />
@@ -203,7 +239,7 @@ export function TavernConnectionEditor({
           <button
             type="button"
             className="chip"
-            disabled={disabled || busy || !endpoint.trim()}
+            disabled={disabled || busy || !address}
             onClick={() => void fetchModels()}
           >
             {t('拉取模型列表')}
@@ -211,6 +247,7 @@ export function TavernConnectionEditor({
         </div>
         {availableModels.length > 0 ? (
           <select
+            aria-label={t('模型')}
             disabled={disabled || busy}
             value={model}
             onChange={(e) => {
@@ -226,6 +263,7 @@ export function TavernConnectionEditor({
           </select>
         ) : null}
         <input
+          aria-label={t('模型')}
           disabled={disabled || busy}
           value={model}
           onChange={(e) => {
@@ -251,8 +289,8 @@ export function TavernConnectionEditor({
         />
       </label>
 
-      <div className="action-row">
-        <button className="chip" disabled={disabled || busy || !endpoint || !model} onClick={() => void save()}>
+      <div className="action-row connection-actions">
+        <button className="chip" disabled={disabled || busy || !address || !model.trim()} onClick={() => void save()}>
           {t('保存模型连接')}
         </button>
         {selected ? (

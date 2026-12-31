@@ -21,7 +21,7 @@
 
 单用户实例不携带用户、租户或角色字段。认证使用 HttpOnly、SameSite=Strict 会话 Cookie，HTTPS 来源同时设置 Secure；URL 不包含 Token、Cookie 或私有验证参数。
 
-`GET /session` 返回 `{sessionId, mode, authenticated, locked, hasPin, hasInstanceCredential, csrfToken?, requestId}`，其中 `sessionId` 是不可用于认证的公开会话标识，实际会话凭据只在 HttpOnly Cookie 中。Server 登录提交 `{token}` 并使用实例的 `AUTH_TOKEN` 验证，成功后轮换会话和 CSRF；业务写请求携带 `Origin`、会话 Cookie 和 `x-csrf-token`。Local 模式限回环 Host，可自动建立会话；启用应用锁后可用已配置的独立 PIN 或实例凭据解锁。退出、会话过期或应用锁闲置超时会撤销该会话的媒体授权并关闭其事件流。Local 默认 HTTP 仅用于可信回环环境；Server 按[部署说明](../../clients/web/DEPLOYMENT.md)支持私网 HTTP 直连或显式指定一个浏览器来源。HTTP 直连检查 Host 和连接方地址（内部健康检查除外），按请求实际 Host 和端口匹配写请求 Origin，不信任转发头。
+`GET /session` 返回 `{sessionId, mode, authenticated, locked, hasPin, hasInstanceCredential, csrfToken?, requestId}`，其中 `sessionId` 是不可用于认证的公开会话标识，实际会话凭据只在 HttpOnly Cookie 中。Server 登录提交 `{token}` 并使用实例的 `AUTH_TOKEN` 验证，成功后轮换会话和 CSRF；业务写请求携带 `Origin`、会话 Cookie 和 `x-csrf-token`。Local 模式限回环 Host，可自动建立会话；启用应用锁后可用已配置的独立 PIN 或实例凭据解锁。退出、会话过期或应用锁闲置超时会撤销该会话的媒体授权并关闭其事件流。Local 默认 HTTP 仅用于可信回环环境；Server 按[部署说明](../../clients/web/DEPLOYMENT.md)支持私网 HTTP 直连，也可用 `WEB_ALLOWED_ORIGIN` 指定一个或多个逗号分隔的浏览器来源。多来源使用不同主机名，按原始 Host 和端口选择入口，写请求 Origin 必须匹配该入口，登录会话按来源隔离。HTTP 直连额外检查 Host 和连接方地址（内部健康检查除外），不信任转发头。
 
 ## 2. 发现、搜索和作品
 
@@ -253,7 +253,7 @@ legacy参数仅在source-runtime单一适配器转换：metadataDetail接收(id,
 - POST /recordings需source/workId/chapterId、confirmed、durationSeconds(1..3600)、maxBytes(1MiB..2GiB)、requestKey。POST /recordings/:id/stop保留已提交分片并结束；普通直播下载仍拒绝。
 - categories 提供名称 CRUD、排序和版本。DELETE history 按指定记录、时间、站点与分区范围或全部历史清理。library/works 读取缓存。POST library/check-updates 检查收藏目录变化，请求体可传收藏分类 ID `category`，仅检查该分类中的收藏。省略时检查全部收藏。recent 使用 contentUpdatedAt。
 - subscription-events提供带稳定内容身份、关联目标及跳转信息的更新；events/read只接eventIds。目标先normalize，再query/check；基线扫描游标可恢复，账号/设置/插件语义变化重建基线。
-- translate与search/translate仅在启用内容翻译且本次confirmed时向固定翻译服务发送选定文字。tag-packs导入/导出/删除按来源和语言分区，原文与搜索身份不变。
+- `translate` 和 `search/translate` 仅在启用内容翻译且本次 `confirmed` 为真时可用。服务端先复用已保存的同一原文和目标语言的译文，未命中时才请求固定翻译服务。每段成功后持久化，无痕模式不写入。tag-packs导入/导出/删除按来源和语言分区，原文与搜索身份不变。
 
 旧版 GET 导出同样拒绝账号、Cookie 和模型密钥分区。备份导出响应是纯备份文件，请求跟踪号仅在响应头。源设置从Host读取只读快照；source_settings/source_accounts只保存待导入队列，成功持久恢复后消费。普通源设置不包含密码声明或内部账号标志；账户/Cookie须显式选择。预览与提交均做私有结构校验，提交按当时数据库状态重新计算合并。
 

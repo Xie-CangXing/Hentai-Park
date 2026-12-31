@@ -111,17 +111,20 @@ internal static class ComicReaderView
         };
         var prevBtn = ParkKit.TonalButton("←");
         var nextBtn = ParkKit.TonalButton("→");
-        var progressButton = new Button { Content = pageBadge, IsEnabled = false };
+        var pagePrompt = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        pagePrompt.Children.Add(pageBadge);
+        pagePrompt.Children.Add(new FontIcon { Glyph = "\uE70D", FontSize = 10 });
+        var progressButton = new Button { Content = pagePrompt, IsEnabled = false };
         var dualBtn = ParkKit.TonalButton(L.Tr("双页并排"), selected: UseDualPages());
         var displayBtn = ParkKit.TonalButton(L.Tr("阅读设置"), "\uE713");
         var fullBtn = ParkKit.CompactIconButton("\uE740", L.Tr("全屏") + " (F11)",
             () => NativeWindowHelper.ToggleFullScreen(hostWindow));
+        var labelFullScreen = ReaderSurface.BindFullScreenButton(hostWindow, fullBtn);
         void LabelControls()
         {
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(prevBtn, L.Tr("上一页"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(nextBtn, L.Tr("下一页"));
-            ToolTipService.SetToolTip(fullBtn, L.Tr("全屏") + " (F11)");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(fullBtn, L.Tr("全屏"));
+            labelFullScreen();
         }
         LabelControls();
         root.RefreshLabels = () =>
@@ -497,21 +500,49 @@ internal static class ComicReaderView
         var progressFlyout = new Flyout();
         progressFlyout.Opening += (_, _) =>
         {
-            var slider = new Slider
+            if (pages.Count == 0) return;
+            var panel = new StackPanel { Spacing = 8, Width = Math.Clamp(root.ActualWidth - 80, 160, 420) };
+            var slider = new SeekSlider
             {
-                Header = L.Tr("阅读进度"), Minimum = 1, Maximum = pages.Count,
-                StepFrequency = 1, SmallChange = 1, LargeChange = 1,
-                Width = 220, Value = currentIndex + 1,
+                Minimum = 1, Maximum = pages.Count, StepFrequency = 1, SmallChange = 1, LargeChange = 1,
+                Value = currentIndex + 1, HorizontalAlignment = HorizontalAlignment.Stretch,
             };
-            slider.ValueChanged += (_, change) =>
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, L.Tr("阅读进度"));
+            var number = new NumberBox
             {
-                var index = (int)Math.Round(change.NewValue) - 1;
+                Header = L.Tr("页码"), Minimum = 1, Maximum = pages.Count, SmallChange = 1,
+                Value = currentIndex + 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            };
+            bool updating = false;
+            void Navigate(double value)
+            {
+                if (updating || pages.Count == 0) return;
+                var index = double.IsFinite(value) ? Math.Clamp((int)Math.Round(value) - 1, 0, pages.Count - 1) : currentIndex;
+                updating = true;
+                try
+                {
+                    number.Value = index + 1;
+                    slider.Sync(index + 1, pages.Count);
+                }
+                finally { updating = false; }
                 if (index == currentIndex) return;
                 secondHalf = false;
                 currentIndex = index;
                 RenderCurrentSpread();
+            }
+            number.ValueChanged += (_, change) => Navigate(change.NewValue);
+            slider.Commit = Navigate;
+            slider.ValueChanged += (_, change) =>
+            {
+                if (!slider.Previewing) return;
+                updating = true;
+                try { number.Value = Math.Round(change.NewValue); }
+                finally { updating = false; }
             };
-            progressFlyout.Content = slider;
+            slider.PreviewCanceled = () => Navigate(currentIndex + 1);
+            panel.Children.Add(number);
+            panel.Children.Add(slider);
+            progressFlyout.Content = panel;
         };
         progressButton.Flyout = progressFlyout;
 
@@ -571,8 +602,7 @@ internal static class ComicReaderView
                 if (verticalMode) strip?.ScrollViewport(reverse ? -1 : 1);
                 else StepPages(reverse ? -1 : 1);
             }
-            else if (e.Key == VirtualKey.F11) NativeWindowHelper.ToggleFullScreen(hostWindow);
-            else return;
+            else if (!ReaderSurface.HandleFullScreen(hostWindow, e.Key, e.KeyStatus.WasKeyDown)) return;
             e.Handled = true;
         };
 

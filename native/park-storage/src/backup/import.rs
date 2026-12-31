@@ -119,6 +119,41 @@ impl DecodedBackup {
         Ok(Self(data))
     }
 
+    /// Section presence only. Never expose values, paths, cookies, or account identifiers.
+    pub fn contents(&self) -> Result<BackupContents> {
+        let data = &self.0;
+        let sites = &data["sources"];
+        // Check both maps even if the first one already contains sessions.
+        // Reject malformed section containers before offering a restore.
+        for section in [sites, &data["settings"], &data["library"], &data["subscriptions"], &data["tavern"]] {
+            if !section.is_null() && !section.is_object() {
+                return Err(Error::Invalid);
+            }
+        }
+        if !data["readingNotes"].is_null() && !data["readingNotes"].is_array() {
+            return Err(Error::Invalid);
+        }
+        let present = |field: &Value| -> Result<bool> {
+            if field.is_null() {
+                return Ok(false);
+            }
+            Ok(!field.as_object().ok_or(Error::Invalid)?.is_empty())
+        };
+        let cookies = present(&sites["cookies"])?;
+        let accounts = present(&sites["data"])?;
+        let credentials = cookies || accounts;
+        let library = !data["library"].is_null();
+        let settings = !data["settings"].is_null();
+        let sources = !sites.is_null();
+        let notes = !data["readingNotes"].is_null();
+        let subscriptions = !data["subscriptions"].is_null();
+        let tavern = !data["tavern"].is_null();
+        if !(library || settings || sources || notes || subscriptions || tavern) {
+            return Err(Error::Invalid);
+        }
+        Ok(BackupContents { library, settings, sources, notes, subscriptions, tavern, credentials })
+    }
+
     pub fn portable(
         self,
         root: &Path,
@@ -130,6 +165,16 @@ impl DecodedBackup {
     pub fn desktop(self, root: &Path, installed: &Object) -> Result<Import> {
         super::desktop::plan_desktop(root, self.0, installed)
     }
+}
+
+pub struct BackupContents {
+    pub library: bool,
+    pub settings: bool,
+    pub sources: bool,
+    pub notes: bool,
+    pub subscriptions: bool,
+    pub tavern: bool,
+    pub credentials: bool,
 }
 
 pub struct Import {

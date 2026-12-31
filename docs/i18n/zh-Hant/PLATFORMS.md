@@ -47,6 +47,8 @@ iPadOS 15 以上可試用，與 iPhone 共用 IPA。簽署方式、背景工作�
 
 macOS 12 及以上可試用通用 ZIP，支援 Apple 晶片與 Intel。體驗套件採用臨時簽署，尚未通過 Apple 公證。
 
+應用程式使用鑰匙圈中的 `com.hentaipark.hentaiPark.site-storage` 金鑰保護站台登入狀態。更新臨時簽署的應用程式後，macOS 可能再次要求授權。確認應用程式來源可信後，可在系統提示中選擇「永遠允許」。請勿刪除此項目，否則可能無法讀取原有的加密資料。
+
 ## Windows
 
 Windows 提供 x64 與 ARM64 安裝程式及可攜式 ZIP。 可攜版 ZIP 解壓縮後即可執行。標示 `unsigned` 的檔案未經簽署。Windows 備份包含閱讀標註、酒館資源及對話。站點登入狀態可選，還原後請核對原文位置與對話，保留原始檔案。用戶端需要系統裝有 Microsoft Edge WebView2，缺少時所有站點都無法載入，視窗下方會提示原因並提供下載按鈕。

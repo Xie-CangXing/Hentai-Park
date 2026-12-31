@@ -9,6 +9,10 @@ export function PreviewGrid({ title, className, loading, children }: {
 }) {
   const prefs = usePreferences();
   const columns = Number(prefs.settings.previewColumns);
+  // Honor the requested column count only where every preview remains usable.
+  const gridTemplateColumns = columns
+    ? `repeat(auto-fill, minmax(min(100%, max(72px, calc((100% - ${columns - 1} * var(--preview-gap)) / ${columns}))), 1fr))`
+    : undefined;
   return <>
     <div className="preview-grid-header">
       <h2>{title}</h2>
@@ -22,7 +26,7 @@ export function PreviewGrid({ title, className, loading, children }: {
         {[2,3,4,5,6,7,8].map(n => <option key={n} value={n}>{t('每行 {count} 个', {count: n})}</option>)}
       </select>}
     </div>
-    <div className={className} style={columns ? {gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))'} : undefined}>
+    <div className={className} style={{gridTemplateColumns}}>
       {children}
     </div>
   </>;

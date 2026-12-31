@@ -1,4 +1,6 @@
 using Microsoft.UI.Text;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -58,7 +60,7 @@ public static partial class LibraryAndSettingsViews
             statusFilter.Items.Add(new ComboBoxItem { Content = StateLabel(state), Tag = state });
         statusFilter.SelectedItem = statusFilter.Items.OfType<ComboBoxItem>().First(item => Equals(item.Tag, hostWindow.DownloadFilter));
         tools.Children.Add(statusFilter);
-        var removeSelected = ParkKit.TonalButton(L.Tr("删除下载"));
+        var removeSelected = ParkKit.DangerButton(L.Tr("删除下载"));
         removeSelected.IsEnabled = false;
         stack.Children.Add(tools);
         var queueControls = new FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
@@ -68,30 +70,51 @@ public static partial class LibraryAndSettingsViews
         var transfer = ParkKit.TonalButton(L.Tr("更多"), "\uE712");
         Grid.SetColumn(transfer, 1);
         headerRow.Children.Add(transfer);
-        var transferMenu = new MenuFlyout();
-        foreach (var (label, resume, all) in new[] {
-            ("暂停", false, false), ("继续", true, false), ("全部暂停", false, true), ("全部继续", true, true)
-        })
+        DownloadStatus? StateFilter() => (statusFilter.SelectedItem as ComboBoxItem)?.Tag as DownloadStatus?;
+        string? KindFilter() => (mediaFilter.SelectedItem as ComboBoxItem)?.Tag as string;
+        bool Matches(WorkItem work, DownloadStatus status, bool stored = false)
         {
-            List<DownloadTaskItem> Targets() => manager.Snapshot().Where(task =>
-                (all || selected.Contains(task.Uid)) && (resume
-                    ? task.Status is DownloadStatus.Paused or DownloadStatus.Failed
-                    : task.Status is DownloadStatus.Queued or DownloadStatus.Running)).ToList();
-            var item = new MenuFlyoutItem { Text = L.Tr(label) };
-            IEnumerable<WorkItem> OtherTargets() => manager.StoredMovies.Where(m=>all && m.Next!=null && (resume
-                ? m.Status is DownloadStatus.Failed or DownloadStatus.Paused
-                : m.Status is DownloadStatus.Running or DownloadStatus.Queued)).Select(m=>m.Work);
-            transferMenu.Opening += (_, _) => item.Visibility = Targets().Count > 0 || OtherTargets().Any() ? Visibility.Visible : Visibility.Collapsed;
+            var kind = KindFilter();
+            return (StateFilter() is not { } state || state == status) &&
+                (kind is null || kind == work.MediaKind ||
+                    stored && work.MediaKind == "bundle" && work.RawJson["mediaKind"]?.ToString() == kind);
+        }
+
+        var transferMenu = new MenuFlyout();
+        foreach (bool resume in new[] { false, true })
+        {
+            bool Eligible(DownloadStatus status) => resume
+                ? status is DownloadStatus.Paused or DownloadStatus.Failed
+                : status is DownloadStatus.Queued or DownloadStatus.Running;
+            var item = new MenuFlyoutItem();
+            List<DownloadTaskItem> tasks = [];
+            List<WorkItem> movies = [];
+            transferMenu.Opening += (_, _) =>
+            {
+                var selecting = selected.Count > 0;
+                var scoped = selecting || StateFilter() != null || KindFilter() != null;
+                tasks = manager.Snapshot().Where(task => Matches(task.Work, task.Status) &&
+                    (!selecting || selected.Contains(task.Uid)) && Eligible(task.Status)).ToList();
+                movies = selecting ? [] : manager.StoredMovies
+                    .Where(movie => movie.Next != null && Matches(movie.Work, movie.Status, true) && Eligible(movie.Status))
+                    .Select(movie => movie.Work).ToList();
+                var count = tasks.Count + movies.Count;
+                var label = scoped ? (resume ? "继续" : "暂停") : (resume ? "全部继续" : "全部暂停");
+                item.Text = $"{L.Tr(label)} · {count}";
+                item.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            };
             item.Click += async (_, _) =>
             {
-                foreach (var task in Targets())
+                foreach (var task in tasks)
                 {
+                    if (!Eligible(task.Status)) continue;
                     if (resume) manager.ResumeTask(task.Uid);
                     else manager.Pause(task.Uid);
                 }
-                foreach(var work in OtherTargets().ToArray()){
-                    try{await manager.SetNativeQueuedAsync(work,resume);}
-                    catch{feedback.Text=L.Tr("操作失败，请重试");}
+                foreach (var work in movies)
+                {
+                    try { await manager.SetNativeQueuedAsync(work, resume); }
+                    catch { feedback.Text = L.Tr("操作失败，请重试"); }
                 }
             };
             transferMenu.Items.Add(item);
@@ -227,10 +250,10 @@ public static partial class LibraryAndSettingsViews
         void RenderTasks(DownloadList list)
         {
             listHost.Children.Clear();
-            var state = (statusFilter.SelectedItem as ComboBoxItem)?.Tag as DownloadStatus?;
-            var kind = (mediaFilter.SelectedItem as ComboBoxItem)?.Tag as string;
+            var state = StateFilter();
+            var kind = KindFilter();
             var queue = manager.Snapshot();
-            var tasks = queue.Where(t => (state is null || state == t.Status) && (kind is null || kind == t.Work.MediaKind)).ToList();
+            var tasks = queue.Where(t => Matches(t.Work, t.Status)).ToList();
             selected.IntersectWith(tasks.Select(task => task.Uid));
             removeSelected.IsEnabled = !showingDialog && selected.Count > 0;
             removeSelected.Visibility = selected.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -244,7 +267,7 @@ public static partial class LibraryAndSettingsViews
                 panel.Children.Add(new TextBlock { Text = L.Tr("原始记录和本地文件已保留，可以重试或仅移除记录。"), TextWrapping = TextWrapping.Wrap });
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 var retryRecord = ParkKit.TonalButton(L.Tr("重试"));
-                var removeRecord = ParkKit.TonalButton(L.Tr("移除记录"));
+                var removeRecord = ParkKit.DangerButton(L.Tr("移除记录"));
                 async Task Recover(bool remove)
                 {
                     if (showingDialog || !retryRecord.IsEnabled) return;
@@ -274,7 +297,7 @@ public static partial class LibraryAndSettingsViews
                 listHost.Children.Add(panel);
             }
             var storedMovies = manager.StoredMovies;
-            var movies = storedMovies.Where(m => (state is null || state == m.Status) && (kind is null || kind == m.Work.MediaKind || m.Work.MediaKind == "bundle" && m.Work.RawJson["mediaKind"]?.ToString() == kind)).ToList();
+            var movies = storedMovies.Where(m => Matches(m.Work, m.Status, true)).ToList();
             var emptyQueue = !queue.Any() && !storedMovies.Any() && !invalid.Any();
             var unfiltered = state is null && kind is null;
             tools.Visibility = emptyQueue && unfiltered ? Visibility.Collapsed : Visibility.Visible;
@@ -286,59 +309,93 @@ public static partial class LibraryAndSettingsViews
             {
                 var chapters = new StackPanel { Spacing = 6 };
                 var detail = new WorkDetail(movie.Work, "", "", [], movie.Available, "", [], [], [], []);
-                foreach (var chapter in movie.Available)
+                var available = new StackPanel { Spacing = 6 };
+                chapters.Children.Add(available);
+                var loadedCount = 0;
+                var more = ParkKit.TonalButton(L.Tr("加载更多"));
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(more, L.Tr("加载更多") + " · " + movie.Work.Title);
+                void LoadNext(bool moveFocus = false)
                 {
-                    var play = ParkKit.TonalButton(chapter.Title);
-                    play.Click += async (_, _) =>
+                    Button? first = null;
+                    foreach (var chapter in movie.Available.Skip(loadedCount).Take(30))
                     {
-                        try
+                        var play = ParkKit.TonalButton(chapter.Title);
+                        first ??= play;
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(play, chapter.Title);
+                        play.Click += async (_, _) =>
                         {
-                            if (movie.Work.MediaKind == "novel")
+                            try
                             {
-                                NovelReaderView.Open(hostWindow, detail, chapter, offline: true);
-                                return;
+                                if (movie.Work.MediaKind == "novel")
+                                {
+                                    NovelReaderView.Open(hostWindow, detail, chapter, offline: true);
+                                    return;
+                                }
+                                if (movie.Work.MediaKind == "bundle")
+                                {
+                                    hostWindow.NavigatePrimary(() => BundleView.Create(movie.Work,chapter,hostWindow));
+                                    return;
+                                }
+                                var progress = await AppHost.Instance.Library.GetChapterProgressAsync(movie.Work.Source, movie.Work.Id);
+                                if (hostWindow.OwnsActivePage(stack))
+                                    MediaPlayerView.Open(hostWindow, detail, chapter,
+                                        progress.GetValueOrDefault(chapter.Id)?.Position ?? 0, offline: true);
                             }
-                            if (movie.Work.MediaKind == "bundle")
+                            catch { feedback.Text = L.Tr("操作失败，请重试"); }
+                        };
+                        var row = new Grid { ColumnSpacing = 8 };
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        play.HorizontalAlignment = HorizontalAlignment.Stretch;
+                        play.HorizontalContentAlignment = HorizontalAlignment.Left;
+                        play.Content = new TextBlock { Text = chapter.Title, TextWrapping = TextWrapping.Wrap,
+                            MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
+                        ToolTipService.SetToolTip(play, chapter.Title);
+                        var share = ParkKit.TonalButton(L.Tr("分享"));
+                        Grid.SetColumn(share, 1);
+                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(share, L.Tr("分享") + " · " + chapter.Title);
+                        share.Click += async (_, _) =>
+                        {
+                            share.IsEnabled = false;
+                            using var pending = new CancellationTokenSource();
+                            void Leave(object sender, RoutedEventArgs args) => pending.Cancel();
+                            stack.Unloaded += Leave;
+                            try
                             {
-                                hostWindow.NavigatePrimary(() => BundleView.Create(movie.Work,chapter,hostWindow));
-                                return;
+                                var file = await EpisodeShare.CreateAsync(manager, movie.Work, chapter, pending.Token);
+                                pending.Token.ThrowIfCancellationRequested();
+                                hostWindow.ShareFile(file);
                             }
-                            var progress = await AppHost.Instance.Library.GetChapterProgressAsync(movie.Work.Source, movie.Work.Id);
-                            if (hostWindow.OwnsActivePage(stack))
-                                MediaPlayerView.Open(hostWindow, detail, chapter,
-                                    progress.GetValueOrDefault(chapter.Id)?.Position ?? 0, offline: true);
-                        }
-                        catch { feedback.Text = L.Tr("操作失败，请重试"); }
-                    };
-                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                    var share = ParkKit.TonalButton(L.Tr("分享"));
-                    share.Click += async (_, _) =>
+                            catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+                            catch { feedback.Text = L.Tr("操作失败，请重试"); }
+                            finally { stack.Unloaded -= Leave; share.IsEnabled = true; }
+                        };
+                        row.Children.Add(play);
+                        if (movie.Work.MediaKind == "video") row.Children.Add(share);
+                        available.Children.Add(row);
+                        loadedCount++;
+                    }
+                    if (moveFocus && first is not null)
                     {
-                        share.IsEnabled = false;
-                        using var pending = new CancellationTokenSource();
-                        void Leave(object sender, RoutedEventArgs args) => pending.Cancel();
-                        stack.Unloaded += Leave;
-                        try
+                        first.Loaded += (_, _) =>
                         {
-                            var file = await EpisodeShare.CreateAsync(manager, movie.Work, chapter, pending.Token);
-                            pending.Token.ThrowIfCancellationRequested();
-                            hostWindow.ShareFile(file);
-                        }
-                        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
-                        catch { feedback.Text = L.Tr("操作失败，请重试"); }
-                        finally { stack.Unloaded -= Leave; share.IsEnabled = true; }
-                    };
-                    row.Children.Add(play);
-                    if (movie.Work.MediaKind == "video") row.Children.Add(share);
-                    chapters.Children.Add(row);
+                            if (!first.IsLoaded) return;
+                            first.Focus(FocusState.Keyboard);
+                            first.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.15 });
+                        };
+                    }
+                    more.Visibility = loadedCount < movie.Available.Count ? Visibility.Visible : Visibility.Collapsed;
                 }
+                more.Click += (_, _) => LoadNext(moveFocus: more.FocusState == FocusState.Keyboard);
+                chapters.Children.Add(more);
                 if (movie.PendingDeletion.HasValue)
                     chapters.Children.Add(new TextBlock { Text = L.Tr("删除失败，请重试") });
                 else if (movie.Available.Count == 0) chapters.Children.Add(new TextBlock { Text = StateLabel(movie.Status) });
                 if (movie.Next != null)
                 {
                     var resume = movie.Status is DownloadStatus.Failed or DownloadStatus.Paused;
-                    var change = ParkKit.TonalButton(L.Tr(resume ? "继续" : "暂停"));
+                    var change = ParkKit.TonalButton(L.Tr(movie.Status == DownloadStatus.Failed ? "重试" : resume ? "继续" : "暂停"),
+                        movie.Status == DownloadStatus.Failed ? "\uE72C" : resume ? "\uE768" : "\uE769");
                     change.Click += async (_,_) =>
                     {
                         change.IsEnabled = false;
@@ -347,7 +404,7 @@ public static partial class LibraryAndSettingsViews
                     };
                     chapters.Children.Add(change);
                 }
-                var removeNative=ParkKit.TonalButton(movie.PendingDeletion.HasValue ? L.Tr("重试") : L.Tr("删除下载"));
+                var removeNative=ParkKit.DangerButton(movie.PendingDeletion.HasValue ? L.Tr("重试") : L.Tr("删除下载"));
                 removeNative.Click+=async (_,_)=>{
                     if(showingDialog)return;
                     showingDialog=true;
@@ -398,7 +455,7 @@ public static partial class LibraryAndSettingsViews
                 {
                     "novel" => L.Tr("小说"), "voice" => L.Tr("音声"), "video" => L.Tr("视频"), _ => "",
                 };
-                listHost.Children.Add(new Expander
+                var group = new Expander
                 {
                     Header = new TextBlock
                     {
@@ -406,7 +463,14 @@ public static partial class LibraryAndSettingsViews
                         TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis,
                     },
                     Content = chapters, HorizontalAlignment = HorizontalAlignment.Stretch,
-                });
+                };
+                group.Expanding += (_, _) => { if (loadedCount == 0) LoadNext(); };
+                group.Collapsed += (_, _) =>
+                {
+                    available.Children.Clear();
+                    loadedCount = 0;
+                };
+                listHost.Children.Add(group);
             }
             list.SelectionChanged -= SelectionChanged;
             try
@@ -466,7 +530,7 @@ public static partial class LibraryAndSettingsViews
                 if(t.Status==DownloadStatus.Completed && t.Work.MediaKind=="comic")
                 {
                     btns.Children.Add(ComicExportControls.Menu(captured, manager, feedback));
-                    var read = ParkKit.TonalButton(L.Tr("开始阅读"));
+                    var read = ParkKit.PrimaryButton(L.Tr("开始阅读"), "\uE8F1");
                     read.Click += async (_, _) =>
                     {
                         read.IsEnabled = false;
@@ -484,11 +548,12 @@ public static partial class LibraryAndSettingsViews
                     btns.Children.Add(read);
                 }
                 if (t.Status is DownloadStatus.Queued or DownloadStatus.Running)
-                    btns.Children.Add(ParkKit.TonalButton(L.Tr("暂停"), onClick: () => AppHost.Instance.Downloads.Pause(captured.Uid)));
+                    btns.Children.Add(ParkKit.TonalButton(L.Tr("暂停"), "\uE769", onClick: () => AppHost.Instance.Downloads.Pause(captured.Uid)));
                 else if (t.Status is DownloadStatus.Paused or DownloadStatus.Failed)
-                    btns.Children.Add(ParkKit.TonalButton(L.Tr("继续"), onClick: () => AppHost.Instance.Downloads.ResumeTask(captured.Uid)));
+                    btns.Children.Add(ParkKit.TonalButton(L.Tr(t.Status == DownloadStatus.Failed ? "重试" : "继续"),
+                        t.Status == DownloadStatus.Failed ? "\uE72C" : "\uE768", onClick: () => AppHost.Instance.Downloads.ResumeTask(captured.Uid)));
 
-                btns.Children.Add(ParkKit.TonalButton(L.Tr("删除"), onClick: () => _ = ConfirmRemoval([captured])));
+                btns.Children.Add(ParkKit.RemovalMenu(L.Tr("删除下载"), () => _ = ConfirmRemoval([captured])));
             g.Children.Add(btns);
             void Arrange(double width)
             {
@@ -503,7 +568,11 @@ public static partial class LibraryAndSettingsViews
             g.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
             return new DownloadList.Row(g, () =>
             {
-                progress.Text = $"{StateLabel(t.Status)} · {t.CompletedUnits}/{t.TotalUnits}";
+                var known = t.TotalUnits > 0;
+                progress.Text = StateLabel(t.Status) + (known ? $" · {t.CompletedUnits}/{t.TotalUnits}" : "");
+                pb.IsIndeterminate = !known && t.Status == DownloadStatus.Running;
+                pb.Visibility = pb.IsIndeterminate || known && t.Status != DownloadStatus.Completed
+                    ? Visibility.Visible : Visibility.Collapsed;
                 pb.Value = t.ProgressRatio;
             });
         }
@@ -538,64 +607,151 @@ public static partial class LibraryAndSettingsViews
     {
         var app = AppHost.Instance;
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var manifests = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        var candidates = app.Sources.AllSources.Where(site => site.Enabled).ToArray();
-        var source = new ComboBox { Header = L.Tr("站点"), IsTextSearchEnabled = true, HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = original == null };
-        var dimension = new ComboBox { Header = L.Tr("订阅维度"), HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = original == null };
-        var target = new TextBox { Header = L.Tr("订阅目标"), Text = original?["target"]?.ToString() ?? "", MaxLength = 2048 };
+        static string? FilterKeyword(string value)
+        {
+            if (value.Length > 2048 || !value.StartsWith('{')) return null;
+            try {
+                return JsonNode.Parse(value) is JsonObject data && data["filters"] is JsonObject
+                    && data["keyword"] is JsonValue keyword && keyword.TryGetValue<string>(out var text) ? text : null;
+            } catch (System.Text.Json.JsonException) { return null; }
+            catch (ArgumentException) { return null; }
+        }
+
+        var oldTarget = original?["target"]?.ToString() ?? "";
+        var keyword = original?["dimension"]?.ToString() == "filter" ? FilterKeyword(oldTarget) : null;
+        var source = new ComboBox { Header = L.Tr("站点"), IsTextSearchEnabled = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var dimension = new ComboBox { Header = L.Tr("订阅维度"), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var target = new TextBox { Header = L.Tr("订阅目标"), Text = oldTarget, MaxLength = 2048 };
         var label = new TextBox { Header = L.Tr("备注名称（可选）"), Text = original?["label"]?.ToString() ?? "", MaxLength = 512 };
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Polite);
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var change = new Button { Content = L.Tr("修改订阅目标"), Visibility = keyword != null ? Visibility.Visible : Visibility.Collapsed };
+        var summary = new TextBlock { Text = keyword ?? "", TextWrapping = TextWrapping.Wrap, Visibility = string.IsNullOrWhiteSpace(keyword) ? Visibility.Collapsed : Visibility.Visible };
+        if (keyword != null) target.Visibility = Visibility.Collapsed;
+        var retry = new Button { Content = L.Tr("重试"), Visibility = Visibility.Collapsed };
+        var manage = new Button { Content = L.Tr("站点管理"), Visibility = Visibility.Collapsed };
         var content = new StackPanel { Spacing = 8 };
-        foreach (var control in new UIElement[] { source, dimension, target, label, error }) content.Children.Add(control);
+        var form = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+        var context = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        if (original != null) form.Children.Add(context);
+        else {
+            form.Children.Add(source);
+            form.Children.Add(dimension);
+        }
+        foreach (var control in new UIElement[] { summary, change, target, hint, error, label }) form.Children.Add(control);
+        foreach (var control in new UIElement[] { status, retry, manage, form }) content.Children.Add(control);
         var dialog = new ContentDialog {
             XamlRoot = owner, Title = L.Tr(original == null ? "添加订阅" : "编辑订阅"),
-            Content = new ScrollViewer { Content = content }, PrimaryButtonText = L.Tr("保存"), CloseButtonText = L.Tr("取消"),
+            Content = new ScrollViewer { Content = content }, CloseButtonText = L.Tr("取消"),
+            FlowDirection = L.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
+            IsPrimaryButtonEnabled = false,
+        };
+
+        var types = new Dictionary<string, List<(string Key, string Name, string? Hint, bool TagOnly)>>(StringComparer.Ordinal);
+        string? Selected(ComboBox box) => (box.SelectedItem as ComboBoxItem)?.Tag as string;
+        bool tagOnly = false;
+        void ValidateTarget()
+        {
+            var id = target.Text.Trim();
+            var invalid = Selected(dimension) == "filter" && id.Length > 0 && id != oldTarget &&
+                (tagOnly || id.StartsWith('{')) && FilterKeyword(id) == null;
+            error.Text = invalid ? L.Tr("订阅筛选无效") : "";
+            error.Visibility = invalid ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetHelpText(target, invalid ? error.Text + " " + hint.Text : hint.Text);
+            dialog.IsPrimaryButtonEnabled = !invalid && id.Length > 0 && Selected(dimension) != null;
+        }
+        void SaveError(string message)
+        {
+            error.Text = L.Tr(message);
+            error.Visibility = Visibility.Visible;
+        }
+        target.TextChanged += (_, _) => ValidateTarget();
+        change.Click += (_, _) => {
+            summary.Visibility = change.Visibility = Visibility.Collapsed;
+            target.Visibility = hint.Visibility = Visibility.Visible;
+            target.Focus(FocusState.Keyboard);
+        };
+        dimension.SelectionChanged += (_, _) => {
+            var item = types.GetValueOrDefault(Selected(source) ?? "")?.Find(row => row.Key == Selected(dimension));
+            tagOnly = item?.TagOnly == true || keyword != null;
+            hint.Text = tagOnly ? L.Tr("打开作品详情页，在标签菜单中选择“{action}”。",
+                    new Dictionary<string,object?> { ["action"] = L.Tr("订阅此标签更新") })
+                : item?.Hint ?? (item?.Name is { Length: > 0 } name
+                    ? L.Tr("输入所选站点的{type}，例如名称或原站 ID。", new Dictionary<string,object?> { ["type"] = name }) : "");
+            hint.Visibility = hint.Text.Length > 0 ? target.Visibility : Visibility.Collapsed;
+            ValidateTarget();
         };
         source.SelectionChanged += (_, _) => {
             dimension.Items.Clear();
-            var key = (source.SelectedItem as ComboBoxItem)?.Tag as string;
-            var manifest = key == null ? null : manifests.GetValueOrDefault(key);
-            if (manifest?["updateSubscriptions"]?["dimensions"] is JsonArray dims)
-                foreach (var row in dims.OfType<JsonObject>()) {
-                    if (row["key"]?.ToString() is not { Length: > 0 } id) continue;
-                    var text = row["label"]?.ToString() ?? id;
-                    var translation = manifest["i18n"]?[L.CurrentLocale]?[text]?.ToString();
-                    dimension.Items.Add(new ComboBoxItem { Tag = id, Content = translation ?? L.Tr(text) });
-                }
-            if (original == null) dimension.SelectedIndex = dimension.Items.Count > 0 ? 0 : -1;
+            if (Selected(source) is not string key) return;
+            var rows = types.GetValueOrDefault(key) ?? [];
+            foreach (var row in rows) dimension.Items.Add(new ComboBoxItem { Tag = row.Key, Content = row.Name });
+            if (original == null) dimension.SelectedIndex = Math.Max(0, rows.FindIndex(row => !row.TagOnly));
             else {
                 var id = original["dimension"]!.ToString();
-                var match = dimension.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == id);
-                if (match == null) { match = new ComboBoxItem { Tag = id, Content = id }; dimension.Items.Add(match); }
-                dimension.SelectedItem = match;
+                var index = rows.FindIndex(row => row.Key == id);
+                if (index < 0) dimension.Items.Add(new ComboBoxItem { Tag = id, Content = id });
+                dimension.SelectedIndex = index < 0 ? rows.Count : index;
+                context.Text = $"{(source.SelectedItem as ComboBoxItem)?.Content} · {(dimension.SelectedItem as ComboBoxItem)?.Content}";
             }
+            form.Visibility = Visibility.Visible;
+            dialog.PrimaryButtonText = L.Tr("保存");
         };
+
+        void AddSite(string key, string name, JsonObject? manifest)
+        {
+            var rows = new List<(string Key, string Name, string? Hint, bool TagOnly)>();
+            string Local(string text) => manifest?["i18n"]?[L.CurrentLocale]?[text]?.ToString() ?? L.Tr(text);
+            if (manifest?["updateSubscriptions"]?["dimensions"] is JsonArray dims)
+                foreach (var row in dims.OfType<JsonObject>()) {
+                    var id = row["key"]?.ToString();
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+                    var help = row["hint"]?.ToString();
+                    rows.Add((id, Local(row["label"]?.ToString() ?? id), string.IsNullOrWhiteSpace(help) ? null : Local(help),
+                        id == "filter" && help == "从详情页标签菜单添加"));
+                }
+            if (rows.Count == 0 && original == null) return;
+            types[key] = rows;
+            source.Items.Add(new ComboBoxItem { Tag = key, Content = name });
+            if (source.SelectedIndex < 0 && (original != null || rows.Any(row => !row.TagOnly)))
+                source.SelectedIndex = source.Items.Count - 1;
+        }
         async Task PopulateSites()
         {
+            var candidates = app.Sources.AllSources;
             if (original != null) {
+                status.Visibility = Visibility.Collapsed;
                 var key = original["source"]!.ToString();
-                source.Items.Add(new ComboBoxItem { Tag = key, Content = candidates.FirstOrDefault(site => site.Key == key)?.Manifest.Name ?? key });
-                source.SelectedIndex = 0;
+                var info = candidates.FirstOrDefault(site => site.Key == key)?.Manifest;
+                AddSite(key, info?.Name ?? key, info?.RawManifest);
                 return;
             }
+            retry.Visibility = manage.Visibility = Visibility.Collapsed;
+            status.Text = L.Tr("加载中…");
             var incomplete = false;
-            foreach (var site in candidates) {
-                scope.Token.ThrowIfCancellationRequested();
+            foreach (var site in candidates.Where(site => site.Enabled)) {
                 try {
                     var manifest = await app.Sources.ReadPluginManifestAsync(site, scope.Token);
                     scope.Token.ThrowIfCancellationRequested();
-                    if (!manifest.Capabilities.SubscriptionUpdates || manifest.RawManifest["updateSubscriptions"]?["dimensions"] is not JsonArray { Count: > 0 }) continue;
-                    manifests[site.Key] = manifest.RawManifest;
-                    source.Items.Add(new ComboBoxItem { Tag = site.Key, Content = manifest.Name });
-                    if (source.SelectedIndex < 0) source.SelectedIndex = 0;
+                    if (manifest.Capabilities.SubscriptionUpdates) AddSite(site.Key, manifest.Name, manifest.RawManifest);
                 } catch (OperationCanceledException) { throw; }
                 catch (Exception) { incomplete = true; }
             }
-            if (source.Items.Count == 0) error.Text = L.Tr(incomplete ? "加载失败" : "没有结果");
+            if (source.Items.Count == 0) {
+                status.Text = L.Tr(incomplete ? "站点加载失败，请重试" : "在站点管理中启用或安装站点");
+                retry.Visibility = manage.Visibility = Visibility.Visible;
+            } else {
+                if (source.SelectedIndex < 0) source.SelectedIndex = 0;
+                status.Visibility = Visibility.Collapsed;
+            }
         }
-        dialog.IsPrimaryButtonEnabled = original != null;
-        dimension.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = dimension.SelectedItem != null;
+        var openManagement = false;
+        manage.Click += (_, _) => { openManagement = true; dialog.Hide(); };
         var populate = PopulateSites();
+        retry.Click += (_, _) => { if (populate.IsCompleted) populate = PopulateSites(); };
         try {
             // 等模态框关闭后再发起读取，允许原站确认页接收输入。失败时保留表单。
             while (await dialog.ShowAsync() == ContentDialogResult.Primary) {
@@ -604,7 +760,7 @@ public static partial class LibraryAndSettingsViews
                 var dim = (dimension.SelectedItem as ComboBoxItem)?.Tag as string;
                 var id = target.Text.Trim();
                 var title = label.Text.Trim();
-                if (key == null || dim == null || id.Length == 0) { error.Text = L.Tr("订阅目标无效"); continue; }
+                if (key == null || dim == null || id.Length == 0) { SaveError("订阅目标无效"); continue; }
                 try {
                     if (id != original?["target"]?.ToString()) {
                         var resolved = await app.Sources.ResolveSubscriptionTargetAsync(key, dim, id, ct,
@@ -612,23 +768,36 @@ public static partial class LibraryAndSettingsViews
                         id = resolved.Id;
                         if (title.Length == 0) title = resolved.Label;
                     }
+                    if (dim == "filter" && (title.Length == 0 || title == id) && FilterKeyword(id) is { Length: > 0 } term) title = term;
                     if (title.Length == 0) title = id;
                     if (ct.IsCancellationRequested || !reviewHost.IsLoaded || window.IsGated) break;
-                    if (original == null) await app.Database.SaveSubscriptionAsync(key, dim, id, title, ct);
+                    if (original == null) {
+                        var current = JsonNode.Parse(await app.Database.SubscriptionTargetsAsync(ct))!.AsArray();
+                        if (current.OfType<JsonObject>().Any(row => row["source"]?.ToString() == key &&
+                            row["dimension"]?.ToString() == dim && row["target"]?.ToString() == id)) {
+                            SaveError("该订阅目标已存在");
+                            continue;
+                        }
+                        await app.Database.SaveSubscriptionAsync(key, dim, id, title, ct);
+                    }
                     else if (!await app.Database.EditSubscriptionAsync(original["id"]!.ToString(), key, dim, id, title, ct)) {
-                        error.Text = L.Tr("该订阅目标已存在");
+                        SaveError("该订阅目标已存在");
                         continue;
                     }
                     break;
                 } catch (OperationCanceledException) { break; }
                 catch (SourceError e) when (e.Code == "CANCELLED") { error.Text = ""; }
-                catch (Exception) { error.Text = L.Tr("订阅保存失败，请重试"); }
+                catch (SourceError e) when (e.Code == "CONFIG") { SaveError("订阅目标无效"); }
+                catch (SourceError e) when (e.Code == "UNSUPPORTED") { SaveError("不支持此订阅维度"); }
+                catch (Exception) { SaveError("订阅保存失败，请重试"); }
                 if (ct.IsCancellationRequested || !reviewHost.IsLoaded || window.IsGated) break;
             }
         } finally {
             scope.Cancel();
             try { await populate; } catch (OperationCanceledException) { }
         }
+        if (openManagement && !ct.IsCancellationRequested && reviewHost.IsLoaded && !window.IsGated)
+            window.OpenSourceManagement();
     }
 
     internal static FrameworkElement CreateSubscriptionsView(MainWindow window, WorkNavigationCallbacks callbacks,
@@ -652,8 +821,6 @@ public static partial class LibraryAndSettingsViews
         var updating = false;
         var refreshVersion = 0;
         var app = AppHost.Instance;
-        var canSubscribe = section != SubscriptionSection.Updates &&
-            app.Sources.AllSources.Any(s => s.Enabled && s.Manifest.Capabilities.SubscriptionUpdates);
         async Task Refresh(CancellationToken ct)
         {
             var revision = ++refreshVersion;
@@ -676,12 +843,13 @@ public static partial class LibraryAndSettingsViews
             }
             if (section != SubscriptionSection.Updates)
             {
-                var add = !canSubscribe ? null : ParkKit.PrimaryButton(L.Tr("添加订阅"), "\uE710",
+                var canSubscribe = app.Sources.AllSources.Any(s => s.Enabled && s.Manifest.Capabilities.SubscriptionUpdates);
+                var add = !canSubscribe ? ParkKit.TonalButton(L.Tr("站点管理"), onClick: window.OpenSourceManagement) : ParkKit.PrimaryButton(L.Tr("添加订阅"), "\uE710",
                     onClick: () => _ = Run(() => EditSubscriptionTarget(root.XamlRoot, root, window, null, ct)));
                 if (targets.Count == 0 && events.Count == 0 && !paged)
-                    saved.Children.Add(ParkKit.EmptyState("\uE787", L.Tr("还没有订阅"), action: add));
-                else if (add is not null)
-                    saved.Children.Add(add);
+                    saved.Children.Add(ParkKit.EmptyState("\uE787", L.Tr("还没有订阅"),
+                        canSubscribe ? null : L.Tr("在站点管理中启用或安装站点"), action: add));
+                else saved.Children.Add(add);
             }
             foreach (var item in targets.OfType<JsonObject>())
             {
@@ -690,14 +858,17 @@ public static partial class LibraryAndSettingsViews
                 var source=item["source"]!.GetValue<string>();
                 var row = new FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
                 row.Children.Add(new TextBlock {Text=label, TextWrapping=TextWrapping.Wrap, VerticalAlignment=VerticalAlignment.Center});
-                if (item["error"]?.ToString() is {Length:>0} code)
-                    row.Children.Add(new TextBlock {TextWrapping=TextWrapping.Wrap, Text=L.Tr("检查失败：{code}",new Dictionary<string,object?> {["code"]=code})});
+                var enabled = item["enabled"]!.GetValue<bool>();
+                var state = !enabled ? L.Tr("检查已暂停") : item["error"]?.ToString() is { Length: > 0 }
+                    ? L.Tr("检查失败：{code}", new Dictionary<string,object?> { ["code"] = L.Tr(item["errorKey"]?.ToString() ?? "站点加载失败，请重试") })
+                    : L.Tr("检查已开启");
+                row.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = state, VerticalAlignment = VerticalAlignment.Center });
                 row.Children.Add(ParkKit.TonalButton(L.Tr("检查更新"),onClick:()=>_ = Run(async ()=>{
                     await app.Subscriptions.CheckAsync(id,source,true,ct,notify:true);
                 })));
                 var options=ParkKit.TonalButton(L.Tr("设置"),"\uE713");
                 var commands=new MenuFlyout();
-                var enabled=item["enabled"]!.GetValue<bool>();var notify=item["notify"]!.GetValue<bool>();
+                var notify=item["notify"]!.GetValue<bool>();
                     var edit = new MenuFlyoutItem { Text = L.Tr("编辑订阅") };
                     edit.Click += (_, _) => _ = Run(() => EditSubscriptionTarget(root.XamlRoot, root, window, item, ct));
                     commands.Items.Add(edit);
@@ -707,7 +878,7 @@ public static partial class LibraryAndSettingsViews
                 alerts.Click+=(_,_)=>_ = Run(()=>app.Database.SetSubscriptionOptionAsync(id,null,!notify,ct));
                 commands.Items.Add(checks);commands.Items.Add(alerts);options.Flyout=commands;row.Children.Add(options);
                 row.Children.Add(ParkKit.TonalButton(L.Tr("移除订阅"),onClick:()=>_ = Run(async ()=>{
-                    var dialog=new ContentDialog {XamlRoot=stack.XamlRoot,Title=L.Tr("移除订阅"),Content=label,
+                    var dialog=new ContentDialog {XamlRoot=stack.XamlRoot,Title=L.Tr("移除订阅"),Content=label, DefaultButton=ContentDialogButton.Close,
                         PrimaryButtonText=L.Tr("移除"),CloseButtonText=L.Tr("取消")};
                     if (await dialog.ShowAsync()==ContentDialogResult.Primary) await app.Database.RemoveSubscriptionAsync(id,ct);
                 })));
@@ -1382,6 +1553,7 @@ public static partial class LibraryAndSettingsViews
             AppSettings.Instance.BlockedTags = items;
         };
         var identities = new StackPanel { Spacing = 6 };
+        var ruleQueue = identities.DispatcherQueue;
         void LoadIdentities()
         {
             identities.Children.Clear();
@@ -1389,21 +1561,77 @@ public static partial class LibraryAndSettingsViews
             foreach (var (id, value) in AppSettings.Instance.BlockedIdentities(authors))
             {
                 var name = authors && value is System.Text.Json.Nodes.JsonObject rule ? rule["name"]?.ToString() : value?.ToString();
-                var remove = new Button { Content = L.Tr("取消屏蔽") };
+                var remove = new Button { Content = L.Tr("取消屏蔽"), MinHeight = 44 };
+                var caption = (name ?? id) + " · " + id;
+                var setting = MakeSettingRow(caption, remove);
+                var label = (TextBlock)setting.Children[0];
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(label,
+                    Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove,
+                    $"{L.Tr("取消屏蔽")} · {name ?? id} · \u2068{id}\u2069");
                 remove.Click += async (_, _) =>
                 {
+                    if (hostWindow.IsGated || !remove.IsLoaded || !remove.IsEnabled) return;
+                    label.Text = caption;
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(remove, string.Empty);
+                    var epoch = hostWindow.NoticeEpoch;
+                    var index = identities.Children.IndexOf((Grid)remove.Parent);
+                    bool keyboard = remove.FocusState == FocusState.Keyboard;
                     remove.IsEnabled = false;
-                    try { await AppSettings.Instance.UnblockIdentityAsync(authors, id); LoadIdentities(); }
-                    catch { remove.IsEnabled = true; await new ContentDialog { XamlRoot = remove.XamlRoot, Content = L.Tr("保存失败，请重试"), CloseButtonText = L.Tr("确定") }.ShowAsync(); }
+                    try
+                    {
+                        var removed = await AppSettings.Instance.UnblockIdentityAsync(authors, id, value);
+                        if (epoch != hostWindow.NoticeEpoch || hostWindow.IsGated) return;
+                        if (removed) hostWindow.ForgetBlock(authors, id);
+                        else
+                        {
+                            if (identities.IsLoaded) LoadIdentities();
+                            hostWindow.ShowToast(L.Tr("选择已变化，请重新确认。"), severity: InfoBarSeverity.Warning);
+                        }
+                        if (!identities.IsLoaded || !keyboard) return;
+                        if (identities.Children.Count == 0) blockInput.Focus(FocusState.Keyboard);
+                        else if (identities.Children[Math.Clamp(index, 0, identities.Children.Count - 1)] is Grid row)
+                            row.Children.OfType<Button>().FirstOrDefault()?.Focus(FocusState.Keyboard);
+                    }
+                    catch
+                    {
+                        if (epoch == hostWindow.NoticeEpoch && !hostWindow.IsGated)
+                        {
+                            var message = L.Tr("保存失败，请重试");
+                            label.Text = caption + "\n" + message;
+                            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(remove, message);
+                            remove.IsEnabled = true;
+                            if (keyboard && remove.IsLoaded) remove.Focus(FocusState.Keyboard);
+                        }
+                    }
+                    finally
+                    {
+                        remove.IsEnabled = true;
+                    }
                 };
-                identities.Children.Add(MakeSettingRow((name ?? id) + " · " + id, remove));
+                identities.Children.Add(setting);
             }
         }
-        LoadIdentities();
+        void OnRulesChanged(SettingsDomain domain, string key)
+        {
+            if (key is not ("blockedWorks" or "blockedAuthors")) return;
+            if (ruleQueue.HasThreadAccess)
+            {
+                if (identities.IsLoaded) LoadIdentities();
+            }
+            else ruleQueue.TryEnqueue(() => { if (identities.IsLoaded) LoadIdentities(); });
+        }
+        identities.Loaded += (_, _) =>
+        {
+            AppSettings.Instance.Changed += OnRulesChanged;
+            LoadIdentities();
+        };
+        identities.Unloaded += (_, _) => AppSettings.Instance.Changed -= OnRulesChanged;
         AddSection("内容过滤", ParkKit.RowGroupCard(L.Tr("内容过滤"),
         [
             MakeSettingRow(L.Tr("屏蔽标签与规则"), blockInput),
             PresetRules.Create(),
+            hostWindow.RecentBlocksPanel(LoadIdentities, blockInput),
             identities,
         ]));
 
@@ -1597,7 +1825,7 @@ public static partial class LibraryAndSettingsViews
                 if (file is null) return;
                 var restore = await LocalBackupCatalog.ConfirmRestore(backupFeedback.XamlRoot,file.Name);
                 if (!restore.Accepted) return;
-                await AppHost.Instance.Backups.RestoreAsync(file.Path, restore.Password);
+                await MainWindow.RestoreBackupAsync(file.Path, restore.Password);
                 backupFeedback.Text = L.Tr("恢复完成");
             }
             catch(Park.Native.Bindings.StorageException.InvalidBackup){backupFeedback.Text=L.Tr("密码或本机密钥不匹配，或备份文件无效。");}
@@ -1615,7 +1843,7 @@ public static partial class LibraryAndSettingsViews
         backupRow.Children.Add(warning);
         backupRow.Children.Add(exportKey);
         backupRow.Children.Add(confirmKey);
-        var backupBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        var backupBtns = new Park.App.Controls.FlowWrapPanel { HorizontalSpacing = 10, VerticalSpacing = 8 };
         backupBtns.Children.Add(exportBtn);
         backupBtns.Children.Add(importBtn);
         backupRow.Children.Add(backupBtns);

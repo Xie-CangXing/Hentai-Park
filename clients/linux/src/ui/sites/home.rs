@@ -218,7 +218,7 @@ pub(super) fn render(shell: &Rc<Shell>, page: &Page, sites: &[Value], body: &gtk
             let viewport = gtk::ScrolledWindow::builder()
                 .child(&strip)
                 .vscrollbar_policy(gtk::PolicyType::Never)
-                .min_content_height(54)
+                .min_content_height(12)
                 .build();
             body.append(&viewport);
             let status = row(6);
@@ -632,6 +632,8 @@ impl Shelf {
         clear(&self.status);
         if !error.is_empty() {
             let reason = dim_label(&shell.tr(error));
+            reason.set_hexpand(true);
+            reason.set_wrap_mode(gtk::pango::WrapMode::WordChar);
             if matches!(error, "网络连接失败" | "请求超时" | "无法解析站点域名") {
                 reason.add_css_class("network-error");
             }
@@ -700,6 +702,7 @@ impl Shelf {
                                 Instant::now() + Duration::from_millis([1500, 4000][st.failures]),
                             );
                             st.failures += 1;
+                            inline_loading(&shelf.status, &s.app);
                             return;
                         }
                         if matches!(

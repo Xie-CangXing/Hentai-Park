@@ -47,6 +47,8 @@ On iPadOS 15 or later, use the same IPA as on iPhone. See the [iPhone section](#
 
 The universal preview ZIP for macOS 12 and later supports Apple silicon and Intel. It is ad hoc signed and has not been notarized by Apple.
 
+The app uses the `com.hentaipark.hentaiPark.site-storage` keychain item to protect site sign-ins. After an update to the ad hoc build, macOS may ask for access again. If you trust the installed app, you can choose “Always Allow” in the system prompt. Deleting this item may make existing encrypted data unreadable.
+
 ## Windows
 
 For Windows, choose the x64 or ARM64 installer or portable ZIP for your device. Portable ZIPs can be extracted and run directly. Files marked `unsigned` are not signed. Windows backups include reading notes, Tavern assets and conversations. Site sessions are optional. Keep the original file and check the restored passages and conversations. The app needs Microsoft Edge WebView2 on the system. Without it no site can load, and a notice at the bottom of the window explains why and offers a download button.

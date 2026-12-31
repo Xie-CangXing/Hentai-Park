@@ -1,7 +1,10 @@
 using System.Text;
+using Windows.ApplicationModel.DataTransfer;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Park.App.Theme;
 using Park.Core.Lifecycle;
 using Park.App.Interop;
@@ -18,6 +21,13 @@ namespace Park.App.Views;
 
 internal static class TavernSessionView
 {
+    // A ContentDialog may not get a Closing event when its host window is destroyed.
+    // Ask only this window's composer to finish while its store and dispatcher are live.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<XamlRoot, Func<Task<bool>>> OpenDrafts = new();
+
+    internal static Task<bool> TryCloseDraftAsync(XamlRoot root) =>
+        OpenDrafts.TryGetValue(root, out var close) ? close() : Task.FromResult(true);
+
     private sealed record Message(string Sender, string Content, string Role, string Status);
 
     public static async Task ShowAsync(ParkDatabase db, string id, string title, MainWindow window, XamlRoot root, CancellationToken ct)
@@ -97,24 +107,30 @@ internal static class TavernSessionView
                 PlaceholderText = L.Tr("输入消息"), AcceptsReturn = true,
                 MaxHeight = 120, TextWrapping = TextWrapping.Wrap, Text = draft,
             };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(input, L.Tr("输入消息"));
+            AutomationProperties.SetName(input, L.Tr("输入消息"));
             pane.Children.Add(input);
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap,
                 Text = draft.Length == 0 ? "" : L.Tr("草稿") };
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
             pane.Children.Add(status);
 
             var dialog = new ContentDialog
             {
                 XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme,
                 Title = title,
-                Content = new ScrollViewer { Content=pane, MaxHeight=Math.Max(200,root.Size.Height*.72) },
+                Content = pane,
                 CloseButtonText = L.Tr("完成"),
             };
             string? command = null;
             var actions = new Park.App.Controls.FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
-            pane.Children.Add(actions);
-            void Command(string value) { command = value; dialog.Hide(); }
+            void Command(string value)
+            {
+                if (input.IsReadOnly) return;
+                command = value;
+                dialog.Hide();
+            }
             var send = ParkKit.PrimaryButton(L.Tr("发送"), "\uE724", () => Command("发送"));
+            AutomationProperties.SetName(send, L.Tr("发送"));
             actions.Children.Add(send);
             var messageMenu = new MenuFlyout();
             var sessionMenu = new MenuFlyout();
@@ -161,39 +177,100 @@ internal static class TavernSessionView
             }
 
             var writes = new SerialExecutor();
-            var discard = ParkKit.TonalButton(L.Tr("丢弃编辑草稿？"), onClick: () => Command("discard"));
-            discard.Visibility = Visibility.Collapsed;
-            actions.Children.Add(discard);
             var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
             var version = 0;
+            var recovery = new Park.App.Controls.FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8, Visibility = Visibility.Collapsed };
+            var retrySave = ParkKit.PrimaryButton(L.Tr("重试保存"), "\uE72C");
+            recovery.Children.Add(retrySave);
+            var copyStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(copyStatus, AutomationLiveSetting.Polite);
+            recovery.Children.Add(ParkKit.CompactIconButton("\uE8C8", L.Tr("复制"), onClick: () =>
+            {
+                try
+                {
+                    var data = new DataPackage();
+                    data.SetText(input.Text);
+                    var copied = Clipboard.SetContentWithOptions(data,
+                        new ClipboardContentOptions { IsAllowedInHistory = false, IsRoamable = false });
+                    copyStatus.Text = copied ? L.Tr("已复制") : L.Tr("操作失败，请重试");
+                }
+                catch { copyStatus.Text = L.Tr("操作失败，请重试"); }
+            }));
+            var discard = ParkKit.DangerButton(L.Tr("放弃更改"));
+            retrySave.Click += async (_, _) =>
+            {
+                if (await FlushInput() && input.IsLoaded && !input.IsReadOnly)
+                    input.Focus(FocusState.Keyboard);
+            };
+            var choices = new StackPanel { Spacing = 8 };
+            choices.Children.Add(new TextBlock { Text = L.Tr("丢弃编辑草稿？"), TextWrapping = TextWrapping.Wrap });
+            var prompt = new Flyout { Content = choices };
+            choices.Children.Add(ParkKit.TonalButton(L.Tr("取消"), onClick: prompt.Hide));
+            choices.Children.Add(ParkKit.DangerButton(L.Tr("放弃更改"), onClick: () =>
+            {
+                prompt.Hide();
+                Command("discard");
+            }));
+            discard.Flyout = prompt;
+            recovery.Children.Add(discard);
+            recovery.Children.Add(copyStatus);
+            pane.Children.Add(recovery);
+            pane.Children.Add(actions);
+            void ShowSaveState(bool failed, string message)
+            {
+                status.Foreground = failed ? ParkTheme.Current.Error : ParkTheme.Current.OnSurfaceVariant;
+                status.Text = message;
+                recovery.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+                if (!failed) copyStatus.Text = "";
+            }
             async Task<bool> FlushInput()
             {
                 delay.Stop();
                 var value = input.Text;
                 var revision = version;
+                retrySave.IsEnabled = discard.IsEnabled = false;
                 try
                 {
                     await writes.RunAsync(() => editor.SaveDraftAsync(value));
-                    if (revision == version) status.Text = value.Length > 0 ? L.Tr("草稿") : "";
-                    discard.Visibility = Visibility.Collapsed;
+                    if (revision != version) return false;
+                    ShowSaveState(false, value.Length > 0 ? L.Tr("草稿") : "");
                     return true;
                 }
                 catch
                 {
-                    if (revision == version) status.Text = L.Tr("保存失败，请重试");
-                    discard.Visibility = Visibility.Visible;
+                    if (revision == version)
+                        ShowSaveState(true, L.Tr("保存失败，请重试"));
                     return false;
+                }
+                finally
+                {
+                    if (revision == version) retrySave.IsEnabled = discard.IsEnabled = true;
                 }
             }
             delay.Tick += async (_, _) => await FlushInput();
+            // TextChanged may arrive after a window close has already started saving
+            // the final keystroke. Count revisions synchronously, before that save.
+            input.TextChanging += (_, _) => version++;
             input.TextChanged += (_, _) =>
             {
-                version++;
+                if (input.IsReadOnly) return;
+                if (recovery.Visibility == Visibility.Visible) ShowSaveState(false, L.Tr("内容尚未保存。"));
                 send.IsEnabled = !string.IsNullOrWhiteSpace(input.Text);
                 delay.Stop();
                 delay.Start();
             };
             send.IsEnabled = !string.IsNullOrWhiteSpace(input.Text);
+            TaskCompletionSource<bool>? exit = null;
+            Task<bool> RequestDraftClose()
+            {
+                if (exit is not null) return exit.Task;
+                if (command is not null || input.IsReadOnly || !input.IsLoaded) return Task.FromResult(false);
+                var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                exit = completion;
+                prompt.Hide();
+                dialog.Hide();
+                return completion.Task;
+            }
             dialog.Closing += async (_, args) =>
             {
                 var deferral = args.GetDeferral();
@@ -205,6 +282,10 @@ internal static class TavernSessionView
                         args.Cancel = true;
                         command = null;
                         input.IsReadOnly = false;
+                        input.Focus(FocusState.Keyboard);
+                        recovery.StartBringIntoView();
+                        exit?.TrySetResult(false);
+                        exit = null;
                     }
                 }
                 finally { deferral.Complete(); }
@@ -212,8 +293,20 @@ internal static class TavernSessionView
             var dialogQueue = dialog.DispatcherQueue;
             using (ct.Register(() => dialogQueue.TryEnqueue(() => dialog.Hide())))
             {
-                try { await dialog.ShowAsync(); }
-                finally { delay.Stop(); await writes.Settled; }
+                OpenDrafts.Add(root, RequestDraftClose);
+                var closed = false;
+                try
+                {
+                    await dialog.ShowAsync();
+                    closed = true;
+                }
+                finally
+                {
+                    delay.Stop();
+                    await writes.Settled;
+                    OpenDrafts.Remove(root);
+                    exit?.TrySetResult(closed);
+                }
             }
             ct.ThrowIfCancellationRequested();
             lastIndex = list.SelectedIndex;
@@ -231,14 +324,32 @@ internal static class TavernSessionView
                     {
                         XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme,
                         Title = L.Tr(edit ? "编辑消息" : keep ? "回滚到此处？" : "删除消息？"),
-                        Content = edit ? field : new TextBlock { TextWrapping = TextWrapping.Wrap, Text = L.Tr(keep ?
+                        Content = edit ? null : new TextBlock { TextWrapping = TextWrapping.Wrap, Text = L.Tr(keep ?
                             "保留此条消息，删除后续消息。若要保留原对话，请选择从此处分支。" : "将删除此条及后续消息。") },
                         CloseButtonText = L.Tr("取消"),
                         PrimaryButtonText = L.Tr(edit ? "保存" : keep ? "回滚" : "删除"),
                         DefaultButton = ContentDialogButton.Close
                     };
+                    if (edit)
+                    {
+                        AutomationProperties.SetName(field, L.Tr("编辑消息"));
+                        AutomationProperties.SetIsRequiredForForm(field, true);
+                        var hint = new TextBlock { Text = L.Tr("消息不能为空。"), TextWrapping = TextWrapping.Wrap,
+                            Foreground = ParkTheme.Current.Error };
+                        AutomationProperties.SetLiveSetting(hint, AutomationLiveSetting.Polite);
+                        confirm.Content = new StackPanel { Spacing = 8, Children = { field, hint } };
+                        confirm.Opened += (_, _) => field.Focus(FocusState.Keyboard);
+                        void Validate()
+                        {
+                            var valid = !string.IsNullOrWhiteSpace(field.Text);
+                            confirm.IsPrimaryButtonEnabled = valid;
+                            hint.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
+                            AutomationProperties.SetHelpText(field, valid ? "" : hint.Text);
+                        }
+                        field.TextChanged += (_, _) => Validate();
+                        Validate();
+                    }
                     if (await confirm.ShowAsync() != ContentDialogResult.Primary) continue;
-                    if (edit && string.IsNullOrWhiteSpace(field.Text)) continue;
                     text = field.Text;
                 }
                 try { await editor.ChangeMessageAsync(expected, lastIndex, command, text, ct); }
@@ -248,12 +359,10 @@ internal static class TavernSessionView
                 }
                 continue;
             }
-            if (command=="生成会话摘要")
+            if (command == "生成会话摘要")
             {
-                var visible=Str(data,"memory")+"\n"+string.Join("\n",messages.Select(m=>m.Sender+": "+m.Content));
-                if(!string.IsNullOrWhiteSpace(visible) && Encoding.UTF8.GetByteCount(visible)<=256*1024)
-                    await GenerateAsync(editor,visible,"summary",root,ct);
-                else await new ContentDialog{XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme,Title=L.Tr("操作失败，请重试"),CloseButtonText=L.Tr("确定")}.ShowAsync();
+                var summaryInput = await SummaryInputAsync(Str(data, "memory"), messages, root);
+                if (summaryInput != null) await GenerateAsync(editor, summaryInput, "summary", root, ct);
                 continue;
             }
             if (command == "配置") { await ConfigureModelAsync(root, ct); continue; }
@@ -385,6 +494,66 @@ internal static class TavernSessionView
                 ? key.Password
                 : await SecretVault.ReadSecretAsync("tavern.apiKey", ct) ?? "";
         await SecretVault.SaveSecretAsync("tavern.apiKey", savedKey, ct);
+    }
+
+    private static async Task<string?> SummaryInputAsync(string memory, Message[] messages, XamlRoot root)
+    {
+        const int limit = 256 * 1024;
+        var remaining = limit - Encoding.UTF8.GetByteCount(memory);
+        var count = 0;
+        for (var i = messages.Length - 1; i >= 0; i--)
+        {
+            // Include the line break and the separator between sender and content.
+            var bytes = 3 + Encoding.UTF8.GetByteCount(messages[i].Sender) + Encoding.UTF8.GetByteCount(messages[i].Content);
+            if (bytes > remaining) break;
+            remaining -= bytes;
+            count++;
+        }
+        if (count == 0 && (messages.Length != 0 || remaining < 0 || string.IsNullOrWhiteSpace(memory)))
+        {
+            await new ContentDialog
+            {
+                XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme, Title = L.Tr("生成会话摘要"),
+                Content = new TextBlock
+                {
+                    Text = L.Tr(messages.Length == 0 && string.IsNullOrWhiteSpace(memory)
+                        ? "还没有消息" : "会话记忆和最后一条消息超出 256 KiB，请先缩短内容。"),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                CloseButtonText = L.Tr("确定")
+            }.ShowAsync();
+            return null;
+        }
+        if (count < messages.Length)
+        {
+            var recent = new NumberBox
+            {
+                Header = L.Tr("最近消息条数"), Minimum = 1, Maximum = count, Value = count,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline
+            };
+            AutomationProperties.SetName(recent, L.Tr("最近消息条数"));
+            var panel = new StackPanel { Spacing = 12 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = L.Tr("摘要输入上限为 256 KiB。请选择要和会话记忆一起发送的最近消息条数。"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            panel.Children.Add(recent);
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme, Title = L.Tr("生成会话摘要"),
+                Content = panel, PrimaryButtonText = L.Tr("生成会话摘要"), CloseButtonText = L.Tr("取消"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            recent.ValueChanged += (_, _) => dialog.IsPrimaryButtonEnabled =
+                recent.Value >= 1 && recent.Value <= count && recent.Value == Math.Truncate(recent.Value);
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !dialog.IsPrimaryButtonEnabled) return null;
+            count = (int)recent.Value;
+        }
+        var text = new StringBuilder(memory);
+        foreach (var item in messages.TakeLast(count))
+            text.Append('\n').Append(item.Sender).Append(": ").Append(item.Content);
+        return text.ToString();
     }
 
     private static bool IsLocal(Uri uri) => uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || uri.Host is "127.0.0.1" or "[::1]";

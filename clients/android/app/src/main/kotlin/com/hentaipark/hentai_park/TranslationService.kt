@@ -85,6 +85,13 @@ internal object TranslationService {
                 ref = "translate_api_" + UUID.randomUUID()
                 backend!!.write(backend.addPrefixToKey(ref), typedKey.trim())
             }
+            // Older installations used "custom" for the currently configured endpoint.
+            // Keep that archive readable until the endpoint or model actually changes.
+            if (next.optString("baseUrl") != base || next.optString("model") != trimmedModel) {
+                val identity = (base + "\n" + trimmedModel).toByteArray()
+                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(identity)
+                next.put("chapterEngine", "custom:" + digest.joinToString("") { "%02x".format(it) })
+            }
             next.put("enabled", enabled)
                 .put("baseUrl", base)
                 .put("model", trimmedModel)

@@ -8,7 +8,7 @@ import { navigateClick } from '../app/app-context.js';
 import { MediaChoices, ReaderNavigation } from '../content-controls.js';
 import { LocalImage, OfflineMedia, OfflineReader } from '../data-controls.js';
 import { CoverImage } from '../cover-image.js';
-import { t } from '../i18n.js';
+import { getLanguage, t } from '../i18n.js';
 import { ImageReaderLayout } from '../image-reader-layout.js';
 import { cropComicMargins, restoreImage } from '../image-transform.js';
 import { DiscoveryTitle } from '../discovery-translation.js';
@@ -236,29 +236,48 @@ function AuthorizedTrack({
   onFailure: (message: string) => void;
 }) {
   const [token, setToken] = useState<string>();
-  const failure = useRef(onFailure);
-  failure.current = onFailure;
+  const element = useRef<HTMLTrackElement | null>(null);
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
-    if (!selected) return;
     setToken(undefined);
+    if (!selected) return;
     const abort = new AbortController();
     void api
       .mediaToken(track.mediaAuthorization, abort.signal)
-      .then((value) => setToken(value.token))
+      .then((value) => {
+        if (abort.signal.aborted) return;
+        // Selecting an unloaded track via native controls can put it in ERROR.
+        // Firefox won't load a new src on that element. Keep healthy tracks stable.
+        if (element.current && element.current.readyState !== HTMLTrackElement.NONE) {
+          setRevision((value) => value + 1);
+        }
+        setToken(value.token);
+      })
       .catch((error) => {
-        if (!abort.signal.aborted) failure.current(track.label + '：' + errorMessage(error));
+        if (!abort.signal.aborted) onFailure(track.label + ' · ' + errorMessage(error));
       });
     return () => abort.abort();
-  }, [track.mediaAuthorization, generation, selected]);
+  }, [track.mediaAuthorization, track.label, generation, selected, onFailure]);
+  const attach = useCallback((entry: HTMLTrackElement | null) => {
+    element.current = entry;
+    if (entry && selected && token) {
+      entry.track.mode = entry.parentElement instanceof HTMLAudioElement ? 'hidden' : 'showing';
+    }
+  }, [selected, token]);
   return (
     <track
-      src={token ? mediaUrl(token) : undefined}
+      ref={attach}
+      key={revision}
+      src={selected && token ? mediaUrl(token) : undefined}
       label={track.label}
       srcLang={track.language}
       kind="subtitles"
-      default={selected}
-      onError={() => {
-        if (selected) failure.current(track.label + t('字幕加载失败，可重新加载字幕。'));
+      onErrorCapture={(event) => {
+        // Track load failures do not bubble. They must not fail the media itself.
+        event.stopPropagation();
+        if (selected && token && event.currentTarget.readyState === HTMLTrackElement.ERROR) {
+          onFailure(track.label + ' · ' + t('字幕加载失败，可重新加载字幕。'));
+        }
       }}
     />
   );
@@ -621,24 +640,49 @@ export function ReaderContent({
     </StatusMessage>
   ) : null;
 
-  const [subtitleErrors, setSubtitleErrors] = useState<string[]>([]);
+  const [subtitleError, setSubtitleError] = useState('');
   const [subtitleAttempt, setSubtitleAttempt] = useState(0);
-  const [subtitleIndex, setSubtitleIndex] = useState(
-    Math.max(0, reader.subtitles?.findIndex((track) => track.language === 'zh') ?? 0),
-  );
+  const [subtitleIndex, setSubtitleIndex] = useState(() => {
+    const language = getLanguage().toLowerCase();
+    const options = reader.subtitles ?? [];
+    const languages = options.map((track) => typeof track.language === 'string' ? track.language.toLowerCase() : '');
+    const exact = languages.indexOf(language);
+    if (exact >= 0) return exact;
+    const primary = language.split('-')[0];
+    return Math.max(0, languages.findIndex((value) => value.split('-')[0] === primary));
+  });
   const [cueText, setCueText] = useState('');
   const [cueList, setCueList] = useState<Array<{ startTime: number; endTime: number; text: string }>>([]);
   const [activeCueIdx, setActiveCueIdx] = useState(-1);
 
-  const subtitleFailure = useCallback((message: string) => setSubtitleErrors((value) => [...new Set([...value, message])]), []);
+  const retrySubtitle = () => {
+    setSubtitleError('');
+    setSubtitleAttempt((value) => value + 1);
+  };
+
+  useEffect(() => { setSubtitleError(''); }, [subtitleIndex]);
+
+  // Both the browser's own controls and the custom menu change TextTrack.mode.
+  // Match DOM tracks by identity: streams can also add metadata and in-band captions.
+  useEffect(() => {
+    const video = mediaRef.current;
+    if (!(video instanceof HTMLVideoElement) || !reader.subtitles?.length) return;
+    const sync = () => {
+      const entries = Array.from(video.querySelectorAll('track'));
+      const showing = entries.findIndex((entry) => entry.track.mode === 'showing');
+      setSubtitleIndex(showing);
+    };
+    video.textTracks.addEventListener('change', sync);
+    return () => video.textTracks.removeEventListener('change', sync);
+  }, [token, mediaError, reader.subtitles]);
 
   useEffect(() => {
-    if (!voice) return;
+    if (!audio) return;
     const media = mediaRef.current;
     if (!media) return;
     const observed = new Set<TextTrack>();
     const syncCues = () => {
-      const selected = media.textTracks[subtitleIndex];
+      const selected = media.querySelectorAll('track')[subtitleIndex]?.track;
       const all = Array.from(selected?.cues ?? []).map((item) => ({
         startTime: item.startTime,
         endTime: item.endTime,
@@ -656,7 +700,7 @@ export function ReaderContent({
       setActiveCueIdx(activeIdx);
     };
     const configure = () => {
-      Array.from(media.textTracks).forEach((track, index) => {
+      media.querySelectorAll('track').forEach(({ track }, index) => {
         track.mode = index === subtitleIndex ? 'hidden' : 'disabled';
         if (!observed.has(track)) {
           observed.add(track);
@@ -677,7 +721,7 @@ export function ReaderContent({
       media.removeEventListener('loadeddata', configure);
       observed.forEach((track) => track.removeEventListener('cuechange', syncCues));
     };
-  }, [voice, token, subtitleIndex, subtitleAttempt]);
+  }, [audio, token, subtitleIndex, subtitleAttempt]);
 
   const subtitleTracks = (reader.subtitles ?? []).map((track, index) => (
     <AuthorizedTrack
@@ -685,7 +729,7 @@ export function ReaderContent({
       track={track}
       selected={index === subtitleIndex}
       generation={subtitleAttempt}
-      onFailure={subtitleFailure}
+      onFailure={setSubtitleError}
     />
   ));
 
@@ -785,7 +829,9 @@ export function ReaderContent({
         <MediaSurface
           live={reader.category === 'live'}
           audio={audio}
+          audioHeading={!embedded}
           adjacent={tracks}
+          subtitleFailure={!audio && subtitleError ? { message: subtitleError, retry: retrySubtitle } : undefined}
           directory={audio && navigate && !embedded && reader.category !== 'live' ? (
             <ReaderNavigation source={reader.source} workId={reader.workId} chapterId={reader.chapterId}
               voice directoryOnly onAdjacent={setTracks} />
@@ -794,7 +840,7 @@ export function ReaderContent({
           subtitle={reader.title}
           artwork={
             audioWork.data?.coverAuthorization ? (
-              <CoverImage authorization={audioWork.data.coverAuthorization} alt={audioWork.data.title} />
+              <CoverImage authorization={audioWork.data.coverAuthorization} alt={audioWork.data.title} allowUnblur sourceBlurred={audioWork.data.coverBlurred} />
             ) : undefined
           }
           settings={
@@ -871,14 +917,14 @@ export function ReaderContent({
           <h1>{reader.workTitle ? <DiscoveryTitle source={reader.source} text={reader.workTitle} /> : (audio ? t('音声播放器') : t('视频播放器'))}</h1>
           {reader.title && reader.title.trim() !== reader.workTitle?.trim() ? <p>{reader.title}</p> : null}
         </div>
-        {subtitleErrors.length ? (
+        {audio && subtitleError ? (
           <StatusMessage tone="warning" title={t('部分字幕不可用')}>
-            {subtitleErrors.join('；')}
+            <bdi>{subtitleError}</bdi>
             <button
               className="chip"
-              onClick={() => {
-                setSubtitleErrors([]);
-                setSubtitleAttempt((value) => value + 1);
+              onClick={(event) => {
+                event.currentTarget.closest('.media-stage')?.querySelector<HTMLSelectElement>('.audio-subtitles select')?.focus();
+                retrySubtitle();
               }}
             >
               {t('重新加载字幕')}
@@ -887,7 +933,7 @@ export function ReaderContent({
         ) : null}
 
         {voice && navigate && <VoiceTimeline reader={reader} media={mediaRef} navigate={navigate} cues={cueList} token={token}/>}
-        {voice && reader.subtitles?.length ? (
+        {audio && reader.subtitles?.length ? (
           <section className="audio-subtitles" aria-label={t('音声字幕')}>
             <div className="action-row" style={{ marginBottom: 8 }}>
               <label>
@@ -898,7 +944,7 @@ export function ReaderContent({
                   onChange={(event) => setSubtitleIndex(Number(event.target.value))}
                 >
                   {reader.subtitles.map((track, index) => (
-                    <option key={index} value={index}>
+                    <option key={index} value={index} dir="auto">
                       {track.label}
                     </option>
                   ))}
@@ -1013,8 +1059,10 @@ export function ReaderPage({
   const chapterId = decodeURIComponent(parts[2] ?? '');
   const [adjacent, setAdjacent] = useState<{previous?:string;next?:string}>({});
   const [attempt, setAttempt] = useState(0);
-  const [showBlocked, setShowBlocked] = useState(false);
   const progressKey = chapterIdentityKey({ source, workId, chapterId });
+  const [revealedChapter, setRevealedChapter] = useState<string>();
+  const showBlocked = revealedChapter === progressKey;
+  useEffect(() => setRevealedChapter(undefined), [progressKey]);
   const [failedLocal, setFailedLocal] = useState<string>();
   const [noticeDismissed, setNoticeDismissed] = useState(false);
   const onlineOnly = failedLocal === progressKey;
@@ -1279,7 +1327,7 @@ export function ReaderPage({
               </>
             ) : null}
             {reader?.offlineContent ? (
-              <span className="chip">{t('本地离线')}</span>
+              <span className="status-text">{t('本地离线')}</span>
             ) : offlineHref ? (
               <a
                 className="chip"
@@ -1326,8 +1374,10 @@ export function ReaderPage({
         </StatusMessage>
       ) : null}
 
-      {state.error instanceof ApiError && state.error.code === 'BLOCKED' ? (
-        <button className="chip" onClick={() => setShowBlocked(true)}>
+      {showBlocked ? (
+        <button className="chip" onClick={() => setRevealedChapter(undefined)}>{t('恢复屏蔽')}</button>
+      ) : state.error instanceof ApiError && state.error.code === 'BLOCKED' ? (
+        <button className="chip" onClick={() => setRevealedChapter(progressKey)}>
           {t('临时显示此章节')}
         </button>
       ) : null}
@@ -1404,7 +1454,7 @@ export function ReaderPage({
               chapterFooter={
                 !embedded && reader.mediaKind === 'comic' ? (
                   <div className="chapter-footer">
-                    <ReaderNavigation source={source} workId={workId} chapterId={chapterId} />
+                    <ReaderNavigation footer source={source} workId={workId} chapterId={chapterId} />
                   </div>
                 ) : undefined
               }
@@ -1415,7 +1465,7 @@ export function ReaderPage({
           (reader.mediaKind === 'video' && (reader.webPlayer || reader.offlineContent || mediaError || !reader.mediaAuthorization)) ||
           (reader.offlineContent && reader.mediaKind === 'comic')) ? (
           <div className="chapter-footer">
-            <ReaderNavigation source={source} workId={workId} chapterId={chapterId} video={reader.mediaKind === 'video'} voice={reader.mediaKind === 'voice'} />
+            <ReaderNavigation footer source={source} workId={workId} chapterId={chapterId} video={reader.mediaKind === 'video'} voice={reader.mediaKind === 'voice'} />
           </div>
         ) : null}
         {reader?.category === 'live' ? (

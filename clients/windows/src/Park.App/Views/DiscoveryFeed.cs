@@ -119,7 +119,7 @@ internal static class DiscoveryFeed
                 isLive),
         };
 
-        var scroller = new HorizontalShelfScroller(allowPlainWheelHorizontal: false, showScrollBar: false);
+        var scroller = new HorizontalShelfScroller(shelfName: manifest?.Name ?? source);
         var cardRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,

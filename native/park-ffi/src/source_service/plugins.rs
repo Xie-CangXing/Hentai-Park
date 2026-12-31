@@ -77,7 +77,7 @@ impl PluginOffer {
     pub fn description(&self) -> String {
         match &self.preview {
             Some(p)=>json!({"manifest":p.manifest,"existing":p.existing,"url":p.url,"sha256":p.sha256,"origin":self.origin,
-                "resetPrivateState":p.resets_private_state(&self.origin)}).to_string(),
+                "scriptBytes":p.script_len(),"resetPrivateState":p.resets_private_state(&self.origin)}).to_string(),
             None=>json!({"existing":self.removed,"withdrawn":true,"personal":self.origin=="url"}).to_string()
         }
     }

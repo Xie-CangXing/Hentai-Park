@@ -444,6 +444,20 @@ enum ShortCachePlan {
   }
 }
 
+// An explicit next action can arrive while a speculative page is already
+// loading. Keep just one request, tied to the clip the user was watching.
+struct ShortPageAdvance {
+  private(set) var origin: String?
+  mutating func request(from id: String?) { origin = id }
+  mutating func cancel() { origin = nil }
+
+  mutating func consume(focus: String?, inserted: String?, hasNext: Bool) -> String? {
+    guard let origin, origin == focus else { cancel(); return nil }
+    if inserted != nil || !hasNext { cancel() }
+    return inserted
+  }
+}
+
 @MainActor private final class ShortMovieDeck:ObservableObject {
   @Published var current:MoviePlayback?
   @Published var registerFailed=false
@@ -517,8 +531,8 @@ enum ShortCachePlan {
   @Environment(\.privacyObscured) private var obscured
   var body: some View {
     Button(tr("去确认")) { visiting = true }
-      .sheet(isPresented: $visiting) {
-        SiteVisit(playback: page, tr: tr) { resume in
+      .parkSheet(isPresented: $visiting) {
+        SiteVisit(playback: page, tr: tr, isCurrent: { visiting }) { resume in
           visiting = false
           if resume && !obscured { retry() }
         }
@@ -599,6 +613,7 @@ enum ShortCachePlan {
   @State private var limited=false
   @State private var reveal=false
   @State private var confirmReveal=false
+  @State private var pendingAdvance = ShortPageAdvance()
   @State private var pure=false
   @State private var details=false
   @State private var setup=false
@@ -613,14 +628,14 @@ enum ShortCachePlan {
     VStack {
       HStack {
         Button(tr("返回"),action:close)
-        Text(site.name ?? site.key).lineLimit(1).opacity(pure ? 0 : 1).accessibilityHidden(pure)
+        if !pure { Text(site.name ?? site.key).lineLimit(1).truncationMode(.tail) }
         Spacer()
         Menu {
           Button(tr("刷新")){restart()}
           Button(tr(reveal ? "隐藏已屏蔽内容" : "显示已屏蔽内容")){if reveal{reveal=false;restart()}else{confirmReveal=true}}
           Button(tr("短视频设置")){setup=true}
         } label:{Image(systemName:"ellipsis.circle").frame(minWidth:44,minHeight:44).accessibilityLabel(tr("更多"))}
-        Button { pure.toggle() } label: {
+        Button { pure.toggle(); details = false } label: {
           Label(tr(pure ? "带信息" : "仅视频"), systemImage: pure ? "eye" : "eye.slash")
         }.buttonStyle(ParkGlassPillButtonStyle())
       }.padding(.horizontal)
@@ -631,23 +646,25 @@ enum ShortCachePlan {
             guard active, !setup, !confirmReveal, deck.current === slot else { return }
             move(1)
           })
+            .accessibilityElement(children: .contain)
+            .accessibilityValue(Text(verbatim: "\(i + 1) / \(rows.count)"))
+            .accessibilityAction(named: Text(tr("上一集"))) { move(-1) }
+            .accessibilityAction(named: Text(tr("下一集"))) { move(1) }
             .simultaneousGesture(DragGesture(minimumDistance:45).onEnded{v in
               guard abs(v.translation.height)>1.6*abs(v.translation.width) else{return};move(v.translation.height<0 ? 1 : -1)
             })
         } else {ParkPageLoading()}
         VStack(spacing: 4) {
-          Text(rows[i].title).font(.headline).lineLimit(2)
+          if !pure { Text(rows[i].title).font(.headline).lineLimit(2) }
           HStack{
             Button {move(-1)} label:{Image(systemName:"chevron.up").frame(minWidth:44,minHeight:44)}.accessibilityLabel(tr("上一集")).disabled(i==0)
             Text(verbatim:"\(i+1) / \(rows.count)")
-            Button {move(1)} label:{Image(systemName:"chevron.down").frame(minWidth:44,minHeight:44)}.accessibilityLabel(tr("下一集")).disabled(i+1==rows.count && !next)
-            if rows[i].description?.isEmpty==false{Button(tr(details ? "收起简介" : "展开简介")){details.toggle()}}
+            Button {move(1)} label:{Image(systemName:"chevron.down").frame(minWidth:44,minHeight:44)}.accessibilityLabel(tr("下一集")).disabled(i+1==rows.count && (!next || (job != nil && pendingAdvance.origin == focus)))
+            if !pure && rows[i].description?.isEmpty==false{Button(tr(details ? "收起简介" : "展开简介")){details.toggle()}}
           }
-          if details,let description=rows[i].description{ScrollView{Text(description)}.frame(maxHeight:120)}
+          if !pure && details,let description=rows[i].description{ScrollView{Text(description)}.frame(maxHeight:120)}
         }
-        .opacity(pure ? 0 : 1)
-        .allowsHitTesting(!pure)
-        .accessibilityHidden(pure)
+
       } else if !ready || job != nil {
         ParkPageLoading()
       } else if message == nil {
@@ -658,7 +675,7 @@ enum ShortCachePlan {
       if let message {Text(tr(message));Button(tr("重试")){if limited || !next{restart()}else{fetch()}}}
       else if next && job == nil && (rows.isEmpty || limited){Button(tr("加载更多")){limited=false;fetch()}}
     }.padding(.vertical).siteConfirmation(prompt,tr:tr)
-    .sheet(isPresented:$setup){ShortVideoSettings(session:session,tr:tr,close:{setup=false},changed:{p,r in preload=p;retained=r;updateDeck(play:deck.current?.player?.timeControlStatus != .paused)})}
+    .parkSheet(isPresented:$setup){ShortVideoSettings(session:session,tr:tr,close:{setup=false},changed:{p,r in preload=p;retained=r;updateDeck(play:deck.current?.player?.timeControlStatus != .paused)})}
     .alert(tr("内容已屏蔽"),isPresented:$confirmReveal){Button(tr("取消"),role:.cancel){};Button(tr("继续")){reveal=true;restart()}}
     .task{
       visible=true;wanted=initialID
@@ -667,22 +684,29 @@ enum ShortCachePlan {
     }
     .onChange(of:phase){_ in visibilityChanged()}
     .onChange(of:obscured){_ in visibilityChanged()}
-    .onChange(of:incognito){_ in let play=deck.current?.player?.timeControlStatus != .paused;deck.reset();updateDeck(play:play)}
-    .onDisappear{visible=false;epoch=UUID();job?.cancel();job=nil;deck.reset()}
+    .onChange(of:incognito){_ in
+      let play=deck.current?.player?.timeControlStatus != .paused
+      pendingAdvance.cancel();epoch=UUID();job?.cancel();job=nil
+      deck.reset();updateDeck(play:play)
+      if focus == nil { fetch() }
+    }
+    .onDisappear{visible=false;pendingAdvance.cancel();epoch=UUID();job?.cancel();job=nil;deck.reset()}
   }
   private func visibilityChanged(){
     if active {updateDeck(play:wasPlaying);if rows.isEmpty && job==nil && next {fetch()}}
-    else {if let player=deck.current?.player{wasPlaying=player.timeControlStatus != .paused};job?.cancel();job=nil;epoch=UUID();deck.reset()}
+    else {if let player=deck.current?.player{wasPlaying=player.timeControlStatus != .paused};pendingAdvance.cancel();job?.cancel();job=nil;epoch=UUID();deck.reset()}
   }
   private func restart(){
+    pendingAdvance.cancel()
     let selection=focus ?? wanted ?? initialID
     epoch=UUID();job?.cancel();job=nil;deck.reset();rows=[];focus=nil;wanted=selection;page=1;cursor=nil;cursors=[];next=true;message=nil;limited=false;details=false;fetch()
   }
-  private func fetch(advance:Bool=false){
+  private func fetch(){
     guard active,ready,next,job==nil else{return}
     let stamp=epoch;message=nil
     job=Task{
       defer{if epoch==stamp{job=nil}}
+      var advanced = false
       do{
         for _ in 0..<3{
           let number=page,token=cursor
@@ -696,18 +720,30 @@ enum ShortCachePlan {
           cursor=nextCursor;page+=1
           if cycle && result.hasNext {message="短视频分页数据无效";limited=true}
           if focus==nil,let resolved=ShortCachePlan.initial(rows.map(\.id),requested:wanted){focus=resolved;wanted=nil}
-          if advance && rows.count>old{focus=rows[old].id;details=false}
+          if let destination = pendingAdvance.consume(focus: focus, inserted: rows.count > old ? rows[old].id : nil, hasNext: next) {
+            focus = destination
+            details = false
+            advanced = true
+          }
           if !next || (rows.count>old && wanted==nil) {limited=false;break}
           limited=true
         }
-        updateDeck(play:deck.current?.player?.timeControlStatus != .paused || advance)
+        updateDeck(play:deck.current?.player?.timeControlStatus != .paused || advanced)
       }catch{if !Task.isCancelled && epoch==stamp {message=siteMessage(error)}}
     }
   }
   private func move(_ distance:Int){
-    guard let i=index else{return}
-    if rows.indices.contains(i+distance){focus=rows[i+distance].id;details=false;updateDeck();if distance>0 && i+distance>=rows.count-max(1,preload){fetch()}}
-    else if distance>0 && next{fetch(advance:true)}
+    guard active, !setup, !confirmReveal, let i=index else{return}
+    if rows.indices.contains(i+distance) {
+      pendingAdvance.cancel()
+      focus = rows[i+distance].id
+      details = false
+      updateDeck()
+      if distance>0 && i+distance>=rows.count-max(1,preload) { fetch() }
+    } else if distance>0 && next {
+      pendingAdvance.request(from: focus)
+      fetch()
+    }
   }
   private func updateDeck(force:Bool=false,play:Bool=true){
     guard active,let focus else{return}
@@ -1295,7 +1331,7 @@ struct MovieReader: View {
   @ViewBuilder private func playbackOptions(_ player: AVPlayer) -> some View {
     if let state=voiceTimeline,let choices=voiceCaptions,!tracks.isEmpty,let session=playback.session {
       Button(tr("字幕时间轴")){showingVoiceTimeline=true}
-        .sheet(isPresented:$showingVoiceTimeline) {
+        .parkSheet(isPresented:$showingVoiceTimeline) {
           VoiceSequencePanel(state:state,tracks:tracks,current:key.chapterId,choices:choices,
             read:{node in try await session.voiceCues(library,key:bundle ?? key,node:node.id)},
             now:{
@@ -1311,7 +1347,7 @@ struct MovieReader: View {
     }
     if let voiceInfo, !tracks.isEmpty {
       Button(tr("作品详情")) {showingVoiceInfo=true}
-        .sheet(isPresented:$showingVoiceInfo) {
+        .parkSheet(isPresented:$showingVoiceInfo) {
           VoiceInformationPage(info:voiceInfo, key:key, session:incognito ? nil:playback.session, track:title, offline:bundle != nil, tr:tr,
             close:{showingVoiceInfo=false})
         }
@@ -1324,7 +1360,7 @@ struct MovieReader: View {
     if let session = playback.session, !captions.isEmpty {
       Menu(tr("字幕")) {
         ForEach(captions) { node in Button(node.name) { caption = node } }
-      }.sheet(item: $caption) { node in
+      }.parkSheet(item: $caption) { node in
         VoiceCaptionPage(session: session, library: library, key: bundle ?? key, node: node, tr: tr,
           dismiss: { caption = nil }, seek: { milliseconds in
             player.seek(to: CMTime(value: milliseconds, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)

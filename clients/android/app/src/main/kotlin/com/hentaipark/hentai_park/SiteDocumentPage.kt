@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
+import android.view.ViewGroup
 import android.webkit.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -183,6 +184,11 @@ internal fun SiteDocumentPage(
     }
 
     fun setup(view: WebView, child: Boolean) {
+        // AndroidView 默认使用 WRAP_CONTENT，Chromium 可能把 CSS 视口高度算成 0。
+        view.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
         view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true

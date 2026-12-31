@@ -217,7 +217,7 @@ internal fun ParkMenuChip(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                Icon(painterResource(if (active) R.drawable.check_action else R.drawable.dropdown_arrow), null, Modifier.size(20.dp))
+                Icon(painterResource(R.drawable.dropdown_arrow), null, Modifier.size(20.dp))
             }
         }
     }

@@ -1,14 +1,9 @@
-import { useSeekPreview } from './seek-preview.js';
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { playbackTime as time, timelineStyle, useSeekPreview } from './seek-preview.js';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { t } from './i18n.js';
 import './media-surface.css';
 
-const time = (value: number) =>
-  Number.isFinite(value) ? Math.floor(value / 60) + ':' + String(Math.floor(value % 60)).padStart(2, '0') : '0:00';
-export function timelineStyle(position: number, duration: number): CSSProperties {
-  const fraction = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
-  return { '--played': fraction * 100 + '%' } as CSSProperties;
-}
+export { timelineStyle } from './seek-preview.js';
 
 export function PlayIcon({ playing }: { playing: boolean }) {
   return (
@@ -27,27 +22,79 @@ export function VolumeIcon({ silent }: { silent: boolean }) {
   );
 }
 
+function VideoSubtitles({ media }: { media: HTMLVideoElement }) {
+  const [options, setOptions] = useState<TextTrack[]>([]);
+  const [selected, setSelected] = useState(-1);
+  useEffect(() => {
+    const list = media.textTracks;
+    const update = () => {
+      const tracks = Array.from(list).filter((track) => track.kind === 'captions' || track.kind === 'subtitles');
+      setOptions(tracks);
+      setSelected(tracks.findIndex((track) => track.mode === 'showing'));
+    };
+    update();
+    list.addEventListener('addtrack', update);
+    list.addEventListener('removetrack', update);
+    list.addEventListener('change', update);
+    media.addEventListener('loadedmetadata', update);
+    return () => {
+      list.removeEventListener('addtrack', update);
+      list.removeEventListener('removetrack', update);
+      list.removeEventListener('change', update);
+      media.removeEventListener('loadedmetadata', update);
+    };
+  }, [media]);
+
+  if (!options.length) return null;
+  return (
+    <label className="media-subtitles">
+      {t('字幕')}
+      <select
+        value={selected}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          options.forEach((track, index) => {
+            track.mode = index === next ? 'showing' : 'disabled';
+          });
+          setSelected(next);
+        }}
+      >
+        <option value="-1">{t('关')}</option>
+        {options.map((track, index) => (
+          <option key={index} value={index} dir="auto">
+            {track.label || track.language || String(index + 1)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 /** Owns only presentation and input. The caller retains loading, authorization and progress. */
 export function MediaSurface({
   children,
   settings,
   live = false,
   audio = false,
+  audioHeading = false,
   title,
   artwork,
   subtitle,
   directory,
   adjacent,
+  subtitleFailure,
 }: {
   children: ReactNode;
   settings?: ReactNode;
   live?: boolean;
   audio?: boolean;
+  audioHeading?: boolean;
   title?: string;
   artwork?: ReactNode;
   subtitle?: string;
   directory?: ReactNode;
   adjacent?: { previous?: string; next?: string };
+  subtitleFailure?: { message: string; retry: () => void } | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null),
     menuButton = useRef<HTMLButtonElement>(null);
@@ -328,6 +375,8 @@ export function MediaSurface({
         max={1}
         step={0.05}
         value={volume}
+        style={timelineStyle(volume, 1)}
+        aria-valuetext={Math.round(volume * 100) + '%'}
         onChange={(event) => {
           media.muted = false;
           media.volume = Number(event.target.value);
@@ -372,6 +421,7 @@ export function MediaSurface({
       }}
       style={ratio ? ({ '--media-ratio': ratio } as React.CSSProperties) : undefined}
       tabIndex={0}
+      role="group"
       aria-label={t(audio ? '音声播放器' : '视频播放器')}
       onKeyDown={(event) => {
         reveal();
@@ -606,7 +656,9 @@ export function MediaSurface({
             )}
           </div>
           <div>
-            <strong dir="auto" title={subtitle || title}>{subtitle || title || t('音声')}</strong>
+            {audioHeading ? (
+              <h1 dir="auto" title={subtitle || title}>{subtitle || title || t('音声')}</h1>
+            ) : <strong dir="auto" title={subtitle || title}>{subtitle || title || t('音声')}</strong>}
             {title && subtitle && subtitle.trim() !== title.trim() ? <span dir="auto" title={title}>{title}</span> : null}
           </div>
         </div>
@@ -653,7 +705,7 @@ export function MediaSurface({
                 max={duration || 1}
                 step={0.1}
                 value={duration ? displayedTime : 0}
-                aria-valuetext={duration ? time(displayedTime) : undefined}
+                aria-valuetext={duration ? time(displayedTime) + ' / ' + time(duration) : undefined}
                 style={timelineStyle(displayedTime, duration)}
                 disabled={!duration}
                 {...seekHandlers}
@@ -688,7 +740,7 @@ export function MediaSurface({
                       strokeWidth="1.7"
                       aria-hidden="true"
                     >
-                      <path d="M5 8a8 8 0 1 1-1 7M5 3v5h5" />
+                      <path d="M5.3 6.3A9.5 9.5 0 1 1 2.5 13M5.3 1.8v4.5h4.5" />
                     </svg>
                     <span>15</span>
                   </button>
@@ -708,7 +760,7 @@ export function MediaSurface({
                       strokeWidth="1.7"
                       aria-hidden="true"
                     >
-                      <path d="M19 8a8 8 0 1 0 1 7M19 3v5h-5" />
+                      <path d="M18.7 6.3A9.5 9.5 0 1 0 21.5 13M18.7 1.8v4.5h-4.5" />
                     </svg>
                     <span>15</span>
                   </button>
@@ -796,26 +848,21 @@ export function MediaSurface({
               </select>
             </label>
           ))}
-        {media?.textTracks.length ? (
-          <label>
-            {t('字幕')}
-            <select
-              defaultValue="-1"
-              onChange={(event) =>
-                Array.from(media.textTracks).forEach((track, index) => {
-                  track.mode = index === Number(event.target.value) ? 'showing' : 'disabled';
-                })
-              }
-            >
-              <option value="-1">{t('关')}</option>
-              {Array.from(media.textTracks).map((track, index) => (
-                <option key={index} value={index}>
-                  {track.label || track.language || String(index + 1)}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
+        {media instanceof HTMLVideoElement && <VideoSubtitles media={media} />}
+        {open && video && subtitleFailure && (
+          <div className="media-subtitle-warning">
+            <div role="status">
+              <strong>{t('部分字幕不可用')}</strong>
+              <bdi>{subtitleFailure.message}</bdi>
+            </div>
+            <button type="button" className="chip" onClick={() => {
+              root.current?.querySelector<HTMLSelectElement>('.media-subtitles select')?.focus();
+              subtitleFailure.retry();
+            }}>
+              {t('重新加载字幕')}
+            </button>
+          </div>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -827,6 +874,16 @@ export function MediaSurface({
           {t('使用浏览器播放控件')}
         </button>
       </section>
+      {!open && video && subtitleFailure && (
+        <div className="media-subtitle-retry" role="status">
+          <button type="button" title={subtitleFailure.message} onClick={() => {
+            (menuButton.current ?? root.current)?.focus();
+            subtitleFailure.retry();
+          }}>
+            {t('重新加载字幕')}
+          </button>
+        </div>
+      )}
       {(!media || native) && directory}
       {native ? (
         <button className="media-native-return" onClick={() => setNative(false)}>

@@ -285,6 +285,7 @@ export type ReaderPayload = ApiChapter & {
 };
 export type DownloadTask = {
   damaged?: boolean;
+  coverBlurred?: boolean;
   coverAuthorization?: MediaTokenRequest;
   lastReadAt?: string | null;
   chapterSort?: number | null;
@@ -348,6 +349,7 @@ export type LibraryUpdateItem = {
   mediaKind: MediaKind;
   category: string;
   updatedAt: string;
+  coverBlurred?: boolean;
   coverAuthorization?: MediaTokenRequest;
 };
 export type DomainEvent = Omit<Partial<ModelDomainEvent<Record<string, unknown>>>, 'eventType'> & {
@@ -360,6 +362,7 @@ export type HistoryEntry = {
   workTitle?: string | null;
   mediaKind?: MediaKind | null;
   category?: string | null;
+  coverBlurred?: boolean;
   coverAuthorization?: MediaTokenRequest;
   chapterId?: string | null;
   chapterTitle?: string | null;
@@ -666,9 +669,14 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     typeof window !== 'undefined'
   ) {
     let keys: string[] | undefined;
+    let settingsRevision: { from: number; to: number } | undefined;
     if (path === '/api/v1/settings' && typeof init.body === 'string') {
       try {
-        const parsed = JSON.parse(init.body) as { settings?: unknown };
+        const parsed = JSON.parse(init.body) as { settings?: unknown; version?: number };
+        if (typeof parsed.version === 'number' && body && typeof body === 'object' &&
+            'version' in body && typeof body.version === 'number') {
+          settingsRevision = { from: parsed.version, to: body.version };
+        }
         if (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)) {
           keys = Object.keys(parsed.settings);
         }
@@ -702,7 +710,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
         'eventId' in body && typeof body.eventId === 'string') {
       event = { ...event, eventId: body.eventId };
     }
-    window.dispatchEvent(new CustomEvent('hp:committed', { detail: { path, keys, event } }));
+    window.dispatchEvent(new CustomEvent('hp:committed', { detail: { path, keys, event, settingsRevision } }));
   }
   return body as T;
 }
@@ -975,10 +983,12 @@ export const api = {
     request<{ databaseBytes: number; downloadBytes: number; backupBytes: number; backupCount: number }>(
       '/api/v1/maintenance/storage',
     ),
-  deleteReadDownloads: () =>
+  previewReadDownloads: () =>
+    request<{ chapters: number; bytes: number; revision: string }>('/api/v1/maintenance/delete-read-downloads'),
+  deleteReadDownloads: (revision: string) =>
     request<{ count: number }>('/api/v1/maintenance/delete-read-downloads', {
       method: 'POST',
-      body: JSON.stringify({ requestKey: requestKey() }),
+      body: JSON.stringify({ requestKey: requestKey(), revision }),
     }),
   clearSiteCookies: (source: string) =>
     request<{ source: string; status: string }>('/api/v1/sources/' + enc(source) + '/cookies', {

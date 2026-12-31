@@ -22,6 +22,21 @@ struct VoiceTimelineGeometry {
     let p=parts.first{v < $0.start+$0.length} ?? parts[parts.count-1]
     return(p.id,v-p.start)
   }
+  private func playbackTime(_ ms: Int64) -> String {
+    let seconds = max(0, ms / 1000)
+    if seconds >= 3600 {
+      return String(format: "%lld:%02lld:%02lld", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
+    return String(format: "%lld:%02lld", seconds / 60, seconds % 60)
+  }
+  func preview(_ value: Double) -> (id: String, ms: Int64, clock: String) {
+    // Keep the spoken track, displayed time and committed seek on the same side of a boundary.
+    let rounded = value.isFinite ? max(0, value.rounded()) : 0
+    let offset = rounded >= Double(duration) ? duration : Int64(rounded)
+    let destination = target(offset)
+    return (destination.id, destination.ms, playbackTime(offset) + " / " + playbackTime(duration))
+  }
+
   func position(_ id:String,_ ms:Int64)->Int64? {
     guard let p=parts.first(where:{$0.id==id})else{return nil}
     return p.start+min(p.length,max(0,ms))
@@ -76,12 +91,39 @@ struct VoiceTimelineGeometry {
         .onChange(of:state.joined){_ in selected=current;subtitle="";drag=nil}
       if let span {
         TimelineView(.periodic(from:.now,by:0.5)) { _ in
-          Slider(value:Binding(get:{drag ?? Double(span.position(current,now()) ?? 0)},set:{drag=$0}),
-            in:0...Double(span.duration),onEditingChanged:{editing in
-              guard !editing,let value=drag else{return};drag=nil
-              let pos=span.target(Int64(value.rounded()));select(pos.id,pos.ms)
-            }).accessibilityLabel(Text(tr("当前曲目")))
+          let value = drag ?? Double(span.position(current, now()) ?? 0)
+          let preview = span.preview(value)
+          let track = tracks.first { $0.id == (drag == nil ? current : preview.id) }?.name ?? ""
+          VStack(alignment: .leading, spacing: 4) {
+            HStack {
+              Text(tr(all == nil ? "播放位置" : "整部播放进度"))
+              Spacer()
+              Text(verbatim: preview.clock).monospacedDigit().layoutPriority(1)
+            }.font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            Slider(value: Binding(get: { drag ?? value }, set: { drag = $0 }),
+              in: 0...Double(span.duration), onEditingChanged: { editing in
+                guard !editing, let value = drag else { return }
+                drag = nil
+                let destination = span.preview(value)
+                select(destination.id, destination.ms)
+              })
+              .accessibilityLabel(Text(tr(all == nil ? "播放位置" : "整部播放进度")))
+              .accessibilityValue(Text(verbatim: track + " · " + preview.clock))
+              .accessibilityAdjustableAction { direction in
+                let delta: Double
+                switch direction {
+                case .increment: delta = 10000
+                case .decrement: delta = -10000
+                @unknown default: return
+                }
+                let destination = span.preview(value + delta)
+                drag = nil
+                select(destination.id, destination.ms)
+              }
+          }
         }
+        .onChange(of: current) { _ in drag = nil }
+        .onChange(of: span.duration) { _ in drag = nil }
       }
       if state.joined {
         Picker(tr("当前曲目"),selection:Binding(get:{currentSection?.id ?? ""},set:{selected=$0;subtitle=""})) {
@@ -361,7 +403,7 @@ struct VoiceWorkInformation {
         } catch { if !Task.isCancelled { problem = siteMessage(error) } }
       }
       .siteConfirmation(prompt, tr: tr)
-      .sheet(item: $attachment) { node in
+      .parkSheet(item: $attachment) { node in
         let key=ChapterKey(source:site,workId:work.id,chapterId:node.id)
         if node.type=="subtitle"{
           VoiceCaptionPage(session:session,library:library,key:key,node:node,tr:tr,dismiss:{attachment=nil},seek:nil)

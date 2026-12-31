@@ -48,15 +48,15 @@ public static class DiscoverAndSearchViews
 
         var toolsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         var reloadShelves = new List<Action>();
-        toolsRow.Children.Add(ParkKit.TonalButton(L.Tr("刷新"), "\uE72C", onClick: () =>
+        toolsRow.Children.Add(ParkKit.CompactIconButton("\uE72C", L.Tr("刷新"), onClick: () =>
         {
             foreach (var reload in reloadShelves.ToArray()) reload();
         }));
         var titles = new DiscoveryTitles();
         toolsRow.Children.Add(titles.Controls);
-        toolsRow.Children.Add(ParkKit.TonalButton(L.Tr("排行榜"), "\uE8CB", onClick: onOpenRankings));
-        toolsRow.Children.Add(ParkKit.TonalButton(L.Tr("图片反搜"), "\uE722", onClick: onOpenReverseSearch));
-        var actions = new HorizontalShelfScroller(true) { ShelfContent = toolsRow };
+        toolsRow.Children.Add(ParkKit.CompactIconButton("\uE8CB", L.Tr("排行榜"), onClick: onOpenRankings));
+        toolsRow.Children.Add(ParkKit.CompactIconButton("\uE722", L.Tr("图片反搜"), onClick: onOpenReverseSearch));
+        var actions = new HorizontalShelfScroller(true, shelfName: titleText) { ShelfContent = toolsRow };
         headerGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
         headerGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
         headerGrid.SizeChanged += (_, size) =>
@@ -119,19 +119,17 @@ public static class DiscoverAndSearchViews
                     AppSettings.Instance.HomeDimension = AppSettings.Instance.HomeMedia = "all";
                     onSelectDomain(null);
                 }));
-            contentStack.Children.Add(new HorizontalShelfScroller(true) { ShelfContent = filterBar });
+            contentStack.Children.Add(new HorizontalShelfScroller(true, shelfName: L.Tr("筛选")) { ShelfContent = filterBar });
         }
 
-        // 3. Horizontal Domain Capsule Strip
-        var domainStripScroll = new HorizontalShelfScroller(true);
+        // Group mutually exclusive domains, even when the strip scrolls.
+        var domainStripScroll = new HorizontalShelfScroller(true, shelfName: L.Tr("分类"));
         var domainRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         void AddDomain(string? key, string label)
         {
             bool selected = key == activeDomain;
-            var tab = ParkKit.TonalButton(label, selected: selected, onClick: () => onSelectDomain(key));
-            if (!selected) tab.Background = ParkTheme.Brush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
-            tab.MinHeight = 38;
-            tab.CornerRadius = new CornerRadius(10);
+            var tab = new RadioButton { Content = label, IsChecked = selected, MinHeight = 36 };
+            tab.Checked += (_, _) => onSelectDomain(key);
             domainRow.Children.Add(tab);
         }
         AddDomain(null, L.Tr("全部"));
@@ -152,12 +150,12 @@ public static class DiscoverAndSearchViews
         {
             var search = new AutoSuggestBox
             {
-                Header = L.Tr("搜索") + " · " + L.DomainDisplayName(activeDomain),
+                Header = L.Tr("搜索") + " · " + L.DomainDisplayName(activeDomain) + " (Ctrl+F)",
                 QueryIcon = new SymbolIcon(Symbol.Find),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 MaxWidth = 640,
             };
-            rootScroll.Tag = MainWindow.LocalSearchPage;
+            rootScroll.Tag = new MainWindow.LocalSearchPage(() => search.Focus(FocusState.Keyboard));
             SearchSuggestions.Attach(search, category: activeDomain);
             search.QuerySubmitted += (_, query) =>
             {
@@ -544,15 +542,15 @@ public static class DiscoverAndSearchViews
 
         // Feed tabs strip
         var feedStrip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var feeds = new HorizontalShelfScroller(true) { ShelfContent = feedStrip };
+        var feeds = new HorizontalShelfScroller(true, shelfName: rec.Manifest.Name) { ShelfContent = feedStrip };
         var feedLine = new Border
         {
             BorderBrush = c.OutlineVariant, BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(0, 0, 0, 10), Child = feeds,
         };
-        if (searchTools.Visibility == Visibility.Visible || rec.Manifest.Feeds.Any(f => f.DirectoryOption is not null))
-            pageGrid.Tag = MainWindow.LocalSearchPage;
         var header = new SourceHeader(pageGrid, rec.Manifest.Name, brandStack, topGrid, feedLine, searchBox, focusSearch);
+        if (searchTools.Visibility == Visibility.Visible || rec.Manifest.Feeds.Any(f => f.DirectoryOption is not null))
+            pageGrid.Tag = new MainWindow.LocalSearchPage(header.FocusSearch, () => header.SearchAvailable);
 
         // Content stage
         var resultsScroll = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
@@ -1796,7 +1794,7 @@ public static class DiscoverAndSearchViews
                 Foreground = c.OnSurface,
             };
             groupBox.Children.Add(statusTitle);
-            var rowScroll = new HorizontalShelfScroller();
+            var rowScroll = new HorizontalShelfScroller(shelfName: src.Manifest.Name);
             groupBox.Children.Add(rowScroll);
             var reviewHost = new Grid();
             groupBox.Children.Add(reviewHost);
@@ -1928,7 +1926,7 @@ public static class DiscoverAndSearchViews
             header.Children.Add(ParkKit.TonalButton(L.Tr("查看全部"), onClick: openHistory));
             host.Children.Add(header);
 
-            var hScroll = new HorizontalShelfScroller();
+            var hScroll = new HorizontalShelfScroller(shelfName: L.Tr("历史"));
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             foreach (var entry in history)
             {
@@ -1947,15 +1945,18 @@ public static class DiscoverAndSearchViews
                     remove.IsEnabled = false;
                     try
                     {
-                        var confirm = new ContentDialog
+                        if (!await HistoryRemovalDialog.ConfirmAsync(root, [entry]) || !card.IsLoaded) return;
+                        try { await AppHost.Instance.Library.RemoveHistoryAsync([entry]); }
+                        catch (Park.Native.Bindings.StorageException.Conflict)
                         {
-                            XamlRoot = root, Title = L.Tr("删除选中的历史记录？"), Content = entry.Item.Title,
-                            PrimaryButtonText = L.Tr("删除"), CloseButtonText = L.Tr("取消"),
-                            DefaultButton = ContentDialogButton.Close,
-                        };
-                        if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
-                        await AppHost.Instance.Library.RemoveHistoryAsync([entry]);
-                        await PopulateContinueShelfAsync(host, callbacks, scope, openHistory, titles, index);
+                            if (!card.IsLoaded) return;
+                            await new ContentDialog
+                            {
+                                XamlRoot = root, Content = L.Tr("历史记录已变化，本次未删除。请核对后重试。"),
+                                CloseButtonText = L.Tr("确定")
+                            }.ShowAsync();
+                        }
+                        if (host.IsLoaded) await PopulateContinueShelfAsync(host, callbacks, scope, openHistory, titles, index);
                     }
                     catch
                     {
