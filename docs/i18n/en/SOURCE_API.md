@@ -161,6 +161,8 @@ Choose `defaultFeed` in the order **recommended > rankings > popular**; use the 
 
 Sources that allow anonymous access but require login for recommendations declare `anonymousDefaultFeed: 'ranking'`. It must reference a verified anonymously accessible entry in `feeds`, preferably rankings. The home and source pages use it when logged out and `defaultFeed` when logged in; an explicitly selected tab is preserved. Do not treat every empty list or network failure as an anonymous session.
 
+For the first page of `feed(key, req)`, a host may provide `req.onFirstBatch`. A plugin can call `req.onFirstBatch?.(items)` once with the first filtered items in their final order. Return the full page including those items. Only the final result determines pagination and caching. Propagate errors from later batches as usual.
+
 ### Options
 
 The client reserves `siteUserAgent`, `siteRequestHeaders`, and `siteCookieImport`. Plugins do not declare these site settings and cannot read them through `this.config`.
@@ -438,6 +440,8 @@ Returns `[{ quality: 1080, label: '1080P', url, headers?, format?, preferred?, f
 - Playback uses a random port bound to `127.0.0.1` and a random token, serving verified segments on demand from a limited URL registry; closing the session cancels requests. Native offline downloads verify each segment and record its SHA-256, support resume and cancellation, and mux single-track MPEG-TS into fMP4 with a `sidx` segment index for seeking; if `#EXT-X-DISCONTINUITY` changes initialization parameters incompatibly, downloads fall back to a decrypted local `.m3u8` playlist and TS segments. fMP4 retains its initialization and media segments in order, and only complete files reach the offline library.
 
 ### Novels: `textChapter`
+
+On Web, macOS, Linux and Windows, mixed sources can keep their existing type and provide novels through `mediaKind: 'novel'` and `textChapter`. Work IDs must be unique across media. The optional `characterCount` is a nonnegative integer. A work can set `interactionAvailable: false` to disable site interactions and `relatedAvailable: false` to disable remote recommendations while retaining static sections. A feed or search filter choice can set `albumAvailable: false` to disable the album. Omitted flags inherit source capabilities. Pixiv enables novel feeds, filters, links and reading only when the host declares `Park.__native.mixedNovel === true`.
 
 Novel plugins declare `type: 'novel', category: 'novel'`; implementing `textChapter` exports `capabilities.textChapter: true`. Lists and details set `mediaKind: 'novel'` and `language: 'zh'` or `'en'`. Without a real cover, return `cover: ''` and the app shows a text cover instead of requesting a fake image.
 
@@ -731,6 +735,10 @@ comments(workId, {page = 1, cursor = null, parentId = null, sort = 'default', co
 resolveContentLink(url) // null | {type: 'work', id} | {type: 'search', url} | {type: 'external', url}
 searchLink(url, request) // WorkPage
 ```
+
+Pixiv registers `searchAuthors` and `searchLink` and enables profile links only when the host (Web, macOS, Linux or Windows) provides `Park.__native.authorSearch === true`. Pass `{keyword, page}` for candidates or `{url}` for one author and their tabs. Authors are separate from works and identified by site ID. Avatars use session authorization.
+
+`searchAuthors({keyword, page} | {url}) → {items: [{id, name, url, avatar?}], hasNext, total?, tabs?: [{label, url}], selected?}`
 
 - The optional top-level `commentsAvailable?: boolean` field on `WorkItem`, `WorkDetail` and `SubscriptionPost` indicates whether comments are enabled for that work. Strict boolean `false` hides the comment entry; `true` still requires the source's `capabilities.comments`. An omitted or non-boolean value means unknown, so source capabilities determine visibility. A count of 0 does not mean comments are disabled. If a read discovers that the original post has disabled comments, throw `UNSUPPORTED` instead of hiding that state behind an empty list.
 - `workId` identifies the source work; `context` carries the original page, episode or ranking board. Keep episode comments separate by work and episode.

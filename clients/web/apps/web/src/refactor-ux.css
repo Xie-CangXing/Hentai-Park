@@ -102,20 +102,6 @@
   .page-header:has(+ :is(.discovery-filters, .source-quick-actions)) :is(h1, .page-header-actions) { margin: 0; }
   .page-header:has(+ .source-quick-actions) p { margin: 4px 0 0; }
   .discovery-filters { margin-bottom: 14px; min-width: 0; }
-  .domain-tabs { display: contents; }
-  .app-shell .domain-nav:has(.all-sites-entry) {
-    overflow: visible;
-    align-items: center;
-  }
-  .app-shell .domain-nav:has(.all-sites-entry) .domain-tabs {
-    display: flex;
-    flex: 1;
-    gap: inherit;
-    min-inline-size: 0;
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-    scrollbar-width: none;
-  }
   .app-shell .domain-tabs a:focus-visible { outline-offset: -3px; }
   .app-shell .domain-nav .all-sites-entry {
     color: var(--browse-text);
@@ -1507,25 +1493,45 @@
     .voice-track-list { max-height: 252px; }
   }
 
-  /* Single-row horizontally scrollable domain tab strip (ParkTab style) */
+  /* Desktop keeps every domain visible. Only the tabs scroll on compact screens. */
   .app-shell .domain-nav {
     display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    align-items: center;
+    overflow: visible;
     gap: 4px;
     padding: 2px 0 8px;
     margin: 0 0 18px;
     border-bottom: 1px solid var(--browse-border);
   }
 
-  .app-shell .domain-nav::-webkit-scrollbar {
-    display: none;
+  .domain-tabs { display: contents; }
+  @media (max-width: 839px) {
+    .app-shell .domain-nav { flex-wrap: nowrap; }
+    .app-shell .domain-tabs {
+      display: flex;
+      flex: 1;
+      gap: inherit;
+      min-inline-size: 0;
+      overflow-x: auto;
+      overscroll-behavior-inline: contain;
+      scrollbar-width: thin;
+      scroll-snap-type: x proximity;
+      /* Local covers hide each shadow when its end of the strip is in view. */
+      --edge-shadow: color-mix(in srgb, var(--browse-text) 18%, transparent);
+      background:
+        linear-gradient(to right, var(--browse-bg) 50%, transparent) left / 28px 100% no-repeat local,
+        linear-gradient(to left, var(--browse-bg) 50%, transparent) right / 28px 100% no-repeat local,
+        linear-gradient(to right, var(--edge-shadow), transparent) left / 12px 100% no-repeat scroll,
+        linear-gradient(to left, var(--edge-shadow), transparent) right / 12px 100% no-repeat scroll;
+    }
+    .app-shell .domain-tabs a { scroll-snap-align: start; }
   }
 
   .app-shell .domain-nav a {
     position: relative;
+    justify-content: center;
+    text-align: center;
     flex: 0 0 auto;
     white-space: nowrap;
     min-height: 44px;

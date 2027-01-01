@@ -9,6 +9,45 @@ import UIKit
 import AppKit
 #endif
 
+struct ComicZoom: ViewModifier {
+    @Binding var zoom: CGFloat
+    @Binding var pan: CGSize
+    let vertical: Bool
+    @State private var pinchStart: CGFloat?
+    @State private var dragStart: CGSize?
+
+    private func bounded(_ offset: CGSize, in size: CGSize) -> CGSize {
+        let x = size.width * max(0, zoom - 1) / 2
+        let y = vertical ? 0 : size.height * max(0, zoom - 1) / 2
+        return CGSize(width: min(x, max(-x, offset.width)), height: min(y, max(-y, offset.height)))
+    }
+
+    func body(content: Content) -> some View {
+        GeometryReader { area in
+            let drag = DragGesture(minimumDistance: 8).onChanged { gesture in
+                if dragStart == nil { dragStart = pan }
+                guard let start = dragStart else { return }
+                pan = bounded(CGSize(width: start.width + gesture.translation.width,
+                                     height: start.height + gesture.translation.height), in: area.size)
+            }.onEnded { _ in dragStart = nil }
+            content
+                .frame(width: area.size.width, height: area.size.height)
+                .scaleEffect(vertical ? 1 : zoom)
+                .offset(vertical ? .zero : pan)
+                .contentShape(Rectangle())
+                .simultaneousGesture(zoom > 1 ? drag : nil)
+                .simultaneousGesture(MagnificationGesture().onChanged { value in
+                    if pinchStart == nil { pinchStart = zoom }
+                    zoom = min(3, max(0.5, (pinchStart ?? 1) * value))
+                }.onEnded { _ in pinchStart = nil })
+                .onChange(of: zoom) { _ in
+                    pan = bounded(pan, in: area.size)
+                    if zoom <= 1 { dragStart = nil }
+                }
+        }.clipped()
+    }
+}
+
 struct ReaderTaps: ViewModifier {
     let tap: (UnitPoint) -> Void
     let doubleTap: (UnitPoint) -> Void
@@ -60,22 +99,43 @@ struct ReaderTaps: ViewModifier {
 
 #if os(macOS)
 @MainActor struct ReaderKeyboard: NSViewRepresentable {
+    var zoom: ((CGFloat) -> Void)? = nil
     let handle: (UInt16) -> Bool
     func makeNSView(context: Context) -> Monitor { Monitor() }
-    func updateNSView(_ view: Monitor, context: Context) { view.handle = handle }
+    func updateNSView(_ view: Monitor, context: Context) {
+        view.handle = handle
+        view.zoom = zoom
+    }
     static func dismantleNSView(_ view: Monitor, coordinator: ()) { view.stop() }
     final class Monitor: NSView {
         var handle: ((UInt16) -> Bool)?
+        var zoom: ((CGFloat) -> Void)?
         private var token: Any?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stop()
             guard window != nil else { return }
-            token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            token = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
                 guard let self, let window = self.window, window === event.window, window.isKeyWindow,
-                      window.attachedSheet == nil, !(window.firstResponder is NSTextView),
-                      event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty else { return event }
+                      window.attachedSheet == nil, !(window.firstResponder is NSTextView) else { return event }
+                if event.type == .scrollWheel {
+                    guard let zoom = self.zoom, event.modifierFlags.contains(.control),
+                          self.bounds.contains(self.convert(event.locationInWindow, from: nil)),
+                          event.scrollingDeltaY != 0 else { return event }
+                    zoom(event.scrollingDeltaY > 0 ? 0.1 : -0.1)
+                    return nil
+                }
+                if let zoom = self.zoom, event.modifierFlags.contains(.command) {
+                    switch event.charactersIgnoringModifiers {
+                    case "+", "=": zoom(0.1)
+                    case "-": zoom(-0.1)
+                    case "0": zoom(0)
+                    default: return event
+                    }
+                    return nil
+                }
+                guard event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty else { return event }
                 return self.handle?(event.keyCode) == true ? nil : event
             }
         }

@@ -44,6 +44,8 @@ struct VoiceTimelineGeometry {
 }
 @MainActor final class VoiceSequenceState: ObservableObject {
   @Published var joined=false
+  @Published var autoplay=true
+  var sound: (muted: Bool, volume: Float)?
   @Published private(set) var durations:[String:Int64]=[:]
   private var pending:(String,Int64)?
   func length(_ id:String,_ seconds:Double) {
@@ -54,7 +56,7 @@ struct VoiceTimelineGeometry {
   func requestedOffset(_ id:String)->Int64?{pending.flatMap{$0.0==id ? $0.1:nil}}
   func acknowledge(_ id:String,ms:Int64){if let p=pending,p.0==id,p.1==ms{pending=nil}}
   func cancel(){pending=nil}
-  func clear(){pending=nil;durations=[:];joined=false}
+  func clear(){pending=nil;durations=[:];joined=false;autoplay=true;sound=nil}
 }
 
 @MainActor struct VoiceSequencePanel:View {
@@ -87,6 +89,7 @@ struct VoiceTimelineGeometry {
     let request=CueRequest(track:currentSection?.id ?? "",node:node?.id ?? "",retry:retry)
     VStack(alignment:.leading) {
       HStack {Button(tr("返回"),action:close);Spacer();Text(tr("当前曲目")).font(.headline)}
+      Toggle(tr("自动连播"),isOn:$state.autoplay)
       Toggle(tr("合并曲目时间轴与字幕"),isOn:$state.joined)
         .onChange(of:state.joined){_ in selected=current;subtitle="";drag=nil}
       if let span {

@@ -269,9 +269,7 @@ internal static class GamePlayerView
                     var manage = ParkKit.CompactIconButton("\uE74E", L.Tr("游戏存档"));
                     manage.Width = manage.Height = 44;
                     manage.Flyout = saves;
-                    bar.Children.Add(fullScreen);
-                    bar.Children.Add(manage);
-                    bar.Children.Add(toggle);
+                    bar.Children.Add(ParkKit.ToolGroup(4, fullScreen, manage, toggle));
                     bar.Children.Add(title);
                     foreach (var button in keys)
                     {

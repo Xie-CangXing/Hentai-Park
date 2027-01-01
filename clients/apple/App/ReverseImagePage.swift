@@ -341,16 +341,15 @@ private struct ReverseCropView:View {
             .font(.callout).fixedSize(horizontal: false, vertical: true)
         }
         if let side = editor.correction, editor.width >= 2, editor.height >= 2 {
-          Button(tr("检查裁剪范围")) { focused = side }
-            .buttonStyle(.bordered)
+          Button(tr("检查裁剪范围")) { focused = side }.buttonStyle(ParkGlassPillButtonStyle())
         }
-        ParkFlowLayout {
-          Button(tr("取消"), action: cancel).keyboardShortcut(.cancelAction)
+        ParkAdaptiveToolbar { _ in
+          Button(tr("取消"), action: cancel).keyboardShortcut(.cancelAction).parkSecondaryAction()
           Button(tr("重置")) {
             focused = nil
             editor = ReverseCropEditor(width: input.image.width, height: input.image.height)
             failed = false
-          }
+          }.parkSecondaryAction()
           Button(tr("应用裁剪")) {
             focused = nil
             guard let pixels = editor.pixels, let piece = input.image.cropping(to: pixels),
@@ -359,7 +358,7 @@ private struct ReverseCropView:View {
               return
             }
             apply(picture)
-          }.buttonStyle(.borderedProminent).disabled(editor.pixels == nil)
+          }.parkProminentAction().disabled(editor.pixels == nil)
         }
       }.padding()
     }
@@ -504,7 +503,7 @@ private struct ReverseCropView:View {
         }
         return false
       }
-      ParkFlowLayout(spacing: 12) {
+      ParkAdaptiveToolbar { _ in
         Button { paste() } label: { Label(tr("粘贴图片"), systemImage: "doc.on.clipboard") }.accessibilityIdentifier("reverse-paste")
         if input != nil {
           if let image = input?.image, image.width >= 2, image.height >= 2 {
@@ -514,7 +513,10 @@ private struct ReverseCropView:View {
           }
           Button { replace(nil) } label: { Label(tr("移除图片"), systemImage: "trash") }
         }
-      }.buttonStyle(.borderless)
+      }
+      .labelStyle(.titleAndIcon)
+      .buttonStyle(ParkGlassPillButtonStyle())
+      .frame(maxWidth: .infinity, alignment: .leading)
     }.disabled(querying)
   }
 
@@ -525,7 +527,7 @@ private struct ReverseCropView:View {
       } else {
         VStack(alignment:.leading, spacing: 0) {
           ParkSubpageHeader(title: tr("图片反搜"), backLabel: tr("返回"), back: back) {
-            Button(tr("反搜历史")) { showHistory = true }
+            Button(tr("反搜历史")) { showHistory = true }.parkSecondaryAction()
           }
           List {
             imagePicker
@@ -544,11 +546,11 @@ private struct ReverseCropView:View {
                 }
                 Text(tr("点击搜索后，图片会上传至所选服务；请勿上传私人或敏感图片")).font(.caption).foregroundStyle(.secondary)
                 if querying {
-                  HStack { ProgressView(); Button(tr("取消")) { clearInFlight(); note = "已取消" } }
+                  HStack { ProgressView(); Button(tr("取消")) { clearInFlight(); note = "已取消" }.parkSecondaryAction() }
                 } else {
                   Button { requestUpload(engines.map(\.key).filter(selected.contains)) } label: {
                     Text(tr("开始反搜")).frame(maxWidth: .infinity)
-                  }.buttonStyle(.borderedProminent).disabled(input == nil || selected.isEmpty).accessibilityIdentifier("reverse-start")
+                  }.parkProminentAction().disabled(input == nil || selected.isEmpty).accessibilityIdentifier("reverse-start")
                 }
               }
             }
@@ -683,7 +685,7 @@ private struct ReverseCropView:View {
   }
   private func matchView(_ row:AppleReverseResult)->some View {
     List {
-      Button(tr("返回")){detail=nil}
+      ParkBackButton(label: tr("返回")) { detail = nil }.listRowBackground(Color.clear)
       RemoteText(original: row.title, dictionary: nil, session: session, library: library, locale: locale, page: translationPage).font(.headline)
       if let d=row.description {
         RemoteText(original: d, dictionary: nil, session: session, library: library, locale: locale, page: translationPage)
@@ -710,8 +712,11 @@ private struct ReverseCropView:View {
   }
   private var historyView:some View {
     VStack {
-      HStack{Button(tr("返回")){showHistory=false};Text(tr("反搜历史")).font(.headline);Spacer()
-        Button(tr("清空反搜历史"),role:.destructive){erase=history.map(\.id)}.disabled(history.isEmpty)}
+      ParkSubpageHeader(title: tr("反搜历史"), backLabel: tr("返回"), back: { showHistory = false }) {
+        Button(role: .destructive) { erase = history.map(\.id) } label: {
+          Label(tr("清空反搜历史"), systemImage: "trash").labelStyle(.iconOnly)
+        }.buttonStyle(ParkCircleGlassButtonStyle()).disabled(history.isEmpty)
+      }
       List{
         if historyProblem {Button(tr("重试")) {Task{await readHistory()}}}
         else if history.isEmpty {Text(tr("暂无反搜历史"))}
@@ -723,7 +728,7 @@ private struct ReverseCropView:View {
           Spacer();Button(tr("删除"),role:.destructive){erase=[entry.id]}}.buttonStyle(.borderless)
         }
       }
-    }.padding().task{await readHistory()}
+    }.task{await readHistory()}
     .alert(tr("删除"),isPresented:Binding(get:{!erase.isEmpty},set:{if !$0 {erase=[]}}),presenting:erase){ids in
       Button(tr("取消"),role:.cancel){}
       Button(tr("删除"),role:.destructive){Task{do{try await session.removeReverseHistory(ids);await readHistory()}catch{historyProblem=true}}}
@@ -761,8 +766,11 @@ private struct ReversePreview:View {
   @State private var failed=false
   var body:some View {
     VStack {
-      Button(tr("返回"),action:close)
-      Text(verbatim: title).font(.headline).lineLimit(2).truncationMode(.middle)
+      HStack {
+        ParkBackButton(label: tr("返回"), action: close)
+        Text(verbatim: title).font(.headline).lineLimit(2).truncationMode(.middle)
+        Spacer(minLength: 0)
+      }
       if let image {
         ParkImageViewer(image: image, title: title, tr: tr)
       } else if address.prefix(5).lowercased() == "data:" {

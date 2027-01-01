@@ -185,7 +185,7 @@ export function AlbumPage({
                   {t('每行数量')}
                   <select
                     value={Number(prefs.settings.albumColumns)}
-                    disabled={prefs.busy}
+                    disabled={!prefs.ready}
                     onChange={(event) => void prefs.save({ albumColumns: Number(event.target.value) })}
                   >
                     {[1, 2, 3, 4, 5, 6].map((value) => (

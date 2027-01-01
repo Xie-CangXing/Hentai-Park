@@ -374,7 +374,7 @@ internal fun AggregateSearch(
                 }
                 if (!metadataMode) {
                     SearchVisibilityOptions(prefs, showBlocked, hidePreviews, { showBlocked = it }, { hidePreviews = it })
-                    if (term.isNotBlank()) PageTranslationAction(prefs, translation, true) { translation = it }
+                    if (term.isNotBlank()) PageTranslationAction(prefs, translation, icon = false) { translation = it }
                 }
                 if (term.isNotBlank()) {
                     ParkTool(prefs.tr("站点") + " · " + targets.size + "/" + sites.size, R.drawable.tune, sites.isNotEmpty()) { settings = true }
@@ -481,7 +481,7 @@ internal fun AggregateSearch(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     val retry: @Composable () -> Unit = {
-                        FilledTonalButton(onClick = {
+                        ParkSecondaryButton(onClick = {
                             group.forEach { failed -> searches.launch { load(failed) } }
                         }) { Text(prefs.tr("全部重试")) }
                     }

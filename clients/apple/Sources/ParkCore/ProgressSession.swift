@@ -864,11 +864,11 @@ public actor ProgressSession {
         }
     }
     /// Call only after the selected comic page or novel anchor was actually displayed.
-    public func turnReaderPage(_ turn:PageTurn) async throws -> ReaderPageResult {
+    public func turnReaderPage(_ turn:PageTurn, finished: Bool? = nil) async throws -> ReaderPageResult {
         guard let store else{throw CancellationError()}
         let access=try await authorPlaylistPermission(), request=Request()
         return try await withTaskCancellationHandler {
-            try await AuthorPlaylistFiles.shared.commitReaderTurn(turn,store:store,root:directory,permission:access,request:request)
+            try await AuthorPlaylistFiles.shared.commitReaderTurn(turn,store:store,root:directory,permission:access,request:request,finished:finished)
         } onCancel:{request.cancel()}
     }
 

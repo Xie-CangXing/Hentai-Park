@@ -135,7 +135,7 @@ internal fun SubscriptionUpdates(store:ProgressStore,prefs:ReaderPreferences,eve
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(prefs.tr("还没有订阅"), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = { editor = "" }) { Text(prefs.tr("添加订阅")) }
+                    ParkButton(onClick = { editor = "" }) { Text(prefs.tr("添加订阅")) }
                 }
             }
             items(rows,key={it.getString("id")}){row->

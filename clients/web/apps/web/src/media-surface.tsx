@@ -1,3 +1,4 @@
+import { usePreferences } from './preferences.js';
 import { playbackTime as time, timelineStyle, useSeekPreview } from './seek-preview.js';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { t } from './i18n.js';
@@ -75,6 +76,7 @@ export function MediaSurface({
   children,
   settings,
   live = false,
+  active = true,
   audio = false,
   audioHeading = false,
   title,
@@ -87,6 +89,7 @@ export function MediaSurface({
   children: ReactNode;
   settings?: ReactNode;
   live?: boolean;
+  active?: boolean;
   audio?: boolean;
   audioHeading?: boolean;
   title?: string;
@@ -96,6 +99,9 @@ export function MediaSurface({
   adjacent?: { previous?: string; next?: string };
   subtitleFailure?: { message: string; retry: () => void } | undefined;
 }) {
+  const prefs = usePreferences();
+  const seconds = Number(prefs.settings.videoDoubleTapSeekSeconds ?? 5);
+  const holdRate = Number(prefs.settings.videoLongPressSpeed ?? 2);
   const root = useRef<HTMLDivElement>(null),
     menuButton = useRef<HTMLButtonElement>(null);
   const [media, setMedia] = useState<HTMLMediaElement | null>(null),
@@ -319,28 +325,51 @@ export function MediaSurface({
     media instanceof HTMLVideoElement ? (media as HTMLVideoElement & { webkitEnterFullscreen?: () => void }) : null;
   useEffect(() => {
     const update = () => {
-      const active = document.fullscreenElement === root.current;
-      setFull(active);
-      if (!active) {
+      const fullRoot = document.fullscreenElement ?? root.current?.closest('[data-viewport-playback]');
+      const inFullscreen = active && !!fullRoot && !!root.current && fullRoot.contains(root.current);
+      setFull(inFullscreen);
+      if (!inFullscreen) {
         cancelTap();
         finish();
         resetPicture();
       }
     };
+    update();
+    const escape = (event: KeyboardEvent) => {
+      const host = root.current?.closest('[data-viewport-playback]');
+      if (event.key !== 'Escape' || !active || !host || event.defaultPrevented) return;
+      host.removeAttribute('data-viewport-playback');
+      update();
+    };
     document.addEventListener('fullscreenchange', update);
-    return () => document.removeEventListener('fullscreenchange', update);
-  }, [media]);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('fullscreenchange', update);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [media, active]);
   const toggleFullscreen = async () => {
     setError('');
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else if (document.fullscreenEnabled && root.current) {
+      const host = root.current?.closest('[data-vertical-playback]')?.closest('.short-video-page, .watch-host');
+      if (document.fullscreenElement) return await document.exitFullscreen();
+      if (host?.hasAttribute('data-viewport-playback')) {
+        host.removeAttribute('data-viewport-playback');
+        setFull(false);
+        resetPicture();
+        return;
+      }
+      if (document.fullscreenEnabled && root.current) {
         try {
-          await root.current.requestFullscreen();
+          return await (host ?? root.current).requestFullscreen();
         } catch (reason) {
-          if (!video?.webkitEnterFullscreen) throw reason;
-          video.webkitEnterFullscreen();
+          if (!host && !video?.webkitEnterFullscreen) throw reason;
         }
+      }
+      // iPhone's video-only fullscreen moves input outside the document.
+      if (host) {
+        host.setAttribute('data-viewport-playback', '');
+        setFull(true);
       } else video?.webkitEnterFullscreen?.();
     } catch {
       setError(t('全屏不可用'));
@@ -446,8 +475,9 @@ export function MediaSurface({
           return;
         const key = event.key.toLowerCase();
         if (![' ', 'k', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'm', 'f'].includes(key)) return;
-        if ((key === 'arrowup' || key === 'arrowdown') && !full && root.current?.closest('[data-short-video]')) return;
-        if (key === 'f' && (audio || (!document.fullscreenEnabled && !video?.webkitEnterFullscreen))) return;
+        if ((key === 'arrowup' || key === 'arrowdown') && root.current?.closest('[data-vertical-playback]')) return;
+        if (key === 'f' && (audio || (!document.fullscreenEnabled && !video?.webkitEnterFullscreen &&
+          !root.current?.closest('[data-vertical-playback]')))) return;
         event.preventDefault();
         cancelTap();
         if (event.repeat && !key.startsWith('arrow')) return;
@@ -539,7 +569,7 @@ export function MediaSurface({
               if (!drag || drag.seek !== undefined || video.paused) return;
               cancelTap();
               drag.rate = video.playbackRate;
-              video.playbackRate = 2;
+              video.playbackRate = holdRate;
               setBoost(true);
             }, 450);
         }}
@@ -549,7 +579,7 @@ export function MediaSurface({
           const dx = event.clientX - drag.x,
             dy = event.clientY - drag.y;
           if (
-            full &&
+            full && !root.current?.closest('[data-vertical-playback]') &&
             drag.seek === undefined &&
             !drag.vertical &&
             Math.abs(dy) > 12 &&
@@ -626,11 +656,11 @@ export function MediaSurface({
           }
           const rect = root.current!.getBoundingClientRect();
           const fraction = (x - rect.left) / rect.width;
-          const delta = fraction < 0.2 ? -5 : fraction > 0.8 ? 5 : 0;
+          const delta = fraction < 0.2 ? -seconds : fraction > 0.8 ? seconds : 0;
           if (!delta) toggle();
           else if (!live && duration) {
             seek(video.currentTime + delta);
-            flash(delta > 0 ? '+5' : '−5');
+            flash((delta > 0 ? '+' : '−') + seconds);
           }
           reveal();
         }}
@@ -686,7 +716,7 @@ export function MediaSurface({
       )}
       {boost || feedback || preview !== null ? (
         <span className="media-boost" role="status">
-          {boost ? '2×' : preview !== null ? time(preview) + ' / ' + time(duration) : feedback}
+          {boost ? holdRate + '×' : preview !== null ? time(preview) + ' / ' + time(duration) : feedback}
         </span>
       ) : null}
       {media && !native ? (
@@ -800,7 +830,7 @@ export function MediaSurface({
                   <circle cx="15" cy="17" r="2" />
                 </svg>
               </button>
-              {!audio && (document.fullscreenEnabled || video?.webkitEnterFullscreen) ? (
+              {!audio && (document.fullscreenEnabled || video?.webkitEnterFullscreen || root.current?.closest('[data-vertical-playback]')) ? (
                 <button type="button" aria-label={t(full ? '退出全屏' : '全屏')} title={t(full ? '退出全屏' : '全屏')} onClick={toggleFullscreen}>
                   <svg
                     className="media-compact-icon"
@@ -848,6 +878,19 @@ export function MediaSurface({
               </select>
             </label>
           ))}
+        {video && !live && <>
+          <label>{t('双击快进/快退秒数')}
+            <select value={seconds} disabled={!prefs.ready} onChange={event=>void prefs.save({videoDoubleTapSeekSeconds:Number(event.target.value)})}>
+              {[5,10,15,30].map(value=><option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <label>{t('长按倍速')}
+            <select value={holdRate} disabled={!prefs.ready} onChange={event=>void prefs.save({videoLongPressSpeed:Number(event.target.value)})}>
+              {[2,3,4].map(value=><option key={value} value={value}>{value}×</option>)}
+            </select>
+          </label>
+          {prefs.error && <p role="alert">{prefs.error}</p>}
+        </>}
         {media instanceof HTMLVideoElement && <VideoSubtitles media={media} />}
         {open && video && subtitleFailure && (
           <div className="media-subtitle-warning">

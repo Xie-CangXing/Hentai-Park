@@ -44,6 +44,7 @@ enum RuntimeExportFeedback {
     }
 
     private func export(_ snapshot: AppleRuntimeReport) {
+        guard !busy else { return }
         feedback = nil
         document = RuntimeText(snapshot.presentedText)
         exporting = true
@@ -116,14 +117,14 @@ enum RuntimeExportFeedback {
                         Button(tr("刷新")) { Task { await reload() } }
                         if let report { Button(tr("导出诊断日志")) { export(report) } }
                     }
-                    if busy { ProgressView().accessibilityLabel(Text(tr("加载中"))) }
+                    if busy && report == nil { ProgressView().accessibilityLabel(Text(tr("加载中"))) }
                     if let report {
                         if report.persistent { Text(scopeHint).font(.caption).foregroundStyle(.secondary) }
                         options(report)
                         Text(verbatim: report.presentedText).font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.disabled(busy)
+            }.allowsHitTesting(!busy)
         }.padding().task { await reload() }
         .alert(tr("长效日志"), isPresented: $confirmClear) {
             Button(tr("取消"), role: .cancel) {}

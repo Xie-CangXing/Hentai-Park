@@ -336,7 +336,7 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
     },buttons={
         TextButton(onClick=::closeExport,contentPadding=PaddingValues(horizontal=11.5.dp,vertical=4.dp)) {Text(prefs.tr("取消"))}
         val createLabel=prefs.tr("创建备份")
-        Button(modifier=Modifier.semantics { contentDescription=createLabel },contentPadding=PaddingValues(horizontal=16.dp,vertical=4.dp),enabled=(library || settings || sources) &&
+        ParkButton(modifier=Modifier.semantics { contentDescription=createLabel },contentPadding=PaddingValues(horizontal=16.dp,vertical=4.dp),enabled=(library || settings || sources) &&
             (!encrypted || (password.isNotEmpty() && password==confirmation)),onClick={
         val secret = password.takeIf { encrypted }
         closeExport()
@@ -533,7 +533,7 @@ private fun RestoredSourceReview(site: RestoredSource, prefs: ReaderPreferences,
                 error?.let { Text(prefs.tr(it)) }
             }},
             dismissButton={TextButton(onClick=next,enabled=!busy){Text(prefs.tr("跳过"))}},
-            confirmButton={Button(enabled=!busy,onClick={
+            confirmButton={ParkButton(enabled=!busy,onClick={
                 request {
                     val version=context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty()
                     val candidate=sourceCall(context){s,r->s.previewPluginUrl(site.url,null,version,r)}

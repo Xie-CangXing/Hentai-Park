@@ -90,19 +90,22 @@ internal class LibraryFilters {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun DownloadFilters(filters: LibraryFilters, prefs: ReaderPreferences) {
-    ModalBottomSheet(onDismissRequest = { filters.advanced = false }) {
+    ModalBottomSheet(
+        onDismissRequest = { filters.advanced = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
             val media = listOf("" to "全部", "comic" to "漫画", "video" to "视频", "voice" to "音声",
                 "novel" to "小说", "tavern" to "酒馆", "game" to "游戏", "article" to "吃瓜", "mixed" to "混合", "unknown" to "未知")
             val states = listOf("" to "全部", "0" to "等待中", "1" to "正在下载", "2" to "已暂停", "3" to "已完成", "4" to "下载失败")
             Text(prefs.tr("类型"), style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((kind, label) in media) ParkFilterChip(filters.media == kind, { filters.media = kind }, { Text(prefs.tr(label)) })
+                for ((kind, label) in media) ParkFilterChip(filters.media == kind, { filters.media = kind }, { Text(prefs.tr(label)) }, multi = false)
             }
             Spacer(Modifier.height(16.dp))
             Text(prefs.tr("下载状态"), style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((status, label) in states) ParkFilterChip(filters.status == status, { filters.status = status }, { Text(prefs.tr(label)) })
+                for ((status, label) in states) ParkFilterChip(filters.status == status, { filters.status = status }, { Text(prefs.tr(label)) }, multi = false)
             }
         }
     }

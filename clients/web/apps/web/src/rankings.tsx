@@ -821,7 +821,7 @@ export function RankingsPage({ search, navigate }: { search: string; navigate: (
                     <span>{t('详情站点')}</span>
                     <select
                       value={dVal}
-                      disabled={!prefs.ready || prefs.busy}
+                      disabled={!prefs.ready}
                       onChange={(e) => void prefs.save({ [dKey]: e.target.value })}
                     >
                       <option value="">{t('源站优先')}</option>
@@ -836,7 +836,7 @@ export function RankingsPage({ search, navigate }: { search: string; navigate: (
                     <span>{t('搜索站点')}</span>
                     <select
                       value={sVal}
-                      disabled={!prefs.ready || prefs.busy}
+                      disabled={!prefs.ready}
                       onChange={(e) => void prefs.save({ [sKey]: e.target.value })}
                     >
                       <option value="">{t('全部')}</option>

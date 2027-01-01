@@ -28,6 +28,7 @@ interface NovelReaderProps {
     content?: string;
     textLength?: number;
     language?: string;
+    offlineContent?: unknown;
   };
   initialOffset: number;
   onOffsetChange: (offset: number) => void;
@@ -180,7 +181,13 @@ function chapterEdges() {
   };
 }
 
-export function NovelReader({ reader, initialOffset, onOffsetChange, adjacent, navigate }: NovelReaderProps) {
+export function NovelReader(props: NovelReaderProps) {
+  const { source, workId, chapterId } = props.reader;
+  // Pending saves and speech callbacks must keep the chapter that created them.
+  return <ChapterReader key={JSON.stringify([source, workId, chapterId])} {...props} />;
+}
+
+function ChapterReader({ reader, initialOffset, onOffsetChange, adjacent, navigate }: NovelReaderProps) {
   const chrome = useReadingChrome();
   const panelFocus = useRef<HTMLElement | null>(null);
   const panelSelection = useRef<{ offset: number; endOffset: number; quote: string } | undefined>(undefined);
@@ -211,7 +218,20 @@ export function NovelReader({ reader, initialOffset, onOffsetChange, adjacent, n
     [reader.paragraphs, reader.content],
   );
   const body = useMemo(() => paragraphs.join('\n\n'), [paragraphs]);
-  const automatic = p.contentTranslationEnabled === true && p.autoTranslateContent === true;
+  const [query, setQuery] = useState('');
+  const matches = useMemo(() => {
+    const term = query.trim();
+    const hits: number[] = [];
+    if (term) {
+      const literal = new RegExp(term.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&'), 'giu');
+      for (const match of body.matchAll(literal)) {
+        hits.push(match.index);
+        if (hits.length >= 100) break;
+      }
+    }
+    return hits;
+  }, [body,query]);
+  const automatic = !reader.offlineContent && p.contentTranslationEnabled === true && p.autoTranslateContent === true;
   const isRtlContent = useMemo(() => /[\u0600-\u06ff\u0590-\u05ff]/.test(body.slice(0, 600)), [body]);
   const [entryEdge] = useState(() => navigate ? history.state?.novelEdge : undefined);
   const entryOffset = entryEdge === 'end' ? body.length : entryEdge === 'start' ? 0 : initialOffset;
@@ -237,7 +257,7 @@ export function NovelReader({ reader, initialOffset, onOffsetChange, adjacent, n
 
   const root = useRef<HTMLElement | null>(null);
   const save = useRef(onOffsetChange);
-  const current = useRef(safeOffset(body, initialOffset));
+  const current = useRef(safeOffset(body, entryOffset));
   const restoring = useRef(true);
   const alive = useRef(true);
   save.current = onOffsetChange;
@@ -300,20 +320,33 @@ export function NovelReader({ reader, initialOffset, onOffsetChange, adjacent, n
     };
   }, [refresh]);
 
+  // Remember the line's screen position as well as its original UTF-16 offset.
+  const lineTop = useRef(80);
+  const boundsAt = useCallback(
+    (value: number) => {
+      let index = offsets.findLastIndex((at) => at <= value);
+      if (index < 0) index = 0;
+      const paragraph = root.current?.querySelector<HTMLElement>('[data-paragraph="' + index + '"]');
+      if (!paragraph) return;
+      const length = paragraph.textContent?.length ?? 0;
+      const local = mappedOffset(value - offsets[index]!, paragraphs[index]?.length ?? 0, length);
+      return textBounds(paragraph, Math.min(local, Math.max(0, length - 1)));
+    },
+    [offsets, paragraphs],
+  );
+
   const locate = useCallback(
     (offset: number) => {
       manualScroll.current = false;
       const value = safeOffset(body, offset);
       current.current = value;
-      let index = offsets.findLastIndex((at) => at <= value);
-      if (index < 0) index = 0;
+      lineTop.current = 80;
       if (!paged && value === 0) {
         window.scrollTo({ top: 0, behavior: 'instant' });
         return;
       }
-      const paragraph = root.current?.querySelector<HTMLElement>('[data-paragraph="' + index + '"]');
-      if (!paragraph) return;
-      const box = textBounds(paragraph, mappedOffset(value - offsets[index]!, paragraphs[index]?.length ?? 0, paragraph.textContent?.length ?? 0));
+      const box = boundsAt(value);
+      if (!box) return;
       if (paged && viewport.current) {
         const view = viewport.current;
         const stride = view.clientWidth + 32;
@@ -329,12 +362,11 @@ export function NovelReader({ reader, initialOffset, onOffsetChange, adjacent, n
         window.scrollBy({ top: box.top - 80, behavior: 'instant' });
       }
     },
-    [body, offsets, paragraphs, paged],
+    [body, boundsAt, paged],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     restoring.current = true;
-    current.current = safeOffset(body, entryOffset);
     const frame = requestAnimationFrame(() => {
       locate(current.current);
       if (entryEdge && history.state?.novelEdge === entryEdge) {
@@ -346,7 +378,29 @@ export function NovelReader({ reader, initialOffset, onOffsetChange, adjacent, n
       restoring.current = false;
     });
     return () => cancelAnimationFrame(frame);
-  }, [reader.source, reader.workId, reader.chapterId, body, locate]);
+  }, [locate, entryEdge]);
+
+  // Translation can rewrap the current paragraph without resizing the viewport.
+  // Correct the geometry without treating the adjustment as user progress.
+  useLayoutEffect(() => {
+    const article = root.current;
+    if (paged || !article) return;
+    const align = () => {
+      if (restoring.current || !current.current || article.closest('[inert],[hidden]') ||
+          !article.getClientRects().length) return;
+      const box = boundsAt(current.current);
+      if (!box || !box.height) return;
+      const delta = box.top - lineTop.current;
+      if (Math.abs(delta) < 1) return;
+      manualScroll.current = false;
+      window.scrollBy({ top: delta, behavior: 'instant' });
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(article);
+    return () => observer.disconnect();
+  }, [paged, boundsAt, displayed, chapterTitle, bilingualAll, size, p.novelLineHeight,
+    p.novelLetterSpacing, p.novelMargin, p.novelParagraphGap, p.novelFont, p.novelBold, p.novelIndent, p.novelJustify]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -364,7 +418,9 @@ export function NovelReader({ reader, initialOffset, onOffsetChange, adjacent, n
         else right = mid;
       }
       const pNode = candidates[Math.min(left, candidates.length - 1)]!;
-      const next = sourceOffset(pNode, firstVisibleOffset(pNode, box => box.bottom <= 100));
+      const local = firstVisibleOffset(pNode, box => box.bottom <= 100);
+      const next = sourceOffset(pNode, local);
+      lineTop.current = textBounds(pNode, local).top;
       if (next !== current.current) {
         current.current = next;
         setPosition((old) => ({ ...old, offset: next }));
@@ -535,7 +591,8 @@ export function NovelReader({ reader, initialOffset, onOffsetChange, adjacent, n
       view.removeEventListener('scroll', schedule);
       if (timer) clearTimeout(timer);
     };
-  }, [paged, body, displayed, sourceOffset, locate, size, p.novelLineHeight, p.novelLetterSpacing, p.novelMargin, p.novelParagraphGap, p.novelFont, p.novelBold]);
+  }, [paged, body, displayed, chapterTitle, bilingualAll, sourceOffset, locate, size, p.novelLineHeight,
+    p.novelLetterSpacing, p.novelMargin, p.novelParagraphGap, p.novelFont, p.novelBold, p.novelIndent, p.novelJustify]);
 
   useEffect(() => {
     if (!auto || paged) {
@@ -824,6 +881,15 @@ export function NovelReader({ reader, initialOffset, onOffsetChange, adjacent, n
     <>
       {prefs.error ? <p role="status">{prefs.error}</p> : null}
       <ReaderTools title={t('小说阅读设置')}>
+        <label>{t('本章搜索')}<input type="search" value={query} maxLength={256} placeholder={t('搜索正文')}
+          onChange={event=>setQuery(event.currentTarget.value)} /></label>
+        {query.trim() && <div className="action-row">
+          {matches.map(offset => <button key={offset} className="chip" onClick={()=>{
+            if (chrome.mobile && chrome.open) chrome.toggle();
+            locate(offset);
+            save.current(offset);
+          }}>{body.slice(Math.max(0,offset-8),offset+query.trim().length+12)}</button>)}
+        </div>}
         <div className="reader-controls novel-settings-controls" style={{ color: 'inherit' }}>
           <label className="reader-control-group">
             {t('字号 ')}

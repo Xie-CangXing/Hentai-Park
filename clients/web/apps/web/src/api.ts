@@ -74,6 +74,8 @@ export type Session = {
   locked?: boolean;
   hasPin?: boolean;
   hasInstanceCredential?: boolean;
+  hasAccount?: boolean;
+  username?: string;
   csrfToken?: string;
   requestId?: string;
 };
@@ -108,6 +110,9 @@ export type WorkReaderMode = { mode: ComicReaderMode | null; version: number };
 export type ApiWork = {
   source: string;
   workId: string;
+  characterCount?: number;
+  interactionAvailable?: boolean;
+  relatedAvailable?: boolean;
   blocked?: boolean;
   previewOnly?: boolean;
   previewBlocked?: boolean;
@@ -233,6 +238,9 @@ export type MediaChoiceItem = {
 };
 export type LocalPage = { index: number; url: string; transform?: ImageTransform };
 export type OfflineContent = {
+  title?: string;
+  workTitle?: string;
+  duration?: number;
   source: string;
   workId: string;
   chapterId: string;
@@ -249,7 +257,7 @@ export type OfflineContent = {
   mediaUrl?: string;
   volumes?: Array<{ volume: number; url: string }>;
   paragraphs?: string[];
-  files: Array<{ id: number; url: string; kind: string }>;
+  files: Array<{ id: number; url: string; kind: string; name?: string; label?: string; format?: string }>;
 };
 
 export type ReaderPayload = ApiChapter & {
@@ -356,6 +364,7 @@ export type DomainEvent = Omit<Partial<ModelDomainEvent<Record<string, unknown>>
   eventType: EventType | 'sync.required' | 'download.telemetry';
 };
 export type HistoryEntry = {
+  interactionAvailable?: boolean;
   nodeType?: VoiceNodeType | null;
   source: string;
   workId: string;
@@ -388,6 +397,16 @@ async function historySnapshot(rows: HistoryEntry[]) {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return { expectedDigest: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') };
 }
+
+/** 作者候选与作品使用不同身份，只有读取主页时才返回栏目和当前栏目链接。 */
+export type SourceAuthor = {id: string; name: string; url: string; coverAuthorization?: MediaTokenRequest};
+export type AuthorPage = {
+  items: SourceAuthor[];
+  total?: number;
+  hasNext: boolean;
+  tabs?: Array<{label: string; url: string}>;
+  selected?: string;
+};
 
 export type RankingItem = {
   source: string;
@@ -487,6 +506,15 @@ export function requestErrorMessage(code?: string, reason?: unknown) {
       return t('请求已取消。');
     case 'APP_LOCKED':
       return t('实例已锁定，请输入应用锁 PIN 解锁。');
+    case 'INVALID_PASSWORD':
+      return t('当前密码或实例凭据不正确。');
+    case 'INVALID_DOH':
+      return t('请输入有效的公网 HTTPS DoH 地址。');
+    case 'INVALID_PROXY':
+      return t('请检查代理地址和内网代理权限。');
+    case 'INVALID_AI_ORIGIN':
+    case 'LOCAL_AI_DISABLED':
+      return t('请在网络设置中检查可信内网模型地址和回环权限。');
     case 'INVALID_PIN':
       return t('PIN 不正确，请重试。');
     case 'AUTH':
@@ -636,7 +664,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     if (currentSessionId && currentSessionId !== next) window.dispatchEvent(new Event('hp:session-rotated'));
     currentSessionId = next;
   }
-  if (path.endsWith('/session/logout')) {
+  if (path.endsWith('/session/logout') || path.endsWith('/session/account')) {
     if (sessionChannel) sessionChannel.postMessage('logout');
     else {
       try {localStorage.setItem(logoutKey,uuid());} catch { /* 已禁用跨标签存储。 */ }
@@ -774,10 +802,10 @@ async function loadReader(
       : local.mediaKind === 'comic' ? local.pages?.length : local.mediaUrl;
     if (valid && local.source === source && local.workId === workId && local.chapterId === chapterId) {
       return {
-        ...candidate, offlineContent: local, mediaKind: local.mediaKind,
-        version: local.version ?? candidate.version, paragraphs: local.paragraphs,
+        ...candidate, offlineContent: local, mediaKind: candidate.mediaKind === 'voice' && local.mediaUrl ? 'voice' : local.mediaKind,
+        videoPosition: local.videoPosition ?? candidate.videoPosition, version: local.version ?? candidate.version, paragraphs: local.paragraphs,
         pageProgress: local.pageProgress ?? candidate.pageProgress,
-        textLength: local.paragraphs?.join('\n').length, textOffset: local.textOffset ?? candidate.textOffset,
+        textLength: local.paragraphs?.join('\n\n').length, textOffset: local.textOffset ?? candidate.textOffset,
       };
     }
   } catch (error) {
@@ -791,10 +819,10 @@ export const api = {
   activity: () => request('/api/v1/session/activity', { method: 'POST' }),
   session: {
     get: () => request<Session>('/api/v1/session'),
-    login: (token = '') =>
+    login: (token = '', username?: string) =>
       request<Session>('/api/v1/session/login', {
         method: 'POST',
-        body: JSON.stringify({ token, requestKey: requestKey() }),
+        body: JSON.stringify({ token, username, requestKey: requestKey() }),
       }),
     logout: () =>
       request<Session>('/api/v1/session/logout', {
@@ -854,6 +882,10 @@ export const api = {
         : '/api/v1/suggestions' + query({ keyword, sources: selection.sources, category: selection.category }),
       { signal },
     ),
+  searchAuthors: (source: string, input: {keyword: string; page: number} | {url: string}, signal: AbortSignal) =>
+    request<AuthorPage>('/api/v1/sources/' + enc(source) + '/authors', {
+      method: 'POST', body: JSON.stringify(input), signal,
+    }),
   resolveSearch: (input: string, source?: string, signal?: AbortSignal, automatic?: SuggestionSelection) =>
     request<{ items: Array<{ source: string; type: string; workId?: string; href?: string; url?: string }> }>(
       '/api/v1/search/resolve',
@@ -1045,6 +1077,7 @@ export const api = {
     body: {
       page?: number;
       pageCount?: number;
+      comicFinished?: boolean;
       position?: number;
       duration?: number;
       authorEpoch?:string;

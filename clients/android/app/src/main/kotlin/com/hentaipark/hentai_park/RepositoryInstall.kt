@@ -41,6 +41,7 @@ internal class RepositoryBatch : AutoCloseable {
             val info = JSONObject(description)
             val site = ReviewedSite(info)
             require((info.optJSONObject("existing") != null) == replacing && !info.optBoolean("resetPrivateState"))
+            entry.optText("version")?.let { require(it == site.version) }
             if (!keys.add(site.key)) return site.key
             sites[id] = site
             val size = info.getLong("scriptBytes") + description.length * 2L
@@ -60,7 +61,8 @@ internal class RepositoryBatch : AutoCloseable {
         // 超出缓存预算时按已审阅的摘要重新获取，并复核实际声明与原安装状态。
         val candidate = cached.remove(site.key) ?: service.previewEntry(entry, version, request, site.digest)
         candidate.use {
-            require(ReviewedSite(JSONObject(it.description())) == site)
+            val info = JSONObject(it.description())
+            require(!info.optBoolean("resetPrivateState") && ReviewedSite(info) == site)
             service.applyPluginChange(context, it, request)
         }
     }
@@ -69,4 +71,25 @@ internal class RepositoryBatch : AutoCloseable {
         cached.values.forEach { it.close() }
         cached.clear()
     }
+}
+
+internal val availabilityLabels = linkedMapOf(
+    "" to "全部状态", "available" to "可用", "unavailable" to "不可用", "attention" to "需处理",
+    "uncertain" to "网络异常", "unsupported" to "不支持检测", "unchecked" to "未检测",
+    "disabled" to "已停用", "enabled" to "已启用",
+)
+
+internal suspend fun checkSiteAvailability(
+    context: Context, prefs: ReaderPreferences, keys: Collection<String>,
+    onProgress: (Int, Int) -> Unit,
+): String {
+    val counts = sourceCall(context, onProgress) { service, request ->
+        val applied = service.checkSiteAvailability(keys.toList(), request).toSet()
+        JSONObject(service.pluginRegistry(request)).getJSONArray("sources").objects()
+            .filter { it.getString("key") in applied }
+            .groupingBy { it.optString("availability", "unchecked") }.eachCount()
+    }
+    return availabilityLabels.mapNotNull { (code, label) ->
+        counts[code]?.let { prefs.tr(label) + " ($it)" }
+    }.joinToString(" · ").ifEmpty { prefs.tr("未检测") }
 }

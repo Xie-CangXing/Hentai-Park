@@ -14,12 +14,18 @@ public sealed class FlowWrapPanel : Panel
     public double HorizontalSpacing { get; set; } = 6;
     public double VerticalSpacing { get; set; } = 6;
 
+    // WinUI rounds the arranged width to device pixels. Reusing the measured
+    // breaks prevents a fractional difference from adding an unmeasured row.
+    private readonly List<int> _breaks = [];
+
     protected override Size MeasureOverride(Size availableSize)
     {
         var maxWidth = double.IsInfinity(availableSize.Width) || availableSize.Width <= 0
             ? double.PositiveInfinity
             : availableSize.Width;
 
+        _breaks.Clear();
+        int visible = 0;
         double lineWidth = 0;
         double lineHeight = 0;
         double totalWidth = 0;
@@ -34,6 +40,7 @@ public sealed class FlowWrapPanel : Panel
 
             if (lineWidth > 0 && lineWidth + HorizontalSpacing + desired.Width > maxWidth)
             {
+                _breaks.Add(visible);
                 totalWidth = Math.Max(totalWidth, lineWidth);
                 totalHeight += lineHeight + VerticalSpacing;
                 lineWidth = desired.Width;
@@ -45,6 +52,7 @@ public sealed class FlowWrapPanel : Panel
                 lineWidth += desired.Width;
                 lineHeight = Math.Max(lineHeight, desired.Height);
             }
+            visible++;
         }
 
         totalWidth = Math.Max(totalWidth, lineWidth);
@@ -57,6 +65,7 @@ public sealed class FlowWrapPanel : Panel
     protected override Size ArrangeOverride(Size finalSize)
     {
         var maxWidth = finalSize.Width > 0 ? finalSize.Width : double.PositiveInfinity;
+        int visible = 0, line = 0;
         double x = 0;
         double y = 0;
         double lineHeight = 0;
@@ -67,8 +76,9 @@ public sealed class FlowWrapPanel : Panel
             var desired = child.DesiredSize;
             var childWidth = Math.Min(desired.Width, maxWidth);
 
-            if (x > 0 && x + HorizontalSpacing + childWidth > maxWidth)
+            if (line < _breaks.Count && visible == _breaks[line])
             {
+                line++;
                 x = 0;
                 y += lineHeight + VerticalSpacing;
                 lineHeight = 0;
@@ -76,6 +86,7 @@ public sealed class FlowWrapPanel : Panel
 
             if (x > 0) x += HorizontalSpacing;
             child.Arrange(new Rect(x, y, childWidth, desired.Height));
+            visible++;
             x += childWidth;
             lineHeight = Math.Max(lineHeight, desired.Height);
         }

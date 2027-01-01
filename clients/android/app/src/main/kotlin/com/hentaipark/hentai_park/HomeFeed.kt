@@ -78,6 +78,10 @@ internal class HomeFeed(
     var automaticPaused by mutableStateOf(false)
         private set
 
+    fun pauseAutomaticLoading() {
+        automaticPaused = true
+    }
+
     suspend fun load(
         context: Context, source: String, retry: Boolean, reader: ManualSiteReader,
         interactive: Boolean = retry,

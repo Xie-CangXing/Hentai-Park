@@ -244,7 +244,7 @@ public sealed partial class DownloadCoordinator
 
     public async Task AdoptFavoriteChaptersAsync(WorkItem work, IReadOnlyList<string> chapters, string? sourceType = null)
     {
-        if ((sourceType ?? work.MediaKind) is "novel" or "video" or "voice")
+        if (work.MediaKind == "novel" || (sourceType ?? work.MediaKind) is "novel" or "video" or "voice")
         {
             await RefreshNativeAsync(work);
             PumpQueue();

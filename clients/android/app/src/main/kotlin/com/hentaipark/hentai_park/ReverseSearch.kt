@@ -16,14 +16,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.triStateToggleable
-import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
@@ -695,7 +692,7 @@ internal fun ReverseSearch(store:ProgressStore,prefs:ReaderPreferences,catalog:L
                         title = "没有启用的反搜服务",
                         hint = "从截图或插画查找出处，再用作品名或番号搜索资源",
                         action = {
-                            Button(onClick = manageSites) { Text(tr("站点管理")) }
+                            ParkButton(onClick = manageSites) { Text(tr("站点管理")) }
                         },
                     )
                 }
@@ -763,30 +760,20 @@ internal fun ReverseSearch(store:ProgressStore,prefs:ReaderPreferences,catalog:L
                             val key = site.getString("key")
                             val enabled = key in selected
                             val explain = site.optBoolean("vpnHint") || !(site.opt("description") as? String).isNullOrBlank()
-                            Box(Modifier.heightIn(min = 48.dp).combinedClickable(
-                                role = Role.Checkbox,
+                            ParkFilterChip(
+                                selected = enabled,
+                                onClick = { select(if (enabled) selected - key else selected + key) },
+                                label = { Text(site.optString("name", key)) },
                                 onLongClick = if (explain) ({ info = site }) else null,
-                                onClick = { select(if (enabled) selected - key else selected + key) }
-                            ).semantics { toggleableState = ToggleableState(enabled) }, contentAlignment = Alignment.Center) {
-                                Surface(shape = RoundedCornerShape(10.dp),
-                                    color = if (enabled) colors.secondaryContainer else colors.surfaceContainer,
-                                    contentColor = if (enabled) colors.onSecondaryContainer else colors.onSurface) {
-                                    Row(Modifier.heightIn(min = 34.dp).padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        if (enabled) Icon(painterResource(R.drawable.check_action), null, Modifier.padding(end = 4.dp).size(16.dp))
-                                        Text(site.optString("name", key), Modifier.padding(horizontal = if (enabled) 0.dp else 10.dp),
-                                            style = MaterialTheme.typography.labelLarge)
-                                    }
-                                }
-                            }
+                            )
                         }
                     }
                 }
             }
             item{
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ParkGap.s)){
-                    if (busy) OutlinedButton(modifier = Modifier.weight(1f), onClick = ::cancel) { Text(tr("取消")) }
-                    else Button(modifier = Modifier.weight(1f), enabled = picture != null && selected.isNotEmpty() && !preparing,
+                    if (busy) ParkSecondaryButton(modifier = Modifier.weight(1f), onClick = ::cancel) { Text(tr("取消")) }
+                    else ParkButton(modifier = Modifier.weight(1f), enabled = picture != null && selected.isNotEmpty() && !preparing,
                         onClick = { confirmUpload = true }) { Text(tr("开始反搜")) }
                 }
             }

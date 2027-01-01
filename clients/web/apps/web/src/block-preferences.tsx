@@ -155,7 +155,8 @@ export function BlockPreferences({
                 title={t('点击移除此屏蔽规则')}
                 onClick={() => onChange({ blockedWords: blockedWords.filter(w => w.trim() !== word) })}
               >
-                {word} ×
+                <span>{word}</span>
+                <span aria-hidden="true">×</span>
               </button>
             ))}
           </div>

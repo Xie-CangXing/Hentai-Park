@@ -793,55 +793,35 @@ fn load_subscriptions(shell: Rc<Shell>, page: Page, out: SubscriptionList) {
                         id.clone(),
                         notice.clone(),
                     );
-                    let list = out.clone();
-                    let repeated = Rc::new(Cell::new(false));
-                    let guard = line.downgrade();
-                    toggle.connect_toggled(move |b| {
-                        if repeated.get() {
-                            return;
-                        }
-                        let Some(line) = guard.upgrade() else { return };
-                        let (store, id, b, msg, s) = (
-                            s.app.store.clone(),
-                            id.clone(),
-                            b.clone(),
-                            msg.clone(),
-                            s.clone(),
-                        );
-                        let on = b.is_active();
-                        let repeated = repeated.clone();
-                        msg.set_visible(false);
-                        line.set_sensitive(false);
-                        let (view, page) = (list.clone(), p.clone());
-                        p.scope.run(
-                            move |_| {
-                                store
-                                    .set_subscription_option(
-                                        id,
-                                        (field == "enabled").then_some(on),
-                                        (field == "notify").then_some(on),
-                                    )
-                                    .map_err(source_error)
-                            },
-                            move |result| {
-                                if let Err(e) = result {
-                                    repeated.set(true);
-                                    b.set_active(!on);
-                                    repeated.set(false);
-                                    msg.set_text(&s.tr(e));
-                                    msg.set_visible(true);
-                                } else if view.revision.get() != revision {
-                                    // 刷新可能先读取了写入前的值，成功后以书库当前状态为准。
-                                    load_subscriptions(s, page, view);
-                                    return;
+                    let (store, button, view) = (s.app.store.clone(), toggle.downgrade(), out.clone());
+                    let save = page.scope.choice(
+                        toggle.is_active(),
+                        move |on, _| {
+                            store
+                                .set_subscription_option(
+                                    id.clone(),
+                                    (field == "enabled").then_some(on),
+                                    (field == "notify").then_some(on),
+                                )
+                                .map_err(source_error)
+                        },
+                        move |saved, result| {
+                            if let Err(e) = result {
+                                if let Some(b) = button.upgrade() {
+                                    b.set_active(saved);
                                 }
-                                line.set_sensitive(true);
-                                if line.parent().is_some() && b.is_mapped() {
-                                    b.grab_focus();
-                                }
-                            },
-                        );
-                    });
+                                msg.set_text(&s.tr(e));
+                                msg.set_visible(true);
+                            } else {
+                                msg.set_visible(false);
+                            }
+                            if view.revision.get() != revision {
+                                // 刷新可能先读取了写入前的值，写入结束后以书库当前状态为准。
+                                load_subscriptions(s.clone(), p.clone(), view.clone());
+                            }
+                        },
+                    );
+                    toggle.connect_toggled(move |b| save(b.is_active()));
                     line.append(&toggle);
                 }
                 let (s, p, list) = (shell.clone(), page.clone(), out.clone());

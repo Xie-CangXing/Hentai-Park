@@ -18,7 +18,7 @@ using Windows.System;
 
 namespace Park.App.Views;
 
-internal sealed class RankingsView : UserControl
+internal sealed class RankingsView : WorkspacePage
 {
     private static readonly string[] SectionOrder = ["market", "site"];
     private static readonly string[] KindOrder = ["work", "actress", "genre", "seller"];
@@ -89,24 +89,12 @@ internal sealed class RankingsView : UserControl
         _configButton = ParkKit.CompactIconButton("\uE713", L.Tr("排行榜配置"), () => _ = OpenConfigurationAsync());
         _configButton.IsEnabled = _allBoards.Count > 0;
 
-        var header = new Grid { ColumnSpacing = 12 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(ParkKit.SerifHeader(L.Tr("排行榜"), 26));
-
         var tools = new Park.App.Controls.FlowWrapPanel
         {
             HorizontalSpacing = 6, VerticalSpacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _titles.Controls, _blockedButton, _refreshButton, _configButton },
+            Children = { _titles.Controls, ParkKit.ToolGroup(6, _blockedButton, _refreshButton, _configButton) },
         };
-        header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(tools, 1);
-        Grid.SetColumnSpan(tools, 2);
-        if (_allBoards.Count > 0) header.Children.Add(tools);
-        _body.Children.Add(header);
-
         if (_allBoards.Count == 0)
         {
             _body.Children.Add(ParkKit.EmptyState(
@@ -147,15 +135,9 @@ internal sealed class RankingsView : UserControl
             RebuildBoardSelectors();
         }
 
-        var container = new Grid { Padding = new Thickness(24, 18, 24, 36) };
-        container.Children.Add(_body);
-        SizeChanged += (_, e) =>
-        {
-            var compact = e.NewSize.Width < 720;
-            container.Padding = compact ? new Thickness(16, 14, 16, 28) : new Thickness(24, 18, 24, 36);
-        };
-
-        Content = new ScrollViewer { Content = container };
+        _body.Padding = new Thickness(0, 0, 0, 36);
+        SetScrollingBody(ParkKit.SerifHeader(L.Tr("排行榜"), 26), _allBoards.Count == 0 ? null : tools,
+            new ScrollViewer { Content = _body });
         Loaded += (_, _) =>
         {
             _lifetime = new CancellationTokenSource();

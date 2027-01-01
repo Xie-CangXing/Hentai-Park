@@ -13,6 +13,7 @@ import {
   type FormEvent,
 } from 'react';
 import { createRoot } from 'react-dom/client';
+import { UpdateNotices } from './software-updates.js';
 import { ConfirmProvider, StatusMessage, ToastHost, applySeedTheme } from '@hentai-park/design-system';
 import { workIdentityKey } from '@hentai-park/domain-model';
 import { progressIndex } from './progress-index.js';
@@ -67,7 +68,7 @@ import { CommentLinkDestination } from './content-controls.js';
 import { PreferenceSettingsContext as PreferenceContext, PreferencesProvider, usePreferences } from './preferences.js';
 
 /* Route-level React.lazy code splitting for secondary/heavy views */
-const OfflinePage = lazy(() => import('./data-controls.js').then((m) => ({ default: m.OfflinePage })));
+const OfflinePage = lazy(() => import('./pages/reader-page.js').then((m) => ({ default: m.OfflinePage })));
 const DownloadsPage = lazy(() => import('./pages/downloads-page.js').then((m) => ({ default: m.DownloadsPage })));
 const LibraryPage = lazy(() => import('./pages/library-page.js').then((m) => ({ default: m.LibraryPage })));
 const SettingsPage = lazy(() => import('./settings-page.js').then((m) => ({ default: m.SettingsPage })));
@@ -93,6 +94,7 @@ function SessionGate() {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState('');
+  const [username, setUsername] = useState('');
   const [ageConfirmed, setAgeConfirmed] = useState<boolean>();
   const [initialSettings, setInitialSettings] = useState<Record<string, unknown>>();
   const [check, setCheck] = useState(0);
@@ -150,24 +152,29 @@ function SessionGate() {
       .catch((reason) => setError(errorMessage(reason)));
   }, []);
 
+  useEffect(refresh, [refresh]);
+
   useEffect(() => {
-    refresh();
-    const expire = () =>
-      setSession((value) => (value ? { ...value, authenticated: false } : { sessionId: '', mode: 'server', authenticated: false }));
+    const expire = () => {
+      setToken('');
+      setUsername('');
+      setSession(value => value ? { ...value, authenticated: false, username: undefined } : undefined);
+      if (session?.mode === 'server') refresh();
+    };
     window.addEventListener('hp:unauthorized', expire);
     window.addEventListener('hp:retry-read', refresh);
     return () => {
       window.removeEventListener('hp:unauthorized', expire);
       window.removeEventListener('hp:retry-read', refresh);
     };
-  }, [refresh]);
+  }, [refresh, session?.mode]);
 
   const login = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError(undefined);
     try {
-      const value = await api.session.login(token);
+      const value = await api.session.login(token, session?.hasAccount ? username.trim() : undefined);
       setToken('');
       setSession(value);
     } catch (reason) {
@@ -253,8 +260,12 @@ function SessionGate() {
         {!session ? <p className="session-help">{t('请确认实例已启动且当前地址可访问。')}</p> : null}
         {session ? (
           <form onSubmit={(e) => void login(e)}>
+            {session.hasAccount && <label>{t('用户名')}
+              <input autoComplete="username" required maxLength={64} value={username}
+                onChange={event => setUsername(event.target.value)} />
+            </label>}
             <label>
-              {t('实例访问凭据')}
+              {session.hasAccount ? t('密码') : t('实例访问凭据')}
               <input
                 type="password"
                 value={token}
@@ -818,6 +829,8 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
     const path = location.split('?')[0]!.split('#')[0]!;
     if (previousPath.current !== path) {
       previousPath.current = path;
+      // An already mounted settings index focuses its search field during layout.
+      if (path === '/settings' && document.activeElement?.matches('.settings-search')) return;
       if (!location.includes('#')) document.getElementById('page-content')?.focus({ preventScroll: true });
     }
   }, [location]);
@@ -864,8 +877,11 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
       window.history.replaceState({ hpFrom: currentRoute() }, '', to);
     } else if (replace) {
       const previous = window.history.state?.hpFrom;
-      const samePath = to.split(/[?#]/, 1)[0] === window.location.pathname;
-      window.history.replaceState(samePath && previous ? { hpFrom: previous } : {}, '', to);
+      const path = to.split(/[?#]/, 1)[0]!;
+      const samePath = path === window.location.pathname;
+      const sameSeries = path.startsWith('/watch/') && path.slice(0, path.lastIndexOf('/')) ===
+        window.location.pathname.slice(0, window.location.pathname.lastIndexOf('/'));
+      window.history.replaceState((samePath || sameSeries) && previous ? { hpFrom: previous } : {}, '', to);
     } else {
       recordInternalPush();
       window.history.pushState({ hpFrom: currentRoute() }, '', to);
@@ -1112,6 +1128,7 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
             </CategoryCatalog.Provider>
           </SourceNames.Provider>
         </SourceCatalog.Provider>
+        {!locked && !privateSearch && <UpdateNotices navigate={navigate} plugins={preferences.settings.autoSourceUpdates !== false ? sourceNameState.data : undefined} />}
         {!locked && <ToastHost key={String(privateSearch) + ':' + epoch} />}
       </PreferenceContext.Provider>
     </AppNavigate.Provider>
@@ -1427,7 +1444,7 @@ function RouterSwitch({
             />
           ) : path.startsWith('/read/') || path.startsWith('/watch/') ? (
             <ReaderPage
-              key={JSON.stringify([path, params.get('page')])}
+              key={JSON.stringify([path.startsWith('/watch/') ? path.slice(0, path.lastIndexOf('/')) : path, params.get('page')])}
               requestedPage={Number(params.get('page'))}
               mode={path.startsWith('/watch/') ? 'watch' : 'read'}
               parts={path.split('/').slice(2)}
@@ -1447,7 +1464,7 @@ function RouterSwitch({
           ) : path === '/tavern' ? (
             <TavernLibraryPage />
           ) : path.startsWith('/offline/') ? (
-            <OfflinePage taskId={decodeURIComponent(path.slice('/offline/'.length))} />
+            <OfflinePage navigate={navigate} taskId={decodeURIComponent(path.slice('/offline/'.length))} />
           ) : path === '/logs' ? (
             <LogsPage navigate={navigate} />
           ) : path === '/licenses' ? (

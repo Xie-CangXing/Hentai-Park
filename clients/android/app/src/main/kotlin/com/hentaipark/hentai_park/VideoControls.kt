@@ -149,7 +149,7 @@ internal class VideoControls(
     private var playIcon: Int? = null
     private var popup: PopupWindow? = null
     private var menu: VideoMenu? = null
-    // 按优先级从低到高放进更多菜单的底栏胶囊；空间不足时先收起低优先级的。
+    // 底栏按钮按优先级从低到高排列，空间不足时先将低优先级的收进更多菜单。
     private val collapsed = HashSet<Int>()
 
     private val gestures = VideoGestures(
@@ -400,7 +400,7 @@ internal class VideoControls(
     private fun isWindowPortrait() = activity.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
 
     /**
-     * 底栏胶囊的显示规则：竖屏全屏只保留时间轴与传输键，其余进菜单；倍速只在横屏全屏直显。
+     * 竖屏全屏只保留时间轴与传输键，其余进菜单；倍速只在横屏全屏直显。
      * 之后按可用宽度从低优先级起收进菜单（倍速、字幕、选集、清晰度），窄屏和大字体下不挤掉全屏键。
      */
     private fun updateChips() {

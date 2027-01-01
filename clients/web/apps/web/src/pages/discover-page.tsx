@@ -141,6 +141,7 @@ export function DiscoverPage({
               source: entry.source,
               workId: entry.workId,
               title: entry.workTitle,
+              interactionAvailable: entry.interactionAvailable,
               sourceUrl: '',
               mediaKind: entry.mediaKind ?? 'comic',
               version: 1,
@@ -374,11 +375,12 @@ export function DiscoverPage({
   );
 
   useEffect(() => {
-    if (!category) return;
-    domainStrip.current
-      ?.querySelector<HTMLElement>('[aria-current="page"]')
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [category, dimension, media]);
+    if (!category || !prefs.ready) return;
+    const selected = Array.from(
+      domainStrip.current?.querySelectorAll<HTMLElement>('[aria-current="page"]') ?? [],
+    ).find((element) => element.getClientRects().length > 0);
+    selected?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [category, dimension, media, prefs.ready]);
 
   const status = (loading: boolean, error: unknown) =>
     loading ? (
@@ -747,7 +749,7 @@ export function DiscoverPage({
                         className="domain-expand"
                         aria-expanded={expanded.includes(value)}
                         aria-controls={'domain-sources-' + value}
-                        disabled={!prefs.ready || prefs.busy}
+                        disabled={!prefs.ready}
                         onClick={() => {
                           const next = expanded.includes(value)
                             ? expanded.filter((item) => item !== value)

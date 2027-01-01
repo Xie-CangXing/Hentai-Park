@@ -597,7 +597,7 @@ fn conversation(shell: Rc<Shell>, page: Page, result: UiResult<Arc<TavernChat>>)
         controls.append(entry);
     };
     field("接口地址", base.upcast_ref());
-    controls.append(&dim_label(&shell.tr("使用 HTTPS；仅本机地址允许 HTTP，且不能携带密钥。")));
+    controls.append(&dim_label(&shell.tr("HTTP 仅限本机或可信内网，会明文传输内容，不能使用 API 密钥。")));
     field("模型名称", model.upcast_ref());
     field("API 密钥", key.upcast_ref());
     controls.append(&dim_label(&optional));
@@ -970,22 +970,16 @@ fn conversation(shell: Rc<Shell>, page: Page, result: UiResult<Arc<TavernChat>>)
         if endpoint.is_empty() {
             return show_error(base.upcast_ref(), required("接口地址"));
         }
-        let url = url::Url::parse(&endpoint).ok().filter(|url| {
-            endpoint.len() <= 2048 && url.host().is_some() && url.username().is_empty()
-                && url.password().is_none() && url.query().is_none() && url.fragment().is_none()
-                && (url.scheme() == "https" || (url.scheme() == "http"
-                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
-        });
-        let Some(url) = url else {
+        if !park_ffi::valid_model_endpoint(endpoint.clone()) {
             return show_error(base.upcast_ref(), shell.tr("接口地址无效"));
-        };
+        }
         if model_name.is_empty() {
             return show_error(model.upcast_ref(), required("模型名称"));
         }
         if model_name.len() > 200 {
             return show_error(model.upcast_ref(), shell.tr("模型配置无效"));
         }
-        if url.scheme() == "http" && !secret.is_empty() {
+        if endpoint.starts_with("http:") && !secret.is_empty() {
             return show_error(key.upcast_ref(), shell.tr("HTTP 服务不能发送 API 密钥"));
         }
         if secret.len() > 4096 {

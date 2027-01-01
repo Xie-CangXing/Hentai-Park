@@ -30,13 +30,13 @@ private struct AppleRuleConfirmation:Identifiable {
         VStack(alignment:.leading,spacing:8) {
             if !hideHeader {
                 ParkSubpageHeader(title: tr("内容过滤"), backLabel: tr("返回"), back: back) {
-                    Button(tr("刷新")) { tick += 1 }.disabled(busy)
+                    Button(tr("刷新")) { if !busy { tick += 1 } }
                 }
             }
             if let failed {
                 VStack(alignment: .leading) {
                     Text(tr(failed))
-                    Button(tr("刷新")) { tick += 1 }.disabled(busy)
+                    Button(tr("刷新")) { if !busy { tick += 1 } }
                 }.padding(.horizontal)
             }
             if let rules { list(rules) }
@@ -72,7 +72,7 @@ private struct AppleRuleConfirmation:Identifiable {
             }
             blocked(rules.works,author:false)
             blocked(rules.authors,author:true)
-        }.disabled(busy)
+        }.allowsHitTesting(!busy)
     }
     @ViewBuilder private func rows(_ entries:[AppleRuleEntry],scope:AppleRuleScope)->some View {
         Button(tr("添加")){editor=AppleRuleDraft(scope:scope,original:nil,aliases:[])}

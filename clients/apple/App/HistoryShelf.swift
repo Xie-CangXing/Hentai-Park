@@ -14,13 +14,14 @@ import SwiftUI
     @State private var categories = false
     @State private var authors = false
     @State private var interactions = false
+    @State private var allowsInteraction = false
     @State private var failed = false
     @State private var busy = false
     @ViewBuilder func body(content: Content) -> some View {
         if enabled, let session {
             content.contextMenu {
                 Button(tr("详情"), action: detail)
-                if offersInteractions { Button(tr("原站互动")) { interactions = true } }
+                if offersInteractions && allowsInteraction { Button(tr("原站互动")) { interactions = true } }
                 Button(tr(work.favorite ? "取消应用内收藏" : "应用内收藏")) {
                     run { try await session.setStoredFavorite(work, enabled: !work.favorite) }
                 }
@@ -36,6 +37,11 @@ import SwiftUI
                 Button(tr("屏蔽作者")) { authors = true }
                 Button(tr("移除记录"), role: .destructive) { removal = work }
             }.disabled(busy)
+            .task(id: offersInteractions) {
+                guard offersInteractions else { return }
+                do { allowsInteraction = try await session.storedInteractionAvailable(work) }
+                catch { if !Task.isCancelled { failed = true } }
+            }
             .alert(tr("移除记录"), isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
                    presenting: removal) { snapshot in
                 Button(tr("取消"), role: .cancel) {}

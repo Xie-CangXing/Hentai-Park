@@ -100,7 +100,7 @@ internal fun BlockSettings(prefs: ReaderPreferences, enabled: Boolean, save: (JS
                 ListItem(headlineContent = { Text(name) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     trailingContent = {
-                        TextButton(enabled = enabled, onClick = {
+                        TextButton(onClick = {
                             save(JSONObject().put(key, entries.copyObject().apply { remove(id) })) { undo.forgetRule(key, id) }
                         }) { Text(prefs.tr("取消屏蔽")) }
                     })
@@ -123,20 +123,20 @@ internal fun BlockSettings(prefs: ReaderPreferences, enabled: Boolean, save: (JS
                     Icon(painterResource(R.drawable.dropdown_arrow), null,
                         Modifier.size(20.dp).rotate(if (expanded) 180f else 0f))
                 },
-                trailingContent = { Switch(config.optBoolean("on"), enabled = enabled, onCheckedChange = {
+                trailingContent = { Switch(config.optBoolean("on"), onCheckedChange = {
                     update(config.copyObject().put("on", it))
                 }) }, modifier = Modifier.clickable { expanded = !expanded })
             if (expanded) {
                 for ((setting, label, detail) in listOf(Triple("title", "同时匹配标题", "标题命中任意一项也会被屏蔽"),
                     Triple("strong", "扩大匹配范围", "加入宽泛关键词，可能误屏蔽无关作品"))) {
                     SettingsDivider()
-                    PrivacyChoice(prefs.tr(label), prefs.tr(detail), config.optBoolean(setting), enabled) {
+                    PrivacyChoice(prefs.tr(label), prefs.tr(detail), config.optBoolean(setting)) {
                         update(config.copyObject().put(setting,it))
                     }
                 }
                 var confirmingReset by remember(id) { mutableStateOf(false) }
                 Box(Modifier.padding(horizontal = ParkGap.s)) {
-                    ParkTool(prefs.tr("恢复默认标签"), R.drawable.restore_order, enabled) { confirmingReset = true }
+                    ParkTool(prefs.tr("恢复默认标签"), R.drawable.restore_order) { if (enabled) confirmingReset = true }
                 }
                 if (confirmingReset) {
                     AlertDialog(onDismissRequest = { confirmingReset = false },
@@ -184,14 +184,14 @@ private fun RuleList(prefs: ReaderPreferences, enabled: Boolean, entries: List<S
         return emptyList()
     }
     Box(Modifier.padding(horizontal = ParkGap.s, vertical = ParkGap.xs)) {
-        ParkTool(prefs.tr("添加"), R.drawable.add_action, enabled) { edit = "" }
+        ParkTool(prefs.tr("添加"), R.drawable.add_action) { if (enabled) edit = "" }
     }
     for (entry in entries) {
         SettingsDivider()
         ListItem(headlineContent = { Text(entry) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             supportingContent = { Text(prefs.tr("{count} 个多语言别名", mapOf("count" to words(entry).size.toString()))) },
-            trailingContent = { TextButton(enabled = enabled, onClick = {
+            trailingContent = { TextButton(onClick = {
                 change(entries - entry, aliases.copyObject().apply { remove(entry) }, {})
             }) { Text(prefs.tr("取消屏蔽")) } }, modifier = Modifier.clickable(enabled) { edit = entry })
     }

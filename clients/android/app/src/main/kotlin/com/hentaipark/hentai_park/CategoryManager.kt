@@ -128,7 +128,7 @@ internal fun FavoriteCategories(store: ProgressStore, prefs: ReaderPreferences, 
         Column(Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .7f).padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(prefs.tr(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(enabled = rows != null && !saving, onClick = { createError = null; newName = "" }) { Text(prefs.tr("新建")) }
+                ParkSecondaryButton(enabled = rows != null && !saving, onClick = { createError = null; newName = "" }) { Text(prefs.tr("新建")) }
             }
             LazyColumn(Modifier.weight(1f, fill = false)) {
             if (rows?.isEmpty()==true) item { Text(prefs.tr("还没有分类。不选择任何分类时作品会放在\"默认\"里。")) }
@@ -143,8 +143,8 @@ internal fun FavoriteCategories(store: ProgressStore, prefs: ReaderPreferences, 
             if(failed) item { Failure(if(rows==null) "加载失败" else "保存失败，请重试",prefs::tr) { attempt++ } }
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(modifier = Modifier.weight(1f), enabled = !saving, onClick = dismiss) { Text(prefs.tr("取消")) }
-                Button(modifier = Modifier.weight(1f), enabled=rows!=null && !saving,onClick={
+                ParkSecondaryButton(modifier = Modifier.weight(1f), enabled = !saving, onClick = dismiss) { Text(prefs.tr("取消")) }
+                ParkButton(modifier = Modifier.weight(1f), enabled=rows!=null && !saving,onClick={
             saving=true
             scope.launch {
                 try {confirm(selection.toList())}
@@ -246,7 +246,7 @@ internal fun CategoryManager(store: ProgressStore, prefs: ReaderPreferences, lea
         }) { insets ->
       Column(Modifier.fillMaxSize().padding(insets)) {
         Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal = ParkGap.iconEdge), verticalAlignment = Alignment.CenterVertically) {
-            ParkBackButton(prefs, enabled = !busy, onClick = leave)
+            ParkBackButton(prefs) { if (!busy) leave() }
             ParkBarTitle(prefs.tr("分类"))
         }
         error?.takeUnless { edit || delete!=null }?.let { Failure(it,prefs::tr) { attempt++ } }
@@ -264,7 +264,7 @@ internal fun CategoryManager(store: ProgressStore, prefs: ReaderPreferences, lea
             Text(prefs.tr("分类用于整理收藏和下载；一部作品可以同时属于多个分类"),style=MaterialTheme.typography.bodyMedium,
                 color=colors.onSurfaceVariant,textAlign=TextAlign.Center)
             Spacer(Modifier.height(24.dp))
-            Button(modifier=Modifier.heightIn(min=48.dp),enabled=!busy,onClick={begin(null)}) {
+            ParkButton(modifier=Modifier.heightIn(min=48.dp),enabled=!busy,onClick={begin(null)}) {
                 Icon(painterResource(R.drawable.add_action),null,Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(prefs.tr("新建分类"))
             }
           }
@@ -286,10 +286,10 @@ internal fun CategoryManager(store: ProgressStore, prefs: ReaderPreferences, lea
                         Text(prefs.tr("{value0} 部作品", mapOf("value0" to row.count.toString())),
                             style=MaterialTheme.typography.bodyMedium,color=secondary)
                     }
-                    IconButton(enabled=!busy,onClick={begin(row)}) {
+                    IconButton(onClick={if (!busy) begin(row)}) {
                         Icon(painterResource(R.drawable.edit_action),prefs.tr("重命名"))
                     }
-                    IconButton(enabled=!busy,onClick={error=null;delete=row}) {
+                    IconButton(onClick={if (!busy) { error=null; delete=row }}) {
                         Icon(painterResource(R.drawable.delete_action),prefs.tr("删除"))
                     }
                     OrderHandle(list, row.id, !busy, prefs.tr("排序") + " " + row.name, prefs,

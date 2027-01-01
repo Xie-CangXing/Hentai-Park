@@ -19,7 +19,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -245,7 +244,6 @@ private fun NovelChapter(
     var position by remember { mutableIntStateOf(0) }
 
     var mode by remember { mutableStateOf(NovelTextMode.ORIGINAL) }
-    var displayCursor by remember(mode) { mutableStateOf<Int?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var accessProblem by remember(key) { mutableStateOf<SourceFailure?>(null) }
@@ -439,7 +437,7 @@ private fun NovelChapter(
     val display = remember(body, passages, presentationMode) {
         body?.let { NovelPresentation(it.text, passages, presentationMode) }
     }
-    LaunchedEffect(display) { displayCursor = null }
+    var displayCursor by remember(display) { mutableStateOf<Int?>(null) }
     DisposableEffect(display) { onDispose { display?.close() } }
     val shown = remember(display) { display?.text().orEmpty() }
     val requestedCursor = displayCursor ?: display?.displayed(position) ?: 0
@@ -561,8 +559,13 @@ private fun NovelChapter(
         }
     }
 
+    // 朗读继续使用开始时的文本，进度只按原文位置交给当前版面。
+    val advanceSpeech by rememberUpdatedState<(NovelPresentation, Int, Int) -> Unit> { original, source, at ->
+        jump(source, at.takeIf { display === original }, followingSpeech = true)
+    }
+
     fun speak() {
-        if (display == null || speech != null) return
+        if (body == null || display == null || speech != null) return
         autoScroll = false
         val task = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -577,8 +580,10 @@ private fun NovelChapter(
                         JSONObject(manifest).optString("language").ifBlank { "en" }
                     }
                 }
-                readNovelAloud(context, shown, requestedCursor, language, prefs.novelSpeechRate) { at ->
-                    jump(display.source(at), at, followingSpeech = true)
+                NovelPresentation(body.text, passages, presentationMode).use { spoken ->
+                    readNovelAloud(context, shown, requestedCursor, language, prefs.novelSpeechRate) { at ->
+                        advanceSpeech(display, spoken.source(at), at)
+                    }
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -792,23 +797,21 @@ private fun NovelChapter(
                             .padding(horizontal = ParkGap.s, vertical = ParkGap.xs),
                         horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
                     ) {
-                        val btnColors = ButtonDefaults.outlinedButtonColors(
+                        val btnColors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = fgColor.copy(alpha = 0.10f),
                             contentColor = fgColor,
                         )
-                        OutlinedButton(
+                        ParkSecondaryButton(
                             onClick = { contents = true },
                             enabled = work.chapters.isNotEmpty(),
                             modifier = Modifier.weight(1f),
-                            border = BorderStroke(0.dp, Color.Transparent),
                             colors = btnColors,
                         ) {
                             Text(prefs.tr("目录"))
                         }
-                        OutlinedButton(
+                        ParkSecondaryButton(
                             onClick = { typography = true },
                             modifier = Modifier.weight(1f),
-                            border = BorderStroke(0.dp, Color.Transparent),
                             colors = btnColors,
                         ) {
                             Text(prefs.tr("阅读设置"))
@@ -883,16 +886,14 @@ private fun NovelChapter(
                                     val indent = prefs.novelIndent
                                     val gap = prefs.novelParagraphGap
 
-                                    // Upfront full-chapter pagination cached by layout key (exact v0.15.6 behavior!)
-                                    val pages by produceState<List<NovelPageSlice>>(
-                                        initialValue = emptyList(),
-                                        shown, style, widthPx, heightPx, indent, gap, scrolling,
-                                    ) {
-                                        if (scrolling || shown.isEmpty()) {
-                                            value = emptyList()
-                                            return@produceState
-                                        }
-                                        value = withContext(Dispatchers.Default) {
+                                    // 新译文可能更短，测量期间不能拿旧切片读取新文本。
+                                    val pagination = remember(shown, style, widthPx, heightPx, indent, gap, scrolling, density, direction, fontResolver) {
+                                        mutableStateOf(emptyList<NovelPageSlice>())
+                                    }
+                                    val pages by pagination
+                                    LaunchedEffect(pagination) {
+                                        if (scrolling || shown.isEmpty()) return@LaunchedEffect
+                                        pagination.value = withContext(Dispatchers.Default) {
                                             val engine = TextMeasurer(fontResolver, density, direction, cacheSize = 0)
                                             val list = mutableListOf<NovelPageSlice>()
                                             var at = 0
@@ -915,7 +916,7 @@ private fun NovelChapter(
                                                     }
                                                     until = shown.safeOffset(minOf(cap, at + 2 * (until - at)))
                                                 }
-                                                if (nextEnd <= at) nextEnd = shown.safeOffset(minOf(shown.length, at + 1))
+                                                if (nextEnd <= at) nextEnd = at + Character.charCount(shown.codePointAt(at))
                                                 list.add(NovelPageSlice(at, nextEnd))
                                                 at = nextEnd
                                             }
@@ -929,30 +930,23 @@ private fun NovelChapter(
                                         pageCount = { pages.size.coerceAtLeast(1) },
                                     )
 
-                                    // Sync pager position when pages recompute or jump/scrollCommand fires
-                                    LaunchedEffect(pages, scrollCommand, scrolling) {
+                                    // 先恢复原文锚点，再监听手动翻页。版面变化本身不应写回页首。
+                                    LaunchedEffect(display, pages, scrollCommand, scrolling) {
                                         if (scrolling || pages.isEmpty()) return@LaunchedEffect
-                                        val targetIdx = if (requestedCursor >= shown.length) {
-                                            pages.lastIndex
-                                        } else {
-                                            pages.indexOfLast { it.start <= requestedCursor }.coerceIn(0, pages.lastIndex)
-                                        }
-                                        if (pagerState.currentPage != targetIdx) {
-                                            pagerState.scrollToPage(targetIdx)
-                                        }
-                                    }
-
-                                    // Sync HorizontalPager swipe -> update position & schedule debounced save!
-                                    LaunchedEffect(pagerState, pages, scrolling) {
-                                        if (scrolling || pages.isEmpty()) return@LaunchedEffect
-                                        snapshotFlow { pagerState.settledPage }.collect { idx ->
-                                            val slice = pages.getOrNull(idx) ?: return@collect
-                                            if (slice.start != requestedCursor) {
-                                                val src = display.source(slice.start)
-                                                position = body.text.safeOffset(src)
-                                                displayCursor = slice.start
-                                                scheduleSave(position)
+                                        var settled = pages.indexOfLast { it.start <= requestedCursor }.coerceAtLeast(0)
+                                        if (pagerState.currentPage != settled) {
+                                            try {
+                                                pagerState.scrollToPage(settled)
+                                            } catch (_: CancellationException) {
+                                                // 手势可以中断定位，版面被替换时才退出监听。
+                                                ensureActive()
                                             }
+                                        }
+                                        snapshotFlow { pagerState.settledPage }.collect { index ->
+                                            if (index == settled) return@collect
+                                            val slice = pages.getOrNull(index) ?: return@collect
+                                            settled = index
+                                            jump(display.source(slice.start), slice.start, moveViewport = false)
                                         }
                                     }
 
@@ -970,7 +964,8 @@ private fun NovelChapter(
                                                 }
                                                 return
                                             }
-                                        } else if (pages.isNotEmpty()) {
+                                        } else {
+                                            if (pages.isEmpty()) return
                                             val cur = pagerState.currentPage
                                             if (forward && cur < pages.lastIndex) {
                                                 scope.launch {
@@ -1120,11 +1115,10 @@ private fun NovelChapter(
                                                 )
                                                 if (pageIdx == pages.lastIndex && position < body.text.length) {
                                                     Spacer(Modifier.height(ParkGap.l))
-                                                    OutlinedButton(
+                                                    ParkSecondaryButton(
                                                         onClick = { jump(body.text.length, shown.length, moveViewport = false, flush = true) },
                                                         modifier = Modifier.align(Alignment.CenterHorizontally),
-                                                        border = BorderStroke(0.dp, Color.Transparent),
-                                                        colors = ButtonDefaults.outlinedButtonColors(
+                                                        colors = ButtonDefaults.filledTonalButtonColors(
                                                             containerColor = fgColor.copy(alpha = 0.10f),
                                                             contentColor = fgColor,
                                                         ),
@@ -1226,7 +1220,7 @@ private fun NovelChapter(
                     }
                 }
 
-                // Floating Selection Action Pill (Word Translation + Annotate + Copy!)
+                // 选文操作浮栏
                 selectedRange?.let { range ->
                     val snippet = remember(shown, range) {
                         val s = range.first.coerceIn(0, shown.length)
@@ -1239,7 +1233,7 @@ private fun NovelChapter(
                                 .align(Alignment.TopCenter)
                                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                                 .padding(top = if (controls) 64.dp else 12.dp),
-                            shape = CircleShape,
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             shadowElevation = 6.dp,
@@ -1446,7 +1440,7 @@ private fun NovelChapter(
                 }
             },
             confirmButton = {
-                Button(
+                ParkButton(
                     enabled = !writingNote,
                     onClick = {
                         writeNote(entry.copy(note = value, time = maxOf(System.currentTimeMillis(), entry.time + 1)), originalTime, false)
@@ -1540,7 +1534,7 @@ private fun NovelContentsSheet(
                 modifier = Modifier.weight(1f),
             )
             PageTranslationAction(prefs, pageTranslation, icon = true) { pageTranslation = it }
-            OutlinedButton(
+            ParkSecondaryButton(
                 onClick = { descending = !descending },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {

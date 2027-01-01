@@ -192,6 +192,12 @@ public sealed class WindowProgress : IAsyncDisposable
     public Task<ChapterProgress> TurnPageAsync(PageTurn turn, CancellationToken cancellation = default) =>
         Run(request => store.TurnPage(turn, request), cancellation);
 
+    public Task<ChapterProgress> SaveReadingProgressAsync(PageTurn turn, bool completed, CancellationToken cancellation = default) =>
+        Run(request => store.SaveReadingProgress(turn, completed, request), cancellation);
+
+    public Task<ChapterProgress> SaveBundlePositionAsync(ChapterKey parent, MediaPosition position, CancellationToken cancellation = default) =>
+        Run(request => store.SaveBundlePosition(parent, position, request), cancellation);
+
     public Task<ChapterProgress> SavePositionAsync(MediaPosition position, CancellationToken cancellation = default) =>
         Run(request => store.SavePosition(position,request), cancellation);
 

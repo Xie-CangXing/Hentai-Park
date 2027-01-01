@@ -51,6 +51,7 @@ function SubscriptionList({ navigate }: { navigate: (href: string) => void }) {
   const [sourceAttempt, setSourceAttempt] = useState(0);
   const sourceState = useAsync(() => allPages(api.sources), [version, sourceAttempt], undefined, { cacheKey: 'source-catalog' });
   const [busy, setBusy] = useState(false);
+  const [savingTarget, setSavingTarget] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [form, setForm] = useState({ source: '', dimension: '', target: '', label: '', notify: true });
@@ -96,7 +97,22 @@ function SubscriptionList({ navigate }: { navigate: (href: string) => void }) {
     setCursor(snapshot?.page?.nextCursor);
   }, [snapshot]);
 
+  // A switch updates one versioned subscription. Leave the other rows and focus intact.
+  const toggle = async (item: Subscription, key: 'enabled' | 'notify') => {
+    if (busy || savingTarget) return;
+    setSavingTarget(true);
+    setError('');
+    try {
+      await api.updateSubscription(item.subscriptionId, { [key]: !item[key], version: item.version });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSavingTarget(false);
+    }
+  };
+
   const run = async (action: () => Promise<unknown>) => {
+    if (busy || savingTarget) return;
     setBusy(true);
     setError('');
     setMessage(t('正在提交…'));
@@ -122,7 +138,7 @@ function SubscriptionList({ navigate }: { navigate: (href: string) => void }) {
   );
 
   const read = async () => {
-    if (busy || readControl.current.active) return;
+    if (busy || savingTarget || readControl.current.active) return;
     readControl.current = { active: true, cancelled: false };
     const control = readControl.current;
     setBusy(true);
@@ -192,6 +208,7 @@ function SubscriptionList({ navigate }: { navigate: (href: string) => void }) {
   };
 
   const open = (button: HTMLButtonElement, item?: Subscription) => {
+    if (savingTarget) return;
     trigger.current = button;
     setEditing(item);
     setDialogError('');
@@ -402,12 +419,12 @@ function SubscriptionList({ navigate }: { navigate: (href: string) => void }) {
                             </button>
                             <label className="task-switch">
                               <input type="checkbox" role="switch" checked={item.enabled} disabled={busy}
-                                onChange={() => void run(() => api.updateSubscription(item.subscriptionId, { enabled: !item.enabled, version: item.version }))} />
+                                aria-disabled={busy || savingTarget} onChange={() => void toggle(item, 'enabled')} />
                               {t('自动检查')}
                             </label>
                             <label className="task-switch">
                               <input type="checkbox" role="switch" checked={item.notify} disabled={busy}
-                                onChange={() => void run(() => api.updateSubscription(item.subscriptionId, { notify: !item.notify, version: item.version }))} />
+                                aria-disabled={busy || savingTarget} onChange={() => void toggle(item, 'notify')} />
                               {t('新内容通知')}
                             </label>
                           </div>

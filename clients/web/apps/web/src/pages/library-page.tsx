@@ -546,7 +546,7 @@ export function LibraryPage({
           }}>{t('刷新')}</button>
         </StatusMessage>
       ) : null}
-      {prefs.busy ? <p role="status">{t('正在保存…')}</p> : null}
+      <span className="sr-only" role="status">{prefs.busy ? t('正在保存…') : ''}</span>
       {prefs.error ? <p role="status">{prefs.error}</p> : null}
       {remote ? <SiteFavorites key={siteOrigin} site={remote} accountVersion={accountVersion}
         list={display === 'list'} navigate={navigate} /> : <>

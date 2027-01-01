@@ -36,6 +36,9 @@ internal static class RecordingShelf
     }
     static async Task Browse(MainWindow owner,XamlRoot root,CancellationToken ct){
         var db=AppHost.Instance.Library.Database;string? selected=null;string? hint=null;uint? lastPart=null;
+        // Volume positions belong to this shelf, never to the live stream's history.
+        var positions = new Dictionary<(string Id, uint Part), TimeSpan>();
+        var history = AppSettings.Instance.BeginPlaybackHistory();
         while(!ct.IsCancellationRequested){
             RecordingRow[] list;try{list=await db.RecordingsAsync(ct);}catch(OperationCanceledException)when(ct.IsCancellationRequested){return;}
             catch{list=[];hint=L.Tr("无法读取录制文件");}
@@ -51,7 +54,7 @@ internal static class RecordingShelf
             var refresh = ParkKit.TonalButton(L.Tr("刷新"));
             var stop = ParkKit.TonalButton(L.Tr("停止录制"));
             var remove = new MenuFlyoutItem { Text = L.Tr("删除录制") };
-            var more = ParkKit.CompactIconButton("\uE712", L.Tr("更多"));
+            var more = ParkKit.TonalButton(L.Tr("更多"), "\uE712");
             AutomationProperties.SetName(more, L.Tr("更多"));
             more.Flyout = new MenuFlyout { Items = { remove } };
             panel.Children.Add(new FlowWrapPanel { Children = { refresh, more, stop } });
@@ -140,7 +143,13 @@ internal static class RecordingShelf
                 if((!stopRequested&&!deleteRequested&&action==ContentDialogResult.None)||rows.SelectedItem is not RecordingRow target)return;
                 selected=target.Id;lastPart=(parts.SelectedItem as Part)?.Number;hint=null;
                 if(action==ContentDialogResult.Primary&&target.CanPlay&&lastPart.HasValue){
-                    try{await Play(owner,root,target,lastPart.Value,ct);}catch(OperationCanceledException)when(ct.IsCancellationRequested){return;}catch{hint=L.Tr("无法读取录制文件");}
+                    try
+                    {
+                        var key = (target.Id, lastPart.Value);
+                        var resume = AppSettings.Instance.MaySavePlayback(history) ? positions.GetValueOrDefault(key) : TimeSpan.Zero;
+                        var position = await Play(owner,root,target,lastPart.Value,resume,ct);
+                        if (AppSettings.Instance.MaySavePlayback(history)) positions[key] = position;
+                    }catch(OperationCanceledException)when(ct.IsCancellationRequested){return;}catch{hint=L.Tr("无法读取录制文件");}
                 }else if(stopRequested&&AppHost.Instance.LiveCaptures.IsActive(target.Id)){
                     try{await AppHost.Instance.LiveCaptures.StopAsync(target.Id);}catch{hint=L.Tr("录制失败，已保存已有内容");}
                 }else if(deleteRequested&&target.CanDelete&&!AppHost.Instance.LiveCaptures.IsActive(target.Id)){
@@ -153,7 +162,7 @@ internal static class RecordingShelf
             }
         }
     }
-    static async Task Play(MainWindow owner,XamlRoot root,RecordingRow row,uint part,CancellationToken ct){
+    static async Task<TimeSpan> Play(MainWindow owner,XamlRoot root,RecordingRow row,uint part,TimeSpan resume,CancellationToken ct){
         using var route=await VideoPlayback.OpenRecordingAsync(AppPaths.DatabaseFile,row.Id,part,ct);ct.ThrowIfCancellationRequested();
         var video = new MediaPlayerElement
         {
@@ -172,10 +181,21 @@ internal static class RecordingShelf
         using var audio=new DesktopAudio(video,owner);using var src=MediaSource.CreateFromUri(route.Address);
         var queue=dlg.DispatcherQueue;bool active=true,failed=false;var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
         timer.Tick+=(_,_)=>{if(active&&!failed){var clock=audio.Player.PlaybackSession;if(clock.NaturalDuration.TotalSeconds>0)status.Text=Duration(clock.Position)+" / "+Duration(clock.NaturalDuration);}};
-        audio.Player.MediaOpened+=(_,_)=>queue.TryEnqueue(()=>{if(active&&!ct.IsCancellationRequested)audio.Play();});
+        audio.Player.MediaOpened+=(_,_)=>queue.TryEnqueue(()=>{
+            if (!active || ct.IsCancellationRequested) return;
+            var session = audio.Player.PlaybackSession;
+            if (session.CanSeek && resume > TimeSpan.Zero && resume < session.NaturalDuration - TimeSpan.FromSeconds(1))
+                session.Position = resume;
+            audio.Play();
+        });
         audio.Player.MediaFailed+=(_,_)=>queue.TryEnqueue(()=>{if(active){failed=true;status.Text=L.Tr("无法读取录制文件");}});
         using var cancel=ct.Register(()=>queue.TryEnqueue(()=>dlg.Hide()));
         dlg.Opened+=(_,_)=>{audio.Player.Source=src;timer.Start();};
-        try{await dlg.ShowAsync();}finally{active=false;timer.Stop();audio.Player.Source=null;}
+        try
+        {
+            await dlg.ShowAsync();
+            return failed ? resume : audio.Player.PlaybackSession.Position;
+        }
+        finally{active=false;timer.Stop();audio.Player.Source=null;}
     }
 }

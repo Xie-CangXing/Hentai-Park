@@ -1025,7 +1025,7 @@ class MainActivity : ComponentActivity() {
                                                 verticalArrangement = Arrangement.spacedBy(20.dp)) {
                                                 Text(prefs.tr("HentaiPark 已锁定"), style = MaterialTheme.typography.headlineSmall,
                                                     fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
-                                                Button(onClick = { promptUnlock(prefs) }) { Text(prefs.tr("解锁")) }
+                                                ParkButton(onClick = { promptUnlock(prefs) }) { Text(prefs.tr("解锁")) }
                                             }
                                         }
                                     }

@@ -16,11 +16,19 @@ export type TavernConnection = {
   version: number;
 };
 
-function serviceAddress(text: string) {
+type Policy = { allowLoopback: boolean; lanOrigins: string[] };
+type ConnectionList = { items: TavernConnection[]; policy: Policy };
+
+function serviceAddress(text: string, policy: Policy) {
   try {
     const address = new URL(text.trim());
     if (address.username || address.password || address.search || address.hash) return null;
-    if (address.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname)) return address;
+    if (address.port === '0' || address.pathname.startsWith('//')) return null;
+    if (address.protocol !== 'https:' && address.protocol !== 'http:') return null;
+    if (['localhost', '127.0.0.1', '[::1]'].includes(address.hostname)) return policy.allowLoopback ? address : null;
+    if (policy.lanOrigins.includes(address.origin)) return address;
+    if (/^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)\d+(?:\.\d+){1,2}$/.test(address.hostname) ||
+        /^\[f[cd]/i.test(address.hostname)) return null;
     return address.protocol === 'https:' ? address : null;
   } catch {
     return null;
@@ -51,7 +59,8 @@ export function TavernConnectionEditor({
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const address = serviceAddress(endpoint);
+  const [policy, setPolicy] = useState<Policy>({ allowLoopback: false, lanOrigins: [] });
+  const address = serviceAddress(endpoint, policy);
   const local = address?.protocol === 'http:';
   const invalidAddress = !!endpoint.trim() && !address;
   const sameService = !!selected && !!address && address.href.replace(/\/+$/, '') === selected.endpoint;
@@ -72,16 +81,18 @@ export function TavernConnectionEditor({
   };
 
   const load = async () => {
-    const result = await request<{ items: TavernConnection[] }>('/api/v1/tavern/connections');
+    const result = await request<ConnectionList>('/api/v1/tavern/connections');
+    setPolicy(result.policy);
     setItems(result.items);
     return result.items;
   };
 
   useEffect(() => {
     const c = new AbortController();
-    void request<{ items: TavernConnection[] }>('/api/v1/tavern/connections', { signal: c.signal })
+    void request<ConnectionList>('/api/v1/tavern/connections', { signal: c.signal })
       .then((value) => {
         if (!c.signal.aborted) {
+          setPolicy(value.policy);
           setItems(value.items);
           choose(value.items[0], true);
         }
@@ -191,8 +202,8 @@ export function TavernConnectionEditor({
           aria-describedby={endpointHint}
         />
         <small id={endpointHint}>
-          {t("支持 OpenAI 兼容接口与 Anthropic Messages 接口。本机模式支持无密钥的 HTTP 回环服务；密钥加密保存在当前实例。")}
-          {invalidAddress && <span role="alert"> {t('请使用 HTTPS 或本机回环地址，且不要包含账号、查询参数或片段。')}</span>}
+          {t("支持 OpenAI 兼容接口与 Anthropic Messages。内网服务请先在网络设置中授权，HTTP 禁用密钥。")}
+          {invalidAddress && <span role="alert"> {t('请使用 HTTPS 或已授权地址，不含账号、查询参数或片段。')}</span>}
         </small>
       </label>
       <label className="form-row" style={field}>
@@ -214,7 +225,7 @@ export function TavernConnectionEditor({
             ? t('更换服务地址后不会沿用原密钥。保存时会移除原密钥。') + ' '
             : null}
           {keepKey ? t('已保存；留空保持现有密钥') : clearKey
-            ? t('清除此连接的密钥') : t('可选；HTTP本机服务必须留空')}
+            ? t('清除此连接的密钥') : t('HTTP 服务请留空')}
         </small>
       </label>
       {selected?.hasKey && sameService ? (
@@ -317,7 +328,7 @@ export function TavernConnectionEditor({
         {dirty
           ? t('连接有未保存的更改，请保存后发送。')
           : selected?.usable === false
-            ? t('此实例未允许本机HTTP模型连接。')
+            ? t('请在网络设置中检查可信内网模型地址和回环权限。')
             : selected
               ? t('刷新后可继续使用此连接；密钥不会显示或进入普通备份。')
               : t('先保存一个模型连接，再开始会话。')}

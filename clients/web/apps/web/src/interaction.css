@@ -170,6 +170,29 @@
 .search-combobox-wrap > .search-tools :is(fieldset, .action-row, ul, p, .tag-row) { margin: 0; }
 .search-combobox-wrap > .search-tools fieldset { padding: 12px; }
 .app-shell .search-tools .tag-row > button { border-radius: 16px; }
+/* The whole item wraps in the list. Keep the remove target beside its own label. */
+.app-shell .removable-chip {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  gap: 2px;
+}
+.app-shell .removable-chip > .chip {
+  min-inline-size: 0;
+  min-block-size: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app-shell .removable-chip > .chip:first-child {
+  border-start-end-radius: 2px;
+  border-end-end-radius: 2px;
+}
+.app-shell .removable-chip > .chip:last-child {
+  padding-inline: 0;
+  border-start-start-radius: 2px;
+  border-end-start-radius: 2px;
+}
 .search-combobox-wrap > .search-tools label { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; }
 .search-combobox-wrap > .search-tools :is(button, label, legend) {
   min-inline-size: 0;
@@ -700,7 +723,7 @@
   .app-shell .channel-target, .app-shell .album-target { max-width:100%; }
 }
 .app-shell .chapter-list.source-manager-list > li {
-  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px;
+  content-visibility: auto; contain-intrinsic-size: auto 64px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px;
   padding:10px 16px; align-items:center;
 }
 .app-shell .source-manager-list > li > :is(a,label) {
@@ -1034,7 +1057,15 @@ html .app-shell .tavern-conversation .tavern-tools:not([hidden]) {
 .app-shell .recent-changes button { flex: none; min-height: 44px; max-width: 48%; white-space: normal; overflow-wrap: anywhere; }
 .block-rule-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block: 12px 18px; }
 .block-rule-editor [role="alert"] { margin: 0 0 4px; }
-.block-rule-editor .multi-pill-group .chip { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.app-shell .block-rule-editor .multi-pill-group .chip {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
 .settings-panel .block-rule-options { margin-block: 8px; overflow-wrap: anywhere; }
 .settings-panel .block-preset-title { margin-block: 24px 12px; }
 

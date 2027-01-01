@@ -642,7 +642,7 @@ public static class WorkCardBuilder
         menu.Opening += async (_, _) =>
         {
             var opening = ++revision;
-            site.Visibility = AppHost.Instance.Sources.GetSource(item.Source) is { Enabled: true, Manifest.Capabilities.Interaction: true }
+            site.Visibility = item.InteractionAvailable && AppHost.Instance.Sources.GetSource(item.Source) is { Enabled: true, Manifest.Capabilities.Interaction: true }
                 ? Visibility.Visible : Visibility.Collapsed;
             favItem.IsEnabled = false;
             categories.Visibility = Visibility.Collapsed;

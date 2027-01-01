@@ -355,11 +355,13 @@ export function WorkGrid({
   cacheScope = 'transient',
   selection,
   editorial = false,
+  openHref,
   heading,
 }: {
   heading?: 'h2' | 'h3';
   firstAspect?: number;
   items: ApiWork[];
+  openHref?: (work: ApiWork) => string | undefined;
   view: 'grid' | 'list';
   navigate: (to: string) => void;
   manageCollections?: boolean;
@@ -407,6 +409,7 @@ export function WorkGrid({
             <WorkCard
               key={key}
               work={work}
+              openHref={openHref?.(work)}
               navigate={navigate}
               heading={heading}
               manageCollections={manageCollections}

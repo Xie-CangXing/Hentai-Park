@@ -81,7 +81,7 @@ private struct TurnTarget:Identifiable{
             } label: {
                 Text(tr("重试保存")).frame(maxWidth: .infinity, minHeight: 32)
             }
-            .buttonStyle(.borderedProminent)
+            .parkProminentAction()
             if !preview.isEmpty {
                 Button {
                     #if os(macOS)
@@ -270,7 +270,7 @@ private struct SummaryTarget:Identifiable {let id=UUID(),handle:LocalTavernSessi
                     } else {
                         if preview != nil {
                             Button(tr("应用")) { save() }
-                                .buttonStyle(.borderedProminent)
+                                .parkProminentAction()
                                 .disabled(!hasDraft)
                         }
                         Button(tr(preview == nil ? "生成草稿" : "重新生成")) { requestAction(regenerate: true) }
@@ -611,15 +611,15 @@ private struct ConversationBounds: PreferenceKey {
                             .frame(height: min(96, max(56, draftHeight)))
                             .accessibilityLabel(Text(tr("草稿")))
                             .accessibilityIdentifier("tavern-session-input")
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.5)).allowsHitTesting(false))
+                            .modifier(DraftFieldSurface())
                         Button { startTurn(.reply, handle, model) } label: {
                             Text(tr("发送")).frame(minWidth: 44, minHeight: 44)
                         }
-                            .buttonStyle(.borderedProminent)
+                            .parkProminentAction()
                             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     .padding(.horizontal).padding(.vertical, ParkGap.s)
-                    .background(.regularMaterial)
+                    .modifier(ConversationBarSurface())
                     .background(GeometryReader { area in
                         Color.clear.preference(key: ConversationBounds.self,
                             value: ConversationViewport(input: area.frame(in: .named("conversation")).minY))
@@ -699,6 +699,36 @@ private struct ConversationBounds: PreferenceKey {
         }
         #if os(macOS)
         .frame(minWidth:460,minHeight:400)
+        #endif
+    }
+}
+
+private struct DraftFieldSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            content.scrollContentBackground(.hidden)
+                .padding(.horizontal, 10)
+                .parkFloatingGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        } else { legacy(content) }
+        #else
+        legacy(content)
+        #endif
+    }
+
+    private func legacy(_ content: Content) -> some View {
+        content.overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.5)).allowsHitTesting(false))
+    }
+}
+
+private struct ConversationBarSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            content.parkGlassGroup(spacing: ParkGap.s)
+        } else { content.background(.regularMaterial) }
+        #else
+        content.background(.regularMaterial)
         #endif
     }
 }

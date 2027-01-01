@@ -212,14 +212,14 @@ internal fun FeedArticle(
                                 DisableSelection {
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         for ((label, url) in shown) {
-                                            Surface(modifier = Modifier.clip(CircleShape).combinedClickable(
+                                            Surface(modifier = Modifier.clip(MaterialTheme.shapes.extraSmall).combinedClickable(
                                                 role = Role.Button,
                                                 onClick = { navigate(JSONObject().put("type", "searchLink").put("source", source).put("url", url)) },
                                                 onLongClick = {
                                                     tagMenu = DetailTag(label, label, JSONObject().put("tag", url), "", url)
                                                 },
                                             ),
-                                                shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                shape = MaterialTheme.shapes.extraSmall, color = MaterialTheme.colorScheme.surfaceContainer,
                                                 contentColor = MaterialTheme.colorScheme.onSurface) {
                                                 Box(Modifier.heightIn(min = 32.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                                                     Text(translatedTagName(source, label, "", true, translation.pageOverride, prefs),

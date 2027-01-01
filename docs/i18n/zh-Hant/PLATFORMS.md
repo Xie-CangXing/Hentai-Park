@@ -60,3 +60,9 @@ GTK 預覽版可瀏覽、閱讀與下載，使用 GStreamer 播放及 WebKitGTK 
 ## Web
 
 可[自行架設](../../../clients/web/DEPLOYMENT.md)，每個執行個體供一人使用，遠端存取需要執行個體的登入憑證，建議使用 HTTPS，可信任的私人網路也可透過 HTTP 直連。各平台不會自動同步。 Web 支援 JSON 和 `.parkbak`。與 Android 交換 .parkbak 時可移轉收藏、進度、歷史、標註、訂閱目標、酒館資源和會話、共用設定及選取的站點憑證。請核對報告中的平台專用項目。匯入後請核對收藏與進度，並另外保存已下載的媒體。
+
+<a id="updates"></a>
+
+## 應用程式與外掛更新
+
+可在「設定 → 關於」檢查軟體更新，在站點管理審閱外掛更新。啟動檢查可關閉。Android 和 Linux 將驗證後的安裝包交給系統。Windows 會開啟安裝程式，或更新可寫入的可攜版並重新啟動，保留 `data`。iPhone 和 iPad 可分享或匯出 IPA 後重新簽署安裝。macOS 安裝於 `/Applications/HentaiPark.app` 時可開啟未簽署的 PKG，其他位置或系統阻擋安裝時可用 ZIP。Web 設定[主機升級工作](../../../clients/web/DEPLOYMENT.md#从-web-请求-docker-升级)後可要求升級，否則由管理員更新。

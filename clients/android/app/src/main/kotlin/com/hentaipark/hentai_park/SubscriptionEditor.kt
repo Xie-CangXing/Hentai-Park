@@ -166,7 +166,7 @@ private fun SubscriptionChoice(
     Column {
         Text(label, style = MaterialTheme.typography.labelMedium)
         Box {
-            OutlinedButton(
+            ParkSecondaryButton(
                 modifier = Modifier.fillMaxWidth(), enabled = enabled,
                 onClick = { expanded = true },
             ) {

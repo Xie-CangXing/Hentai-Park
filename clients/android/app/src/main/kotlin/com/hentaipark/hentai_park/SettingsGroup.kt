@@ -74,7 +74,7 @@ private fun SettingsIcon(icon: Int) {
 internal fun SettingsSwitch(
     title: String,
     checked: Boolean,
-    enabled: Boolean,
+    enabled: Boolean = true,
     detail: String? = null,
     icon: Int? = null,
     change: (Boolean) -> Unit,
@@ -116,14 +116,14 @@ internal fun SettingAction(
 }
 
 @Composable
-internal fun DownloadLimitStepper(label: String, saved: Int, enabled: Boolean, change: (Int) -> Unit) {
+internal fun DownloadLimitStepper(label: String, saved: Int, step: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        IconButton(enabled = enabled && saved > 1, onClick = { change(saved - 1) },
+        IconButton(enabled = saved > 1, onClick = { step(-1) },
             modifier = Modifier.semantics { contentDescription = "$label −" }) { Text("−") }
         Text(saved.toString(), style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { stateDescription = "$label · $saved" })
-        IconButton(enabled = enabled && saved < 8, onClick = { change(saved + 1) },
+        IconButton(enabled = saved < 8, onClick = { step(1) },
             modifier = Modifier.semantics { contentDescription = "$label +" }) { Text("+") }
     }
 }

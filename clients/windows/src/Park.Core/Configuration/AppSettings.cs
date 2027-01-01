@@ -212,6 +212,15 @@ public sealed class AppSettings
             return (_values["rememberedFilters"] as JsonObject)?[scope]?.DeepClone() as JsonObject;
     }
 
+    public JsonObject IgnoredSourceUpdates
+    {
+        get { lock (_lock) return _values["ignoredSourceUpdates"]?.DeepClone() as JsonObject ?? new(); }
+        set => SetNode("ignoredSourceUpdates", value);
+    }
+
+    public bool AutoAppUpdates { get => GetBool("autoAppUpdates", true); set => Set("autoAppUpdates", value); }
+    public bool AutoSourceUpdates { get => GetBool("autoSourceUpdates", true); set => Set("autoSourceUpdates", value); }
+    public string IgnoredAppUpdate { get => GetString("ignoredAppUpdate", ""); set => Set("ignoredAppUpdate", value); }
     public bool AutoTranslateSearch { get => GetBool("autoTranslateSearch", false); set => Set("autoTranslateSearch", value); }
     public bool AutoTranslateContent { get => GetBool("autoTranslateContent", false); set => Set("autoTranslateContent", value); }
     public bool TagDownloadReminders
@@ -311,6 +320,18 @@ public sealed class AppSettings
     {
         get => GetString("libraryDisplay", "grid") != "list";
         set => Set("libraryDisplay", value ? "grid" : "list");
+    }
+
+    public int VideoDoubleTapSeekSeconds
+    {
+        get => GetInt32("videoDoubleTapSeekSeconds", 5) switch { 10 => 10, 15 => 15, 30 => 30, _ => 5 };
+        set => Set("videoDoubleTapSeekSeconds", value is 5 or 10 or 15 or 30 ? value : 5);
+    }
+
+    public int VideoLongPressSpeed
+    {
+        get => Math.Clamp(GetInt32("videoLongPressSpeed", 2), 2, 4);
+        set => Set("videoLongPressSpeed", Math.Clamp(value, 2, 4));
     }
 
     public bool VoiceBackgroundPlayback
@@ -493,6 +514,9 @@ public sealed class AppSettings
         get => GetBool("siteDnsFallback", false);
         set => Set("siteDnsFallback", value);
     }
+
+    public int ShortVideoAhead => DataSavingMode ? 0 : Math.Clamp(GetInt32("shortVideoPreloadCount", 2), 0, 2);
+    public int ShortVideoBehind => ShortVideoAhead == 0 ? 0 : Math.Clamp(GetInt32("shortVideoRetainedCount", 2), 0, 1);
 
     public bool DataSavingMode
     {

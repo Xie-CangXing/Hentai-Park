@@ -184,7 +184,7 @@ internal static class TavernSessionView
             recovery.Children.Add(retrySave);
             var copyStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetLiveSetting(copyStatus, AutomationLiveSetting.Polite);
-            recovery.Children.Add(ParkKit.CompactIconButton("\uE8C8", L.Tr("复制"), onClick: () =>
+            recovery.Children.Add(ParkKit.TonalButton(L.Tr("复制"), "\uE8C8", onClick: () =>
             {
                 try
                 {
@@ -417,6 +417,24 @@ internal static class TavernSessionView
         }
     }
 
+    private static string ModelEndpoint(string value) => value.Trim().TrimEnd('/');
+
+    private static async Task<string> ReadModelKeyAsync(string address, CancellationToken ct)
+    {
+        if (!address.StartsWith("https://", StringComparison.Ordinal) ||
+            address != ModelEndpoint(AppSettings.Instance.TavernApiBase)) return "";
+        var saved = await SecretVault.ReadSecretAsync("tavern.connection", ct);
+        if (saved is null)
+        {
+            // Legacy installations have one unbound secret. Only use it for the existing address.
+            var legacy = await SecretVault.ReadSecretAsync("tavern.apiKey", ct);
+            return address == ModelEndpoint(AppSettings.Instance.TavernApiBase) ? legacy ?? "" : "";
+        }
+        using var record = JsonDocument.Parse(saved);
+        return record.RootElement.GetProperty("endpoint").GetString() == address
+            ? record.RootElement.GetProperty("key").GetString() ?? "" : "";
+    }
+
     internal static async Task ConfigureModelAsync(XamlRoot root, CancellationToken ct)
     {
         var endpoint = new TextBox { Header = L.Tr("接口地址"), Text = AppSettings.Instance.TavernApiBase };
@@ -431,69 +449,81 @@ internal static class TavernSessionView
         };
         var loadModels = new Button { Content = L.Tr("获取模型") };
         var modelStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        endpoint.TextChanged += (_, _) =>
+        {
+            key.Password = "";
+            modelList.ItemsSource = null;
+            modelList.IsEnabled = false;
+            modelStatus.Text = "";
+            endpoint.Description = null;
+        };
         loadModels.Click += async (_, _) =>
         {
-            if (!Uri.TryCreate(endpoint.Text.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))
+            var address = ModelEndpoint(endpoint.Text);
+            if (!Park.Native.Bindings.ParkFfiMethods.ValidModelEndpoint(address))
             {
                 modelStatus.Text = L.Tr("接口地址无效");
                 return;
             }
-            var loadKey = key.Password;
-            if (loadKey.Length == 0 && clear.IsChecked != true)
-                loadKey = await SecretVault.ReadSecretAsync("tavern.apiKey", ct) ?? "";
-            if (uri.Scheme == "http" && !IsLocal(uri) && loadKey.Length > 0)
+            var loadKey = clear.IsChecked == true ? "" : key.Password;
+            if (address.StartsWith("http:", StringComparison.Ordinal) && loadKey.Length > 0)
             {
-                modelStatus.Text = L.Tr("使用 HTTPS；仅本机地址允许 HTTP，且不能携带密钥。");
+                modelStatus.Text = L.Tr("HTTP 服务不能发送 API 密钥");
                 return;
             }
-            loadModels.IsEnabled = false;
+            endpoint.IsEnabled = loadModels.IsEnabled = key.IsEnabled = clear.IsEnabled = false;
             modelStatus.Text = L.Tr("加载中…");
             try
             {
-                var models = await AppHost.Instance.TavernModels.ModelsAsync(uri.ToString(), loadKey, ct);
+                if (loadKey.Length == 0 && clear.IsChecked != true)
+                    loadKey = await ReadModelKeyAsync(address, ct);
+                var models = await AppHost.Instance.TavernModels.ModelsAsync(address, loadKey, ct);
                 modelList.ItemsSource = models;
                 modelList.IsEnabled = models.Length > 0;
                 modelStatus.Text = models.Length == 0 ? L.Tr("没有可用模型") : L.Tr("已加载") + $" ({models.Length})";
             }
             catch (OperationCanceledException)
             {
-                if (ct.IsCancellationRequested) throw;
+                if (ct.IsCancellationRequested) return;
                 modelStatus.Text = L.Tr("获取模型失败，请检查接口地址和密钥");
             }
             catch { modelStatus.Text = L.Tr("获取模型失败，请检查接口地址和密钥"); }
-            finally { loadModels.IsEnabled = true; }
+            finally { endpoint.IsEnabled = loadModels.IsEnabled = key.IsEnabled = clear.IsEnabled = true; }
         };
         var temperature = new NumberBox { Header = L.Tr("温度"), Value = AppSettings.Instance.TavernTemperature, Minimum = 0, Maximum = 2, SmallChange = 0.1 };
         var maxTokens = new NumberBox { Header = L.Tr("最大输出 Token 数"), Value = AppSettings.Instance.TavernMaxTokens, Minimum = 1, Maximum = 32768, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
         var modelRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { loadModels } };
-        var body = new StackPanel { Spacing = 8, Children = { endpoint, model, modelRow, modelList, modelStatus, key, temperature, maxTokens, clear,
+        var body = new StackPanel { Spacing = 8, Children = { endpoint,
+            new TextBlock { Text = L.Tr("HTTP 仅限本机或可信内网，会明文传输内容，不能使用 API 密钥。"), TextWrapping = TextWrapping.Wrap },
+            model, modelRow, modelList, modelStatus, key, temperature, maxTokens, clear,
             new TextBlock { Text = L.Tr("酒馆需要自行配置兼容 OpenAI 的 AI 服务；对话内容会发送到所选服务。"), TextWrapping = TextWrapping.Wrap } } };
-        var dialog = new ContentDialog { XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme, Title = L.Tr("酒馆需要自行配置 AI 服务"), Content = body, PrimaryButtonText = L.Tr("保存"), CloseButtonText = L.Tr("取消") };
+        var dialog = new ContentDialog { XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme, Title = L.Tr("酒馆需要自行配置 AI 服务"), Content = new ScrollViewer { Content = body }, PrimaryButtonText = L.Tr("保存"), CloseButtonText = L.Tr("取消") };
         dialog.PrimaryButtonClick += (_, args) =>
         {
-            if (!Uri.TryCreate(endpoint.Text.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") || string.IsNullOrWhiteSpace(model.Text))
+            var address = ModelEndpoint(endpoint.Text);
+            if (!Park.Native.Bindings.ParkFfiMethods.ValidModelEndpoint(address) || string.IsNullOrWhiteSpace(model.Text))
             {
                 args.Cancel = true;
                 endpoint.Description = L.Tr("接口地址无效");
                 return;
             }
-            if (uri.Scheme == "http" && !IsLocal(uri) && key.Password.Length > 0)
+            if (address.StartsWith("http:", StringComparison.Ordinal) && clear.IsChecked != true && key.Password.Length > 0)
             {
                 args.Cancel = true;
-                endpoint.Description = L.Tr("使用 HTTPS；仅本机地址允许 HTTP，且不能携带密钥。");
+                endpoint.Description = L.Tr("HTTP 服务不能发送 API 密钥");
             }
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        AppSettings.Instance.TavernApiBase = endpoint.Text;
+        var selectedAddress = ModelEndpoint(endpoint.Text);
+        var savedKey = clear.IsChecked == true ? "" : key.Password.Length > 0
+            ? key.Password : await ReadModelKeyAsync(selectedAddress, ct);
+        await SecretVault.SaveSecretAsync("tavern.connection",
+            JsonSerializer.Serialize(new { endpoint = selectedAddress, key = savedKey }), ct);
+        await SecretVault.SaveSecretAsync("tavern.apiKey", "", ct);
+        AppSettings.Instance.TavernApiBase = selectedAddress;
         AppSettings.Instance.TavernModel = model.Text;
         AppSettings.Instance.TavernTemperature = temperature.Value is double t && double.IsFinite(t) ? t : 0.8;
         AppSettings.Instance.TavernMaxTokens = maxTokens.Value is double n && double.IsFinite(n) ? (int)Math.Round(n) : 2048;
-        var savedKey = clear.IsChecked == true
-            ? ""
-            : key.Password.Length > 0
-                ? key.Password
-                : await SecretVault.ReadSecretAsync("tavern.apiKey", ct) ?? "";
-        await SecretVault.SaveSecretAsync("tavern.apiKey", savedKey, ct);
     }
 
     private static async Task<string?> SummaryInputAsync(string memory, Message[] messages, XamlRoot root)
@@ -556,23 +586,18 @@ internal static class TavernSessionView
         return text.ToString();
     }
 
-    private static bool IsLocal(Uri uri) => uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || uri.Host is "127.0.0.1" or "[::1]";
-
     private static async Task GenerateAsync(TavernSessionEditor editor, string input, string mode, XamlRoot root, CancellationToken ct)
     {
         var settings = AppSettings.Instance;
-        if (!Uri.TryCreate(settings.TavernApiBase, UriKind.Absolute, out var endpoint) || string.IsNullOrWhiteSpace(settings.TavernModel))
+        var endpoint = ModelEndpoint(settings.TavernApiBase);
+        var model = settings.TavernModel;
+        if (!Park.Native.Bindings.ParkFfiMethods.ValidModelEndpoint(endpoint) || string.IsNullOrWhiteSpace(model))
         {
             await new ContentDialog { XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme, Title = L.Tr("模型配置无效"), Content = L.Tr("接口地址无效"), CloseButtonText = L.Tr("确定") }.ShowAsync();
             await ConfigureModelAsync(root, ct);
             return;
         }
-        var key = await SecretVault.ReadSecretAsync("tavern.apiKey", ct) ?? "";
-        if (endpoint.Scheme == "http" && !IsLocal(endpoint) && key.Length > 0)
-        {
-            await new ContentDialog { XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme, Title = L.Tr("模型配置无效"), Content = L.Tr("使用 HTTPS；仅本机地址允许 HTTP，且不能携带密钥。"), CloseButtonText = L.Tr("确定") }.ShowAsync();
-            return;
-        }
+        var key = await ReadModelKeyAsync(endpoint, ct);
         var summary=mode=="summary";
         var expected=editor.Document;
         string prompt;
@@ -592,7 +617,7 @@ internal static class TavernSessionView
         var progress = new ContentDialog { XamlRoot = root, RequestedTheme = ParkTheme.DialogTheme, Title = L.Tr("正在生成回复…"), Content = new ScrollViewer { Content = display, MaxHeight = 420 }, CloseButtonText = L.Tr("停止生成") };
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var dispatcher = progress.DispatcherQueue;
-        var generation = AppHost.Instance.TavernModels.GenerateAsync(settings.TavernApiBase, settings.TavernModel, key, prompt,
+        var generation = AppHost.Instance.TavernModels.GenerateAsync(endpoint, model, key, prompt,
             settings.TavernTemperature, (uint)settings.TavernMaxTokens, delta =>
             {
                 lock (gate) output.Append(delta);

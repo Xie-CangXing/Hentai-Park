@@ -393,7 +393,7 @@ extension View {
             }
             if !failed {
               Button(tr(window.expectsReplay ? "重新读取原内容" : "完成"), action: confirm)
-                .buttonStyle(.borderedProminent).disabled(!ready || committing)
+                .parkProminentAction().disabled(!ready || committing)
             }
           }
         } else {

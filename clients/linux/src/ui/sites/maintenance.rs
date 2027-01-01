@@ -547,7 +547,7 @@ fn repository_list(
                                 .map_err(source_error)
                         },
                         move |result| match result {
-                            Ok(()) => updates(s, p),
+                            Ok(()) => updates(s),
                             Err(e) => p.body.prepend(&label(&s.tr(e))),
                         },
                     );

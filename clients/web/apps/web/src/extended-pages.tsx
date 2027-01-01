@@ -229,12 +229,12 @@ function PostCard({ post, standalone = false }: { post: Row; standalone?: boolea
     );
   }
   const media = Array.isArray(post.media) ? (post.media as Row[]) : [];
-  const gallery: LightboxMediaItem[] = standalone ? media.flatMap((item) => {
+  const gallery: LightboxMediaItem[] = media.flatMap((item) => {
     if ((item.hiddenByPreferences && !reveal) || item.blurred || (post.locked && !item.previewOnly)
       || (item.type !== 'image' && item.type !== 'video') || !item.mediaAuthorization) return [];
     return [{ id: String(item.id), type: item.type, authorization: item.mediaAuthorization as MediaTokenRequest,
       format: typeof item.format === 'string' ? item.format : undefined, caption: item.previewOnly ? t('仅原站公开预览') : undefined }];
-  }) : [];
+  });
   const galleryIndex = selected && selected.source === post.source && selected.postId === post.id
     ? gallery.findIndex(item => item.id === selected.mediaId) : -1;
   const openGallery = (mediaId: string, button: HTMLButtonElement) => {
@@ -277,7 +277,7 @@ function PostCard({ post, standalone = false }: { post: Row; standalone?: boolea
         ) : (
           <figure className="post-media" key={String(item.id)}>
             {item.type === 'image' ? (
-              <div className={standalone ? 'post-gallery-target' : undefined} style={item.blurred ? { filter: 'blur(12px)' } : undefined}>
+              <div className="post-gallery-target" style={item.blurred ? { filter: 'blur(12px)' } : undefined}>
                 {trigger(item, true)}
                 <ContentImage authorization={item.mediaAuthorization as MediaTokenRequest} alt={t('帖子图片')} />
               </div>
@@ -301,7 +301,7 @@ function PostCard({ post, standalone = false }: { post: Row; standalone?: boolea
                     <ContentImage authorization={item.previewAuthorization as MediaTokenRequest} alt={t('视频预览图')} />
                   </div>
                 ) : null}
-                <button className="chip" onClick={() => setActive(String(item.id))}>
+                <button className="chip" onClick={event => gallery.some(entry=>entry.id===String(item.id)) ? openGallery(String(item.id),event.currentTarget) : setActive(String(item.id))}>
                   {item.previewOnly ? t('播放公开预览') : t('播放此视频')}
                 </button>
               </>
@@ -486,7 +486,7 @@ export function ChannelPage({
         ) : (
           <div className="tag-row">
             {saved.data?.items.map((row) => (
-              <span key={String(row.id)} className="action-row" style={{ margin: 0 }}>
+              <span key={String(row.id)} className="removable-chip">
                 <button className="chip" onClick={() => open(String(row.id))}>
                   {String(row.label)}
                 </button>

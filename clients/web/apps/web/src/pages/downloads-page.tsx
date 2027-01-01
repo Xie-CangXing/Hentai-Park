@@ -171,6 +171,7 @@ export function DownloadsPage({ navigate, active }: { navigate: (url: string, re
   const exportWork = params.get('exportWork');
   const exportTask = params.get('exportTask');
   const exportFormat = params.get('exportFormat');
+  const exportError = params.get('exportError');
   const exportRetry = exportSource && exportWork && (exportFormat === 'pdf' || exportFormat === 'cbz')
     ? exportUrl(exportSource, exportWork, exportFormat, params.get('pagesPerFile'), exportTask) : undefined;
   useEffect(() => setSelectedTasks([]), [active]);
@@ -448,7 +449,12 @@ export function DownloadsPage({ navigate, active }: { navigate: (url: string, re
         <StatusMessage tone="danger" title={t('下载操作失败')}>
           {items.find((item) => item.source === exportSource && item.workId === exportWork)?.workTitle ?? exportWork}
           {' · '}{exportFormat?.toUpperCase()}{' '}
-          {params.get('exportError') === 'PDF_REQUIRES_CLIENT_TRANSCODE' && exportSource && exportWork ? <>
+          {exportError === 'EXPORT_STORAGE' && <p>{t('导出失败，请检查存储空间和写入权限')}</p>}
+          {(exportError === 'NOT_FOUND' || exportError === 'OFFLINE_FILE_CHANGED') &&
+            <p>{t('离线文件不可用，请检查存储位置后重试')}</p>}
+          {exportError === 'PDF_VOLUME_LIMIT' && <p>{t('超过单卷上限，请分卷导出。')}</p>}
+          {exportError === 'RESOURCE_LIMIT' && <p>{t('导出内容过大，请减少页数或按章节导出。')}</p>}
+          {exportError === 'PDF_REQUIRES_CLIENT_TRANSCODE' && exportSource && exportWork ? <>
             {t('此图片格式无法直接导出为 PDF，请改用 CBZ。')}{' '}
             <a className="chip" href={exportUrl(exportSource, exportWork, 'cbz', null, exportTask)}>{exportTask ? t('导出CBZ') : t('整部CBZ')}</a>
           </> : <a className="chip" href={exportRetry} onClick={event => {

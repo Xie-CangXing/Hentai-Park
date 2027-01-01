@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,10 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -458,7 +454,7 @@ internal fun ReaderProgress(
 internal fun ReaderBadge(label: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = CircleShape,
+        shape = MaterialTheme.shapes.extraSmall,
         color = ParkScrims.medium,
         contentColor = ParkScrims.onScrim,
     ) {
@@ -513,16 +509,15 @@ internal fun ReaderChapterEnd(
             )
             Spacer(Modifier.height(ParkGap.l))
             if (hasNext) {
-                Button(onClick = onNext) {
+                ParkButton(onClick = onNext) {
                     Icon(painterResource(R.drawable.next_chapter), null, Modifier.size(18.dp))
                     Spacer(Modifier.width(ParkGap.s))
                     Text(prefs.tr("下一章"))
                 }
             } else {
-                OutlinedButton(
+                ParkSecondaryButton(
                     onClick = onBack,
-                    border = BorderStroke(0.dp, Color.Transparent),
-                    colors = ButtonDefaults.outlinedButtonColors(
+                    colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = foreground.copy(alpha = 0.10f),
                         contentColor = foreground,
                     ),
@@ -534,9 +529,6 @@ internal fun ReaderChapterEnd(
     }
 }
 
-/**
- * Direct Compose port of v0.15.6 `SelectionChip` (`lib/ui/kit/selection_chip.dart`).
- */
 @Composable
 internal fun ReaderSelectionChip(
     label: String,
@@ -545,33 +537,7 @@ internal fun ReaderSelectionChip(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val container = if (selected) colors.secondaryContainer else colors.surfaceContainerHighest
-    val content = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
-    Box(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .semantics {
-                this.selected = selected
-                role = Role.RadioButton
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = container.copy(alpha = if (enabled) 1f else 0.45f),
-            contentColor = content.copy(alpha = if (enabled) 1f else 0.45f),
-        ) {
-            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                RadioButton(selected, onClick = null, enabled = enabled, modifier = Modifier.size(20.dp))
-                Text(label, style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-            }
-        }
-    }
+    ParkFilterChip(selected, onClick, { Text(label) }, enabled, multi = false, modifier = modifier)
 }
 
 /**

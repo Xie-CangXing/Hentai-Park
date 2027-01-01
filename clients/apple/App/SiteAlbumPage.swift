@@ -74,7 +74,7 @@ enum AlbumGrid {
                                 Toggle(tr("收起同一作品的媒体"), isOn: Binding(get: { collapsed }, set: { value in
                                     save { try await session.saveAlbumCollapsed(value); collapsed = value }
                                 }))
-                            }.disabled(saving)
+                            }.allowsHitTesting(!saving)
                         }
                         if let dates {
                             let range = dates.lowerBound.formatted(date: .abbreviated, time: .omitted) + " – " +

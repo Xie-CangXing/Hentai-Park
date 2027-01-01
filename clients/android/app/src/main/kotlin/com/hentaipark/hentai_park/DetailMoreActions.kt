@@ -8,7 +8,6 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -80,6 +79,12 @@ internal fun DetailMoreActions(source: String, id: String, item: JSONObject, pre
 
 @Composable
 internal fun DetailIconButton(enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit) {
-    val modifier = if (LocalConfiguration.current.smallestScreenWidthDp < 600) Modifier.size(48.dp) else Modifier
-    FilledTonalIconButton(onClick=onClick, modifier=modifier, enabled=enabled, content=content)
+    FilledTonalIconButton(
+        onClick = onClick, modifier = Modifier.size(48.dp), enabled = enabled, shape = MaterialTheme.shapes.small,
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.controlFill,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        content = content,
+    )
 }

@@ -38,7 +38,9 @@ import { hostAllowed, mediaRequestHeaders, redirectRequest, REDIRECT_STATUSES } 
 import { configureSourceUserAgent, getSourceUserAgent, withDefaultUserAgent } from './user-agent.js';
 
 export { configureFakeIpAllowed, isFakeIpAllowed, isPrivateAddress } from './network-primitives.js';
-export { lookupSite } from './doh.js';
+export { isLanAddress } from './stream.js';
+export { parseHttpProxy } from './proxy.js';
+export { configureDoh, validateDoh, lookupSite } from './doh.js';
 export { HostError, validateNetworkUrl, type NetworkRequest, type NetworkResponse };
 export { BrowserDocumentQueue };
 export { nativeCookieJar } from './native-cookie-backup.js';
@@ -1322,7 +1324,7 @@ export class SourceHost {
 
   constructor(
     private readonly runnerPath: string,
-    private readonly appVersion = '0.19.2',
+    private readonly appVersion = '0.20.0',
     private readonly options: SourceHostOptions = {},
   ) {
     this.browserExecutor = options.browserExecutor;

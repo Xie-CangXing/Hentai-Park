@@ -458,19 +458,12 @@ impl SourceService {
             let base = base.trim().trim_end_matches('/').to_owned();
             let model = model.trim().to_owned();
             let key = key.trim().to_owned();
-            let url = Url::parse(&base).map_err(|_| SourceFailure::Configuration)?;
-            let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-            if base.len() > 2048
+            if !park_net::valid_model_endpoint(&base)
                 || model.is_empty()
                 || model.len() > 200
                 || key.len() > 4096
                 || key.chars().any(|c| c.is_control())
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url.query().is_some()
-                || url.fragment().is_some()
-                || (url.scheme() != "https"
-                    && !(url.scheme() == "http" && loopback && key.is_empty()))
+                || (!base.starts_with("https://") && !key.is_empty())
             {
                 return Err(SourceFailure::Configuration);
             }

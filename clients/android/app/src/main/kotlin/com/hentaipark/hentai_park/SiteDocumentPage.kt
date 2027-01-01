@@ -551,7 +551,7 @@ internal fun SiteDocumentPage(
             text = { Text(Uri.parse(raw).host.orEmpty()) },
             dismissButton = { TextButton(onClick = { external = null }) { Text(prefs.tr("取消")) } },
             confirmButton = {
-                Button(onClick = {
+                ParkButton(onClick = {
                     external = null
                     try {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(raw)))

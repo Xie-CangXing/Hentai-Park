@@ -4,10 +4,12 @@ import { api } from './api.js';
 import { BlockPreferences, normalizeBlockDraft } from './block-preferences.js';
 import { CollectionPreferences } from './collection-preferences.js';
 import { BackupControls, useBackupDraft } from './settings-backup.js';
+import { InstanceAccount, InstanceNetwork } from './instance-settings.js';
 import { SettingsIndex } from './settings-index.js';
 import { SourceOrderPreferences } from './home-preferences.js';
 import { languageNames, t } from './i18n.js';
 import { LanguageTools } from './language-tools.js';
+import { SoftwareUpdates } from './software-updates.js';
 import { MaintenanceStatus } from './maintenance-status.js';
 import { resolveThemePreference, setThemeMode } from './native.js';
 import { PageHeader, StateView, errorMessage, useAsync } from './page-ui.js';
@@ -64,6 +66,8 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
   const [currentPin, setCurrentPin] = useState('');
   const [hasPin, setHasPin] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [savingPreference, setSavingPreference] = useState(false);
+  const writing = busy || savingPreference;
   const [external, setExternal] = useState(false);
   const currentVersion = useRef(version);
   currentVersion.current = version;
@@ -131,6 +135,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
   }, [unsaved.length]);
 
   const discardSection = () => {
+    if (writing) return;
     if (active === 'privacy') {
       setCurrentPin('');
       setPinDraft('');
@@ -174,7 +179,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
   const pinRequired = !hasPin && !state.data?.[0].hasInstanceCredential;
   const savePinFirst = settings.appLockEnabled !== true && (pinRequired || (!hasPin && pinDraft.length > 0));
   const save = async () => {
-    if (busy || external || version === undefined) return;
+    if (writing || external || version === undefined) return;
     const invalid = document.querySelector<HTMLInputElement>('.settings-section-content input:invalid:not(#privacy-pin)');
     if (invalid) {
       let ancestor: HTMLElement | null = invalid.parentElement;
@@ -212,6 +217,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
   };
 
   const saveAppLockPin = async () => {
+    if (writing) return;
     if (pinDraft.trim().length < 4) {
       setSaveMessage(t('应用锁 PIN 至少需要 4 个字符。'));
       return;
@@ -241,7 +247,14 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
   const layout = useRef<HTMLDivElement>(null);
   const previousSection = useRef(section);
   useLayoutEffect(() => {
-    if (!visible || !state.data || version === undefined) return;
+    if (!visible) {
+      // Reopening the root is not a Back action from a settings detail.
+      previousSection.current = undefined;
+      setCurrentPin('');
+      setPinDraft('');
+      return;
+    }
+    if (!state.data || version === undefined) return;
     const previous = previousSection.current;
     if (previous === 'privacy' && previous !== section) {
       setCurrentPin('');
@@ -268,14 +281,13 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
     homeCategories: '首页内容与顺序', domainOrder: '首页内容与顺序',
   };
   const immediateSetting = async (key: string, value: unknown, label = immediateLabels[key] ?? key) => {
-    if (busy || external || version === undefined) return;
+    if (writing || external || version === undefined) return;
     if (key === 'appLockEnabled' && value === true && savePinFirst) return;
     const previousTheme = resolveThemePreference(settings.theme);
     if (key === 'theme') setThemeMode(resolveThemePreference(value));
     // The shared preferences provider applies the committed palette, including
     // browser chrome. A rejected PATCH must leave the previous palette intact.
-    setBusy(true);
-    setSaveMessage(t('正在保存…'));
+    setSavingPreference(true);
     try {
       const result = await api.updateSettings({ [key]: value }, currentVersion.current);
       currentVersion.current = result.version;
@@ -283,12 +295,13 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
       mergeSaved(result.settings, { [key]: value });
       if (key === 'theme') setThemeMode(resolveThemePreference(result.settings.theme));
       setExternal(false);
-      setSaveMessage(t('已保存 {section}', { section: t(label) }));
+      setSaveMessage('');
+      showToast(t('已保存 {section}', { section: t(label) }), 'success');
     } catch (error) {
       if (key === 'theme') setThemeMode(previousTheme);
       setSaveMessage(errorMessage(error));
     } finally {
-      setBusy(false);
+      setSavingPreference(false);
     }
   };
 
@@ -296,11 +309,11 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
   // current control reachable during a short write and guard activation instead.
   const immediateControl = (unavailable = false) => ({
     disabled: external || unavailable,
-    'aria-disabled': busy || external || unavailable,
-    onMouseDown: (event: MouseEvent) => { if (busy) event.preventDefault(); },
-    onClick: (event: MouseEvent) => { if (busy) event.preventDefault(); },
+    'aria-disabled': writing || external || unavailable,
+    onMouseDown: (event: MouseEvent) => { if (writing) event.preventDefault(); },
+    onClick: (event: MouseEvent) => { if (writing) event.preventDefault(); },
     onKeyDown: (event: KeyboardEvent) => {
-      if (busy && !event.ctrlKey && !event.metaKey && !['Tab', 'Escape'].includes(event.key)) event.preventDefault();
+      if (writing && !event.ctrlKey && !event.metaKey && !['Tab', 'Escape'].includes(event.key)) event.preventDefault();
     },
   });
 
@@ -324,10 +337,10 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
 
   const saveButton = unsaved.includes(active) && (
     <div className="action-row settings-save" data-dirty={unsaved.includes(active)}>
-      <button className="primary-link" disabled={busy || external || !unsaved.includes(active)} onClick={() => void save()}>
+      <button className="primary-link" aria-disabled={writing || external} disabled={busy || external || !unsaved.includes(active)} onClick={() => void save()}>
         {t('保存设置')}
       </button>
-      <button type="button" className="chip" disabled={busy} onClick={discardSection}>{t('撤销')}</button>
+      <button type="button" className="chip" disabled={busy} aria-disabled={writing} onClick={discardSection}>{t('撤销')}</button>
       <span role="status">{t(titles[active])} · {t('尚未保存')}</span>
     </div>
   );
@@ -370,7 +383,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
                   key={value}
                   className="chip"
                   aria-pressed={(settings.theme ?? 'dark') === value}
-                  aria-disabled={busy || external}
+                  aria-disabled={writing || external}
                   onClick={() => void immediateSetting('theme', value)}
                 >
                   {t(label)}
@@ -392,7 +405,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
                     aria-label={accentNames[index]}
                     title={hex}
                     aria-pressed={selectedSwatch}
-                    aria-disabled={busy || external}
+                    aria-disabled={writing || external}
                     onClick={() => void immediateSetting('seedColor', hexToSeedColor(hex))}
                     style={{ color: hex }}
                   >
@@ -440,7 +453,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
           />
           <details className="advanced-options">
             <summary>{t('首页内容与顺序')}</summary>
-            <CollectionPreferences kind="home" settings={settings} disabled={busy || external} onChange={(patch) => {
+            <CollectionPreferences kind="home" settings={settings} disabled={busy || external} pending={savingPreference} onChange={(patch) => {
               const [key, value] = Object.entries(patch)[0]!;
               void immediateSetting(key, value);
             }} />
@@ -603,10 +616,6 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
               {t('管理站点与验证状态')}
             </a>
           </div>
-          <details className="advanced-options">
-            <summary>{t('详细信息')}</summary>
-            <p>{t('访问边界由各站点声明和宿主校验；代理、数据路径和下载根目录由部署配置管理，重启生效。')}</p>
-          </details>
         </section>
       );
       break;
@@ -667,6 +676,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
               type="button"
               className="chip"
               disabled={busy || pinDraft.trim().length < 4 || (hasPin && !currentPin)}
+              aria-disabled={writing || pinDraft.trim().length < 4 || (hasPin && !currentPin)}
               onClick={() => void saveAppLockPin()}
             >
               {t('保存 PIN')}
@@ -675,9 +685,9 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
               <button
                 type="button"
                 className="chip"
-                disabled={busy}
+                disabled={busy} aria-disabled={writing}
                 onClick={() =>
-                  void api.session.lock().then((session) => {
+                  !writing && void api.session.lock().then((session) => {
                     if (session.locked) window.dispatchEvent(new Event('hp:app-locked'));
                   }).catch((error) => setSaveMessage(errorMessage(error)))
                 }
@@ -692,8 +702,8 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
             {saveButton}
             <button
               className="secondary-link"
-              disabled={busy}
-              onClick={() => void api.session.logout().catch((error) => setSaveMessage(errorMessage(error)))}
+              disabled={busy} aria-disabled={writing}
+              onClick={() => !writing && void api.session.logout().catch((error) => setSaveMessage(errorMessage(error)))}
             >
               {t('退出会话')}
             </button>
@@ -792,6 +802,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
               {t('开源许可与声明')}
             </a>
           </div>
+          <SoftwareUpdates />
           <details>
             <summary>{t('关于与诊断')}</summary>
             <pre className="diagnostics" tabIndex={0} role="region" aria-label={t('详细信息')}>
@@ -808,6 +819,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
       <StateView loading={state.loading} error={state.error} empty={false}>
         {state.data && version !== undefined ? (
           <>
+            <span role="status" className="sr-only">{savingPreference ? t('正在保存…') : ''}</span>
             {external || saveMessage ? (
               <div className="settings-feedback-region">
                 {external ? (
@@ -825,10 +837,12 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
                 ) : null}
               </div>
             ) : null}
-          <SettingsIndex unsaved={unsaved} section={section} active={active} settings={settings} link={link} />
+          <SettingsIndex server={state.data[0].mode === 'server'} keyGroups={settingsKeyGroups} unsaved={unsaved} section={section} active={active} settings={settings} link={link} />
             <div className="settings-section-content">
               {section ? <PageHeader title={t(titles[active])} /> : <h2 className="settings-default-title">{t(titles[active])}</h2>}
               {content}
+              {active === 'network' && <InstanceNetwork session={state.data[0]} />}
+              {active === 'privacy' && <InstanceAccount session={state.data[0]} />}
             </div>
           </>
         ) : null}

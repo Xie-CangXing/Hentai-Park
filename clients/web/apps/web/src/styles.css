@@ -343,6 +343,8 @@ html[data-theme='dark'] .collection-tag { background: var(--control-soft); color
 }
 
 .settings-layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:32px;align-items:start}
+.settings-search { width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid var(--browse-border); border-radius: 10px; color: inherit; background: var(--browse-surface); }
+.settings-index-link small.settings-match { color: var(--browse-muted); white-space: normal; overflow-wrap: anywhere; }
 .settings-index{min-width:0}.settings-index .page-header{margin-bottom:16px}.settings-index-group{margin:24px 0}.settings-index-group h2{font-size:14px;color:var(--browse-muted);margin-bottom:8px}
 .settings-index-link{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 12px;min-height:56px;text-decoration:none;border-radius:8px}.settings-index-link.active{background:var(--browse-active)}.settings-index-link span{min-width:0}.settings-index-link strong{display:block}.settings-index-link small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;margin-top:4px}.settings-index-link svg{flex-shrink:0}[dir=rtl] .settings-index-link svg{transform:rotate(180deg)}
 .settings-toggle{display:flex!important;align-items:center;justify-content:space-between;gap:20px;min-height:52px}.settings-toggle span{min-width:0}.settings-toggle small{display:block;margin-top:4px}.settings-toggle input{flex-shrink:0}.settings-incognito{padding:12px}.settings-section-content{min-width:0}.settings-section-content .settings-panel{margin-top:16px}.settings-feedback{grid-column:1/-1}.table-scroll{max-width:100%;overflow-x:auto}
@@ -441,7 +443,6 @@ html[data-theme='dark'] .collection-tag { background: var(--control-soft); color
   @keyframes home-skeleton-shimmer { to { background-position: -120% 0; } }
 }
 .source-feed-actions { margin-block: 12px 20px; }
-.shelf-tail { flex: 0 0 1px; align-self: stretch; }
 .domain-section > .chip { margin-block-start: 16px; }
 
 .source-management-tools form.settings-panel { display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
@@ -1030,3 +1031,6 @@ html .nav-link.active,html .tab.active { background:var(--navigation-selected);c
   z-index: 20;
   pointer-events: none;
 }
+
+/* Keep long source management lists out of layout and paint until they approach the viewport. */
+.source-manager-list > li { content-visibility: auto; contain-intrinsic-size: auto 64px; }

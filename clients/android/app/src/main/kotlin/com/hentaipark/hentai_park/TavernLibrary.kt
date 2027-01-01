@@ -494,10 +494,10 @@ private fun TavernCardEditor(store: ProgressStore, prefs: ReaderPreferences, uid
         TavernBar(prefs, editorTitle, ::back, !saving) {
             if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f ||
                 androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360) {
-                FilledIconButton(enabled = !saving && fields.optString("name").isNotBlank(), onClick = { save(false) }) {
+                FilledIconButton(shape = MaterialTheme.shapes.small, enabled = !saving && fields.optString("name").isNotBlank(), onClick = { save(false) }) {
                     Icon(androidx.compose.ui.res.painterResource(R.drawable.check_action), prefs.tr("保存"))
                 }
-            } else Button(enabled = !saving && fields.optString("name").isNotBlank(), onClick = { save(false) }) { Text(prefs.tr("保存")) }
+            } else ParkButton(enabled = !saving && fields.optString("name").isNotBlank(), onClick = { save(false) }) { Text(prefs.tr("保存")) }
             if (uid!=null && beforeRestore==null) Box {
                 IconButton(enabled=!saving,onClick={tools=true}) {Icon(androidx.compose.ui.res.painterResource(R.drawable.more_action),prefs.tr("更多"))}
                 DropdownMenu(expanded=tools,onDismissRequest={tools=false}) {

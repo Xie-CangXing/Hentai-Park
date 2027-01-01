@@ -203,6 +203,7 @@ internal fun VoicePlayer(
     }
     val track = tracks[index.coerceIn(tracks.indices)]
     var wanted by rememberSaveable(source, work) { mutableStateOf(true) }
+    var autoplay by rememberSaveable(source, work) { mutableStateOf(true) }
     var joined by rememberSaveable(source, work) { mutableStateOf(false) }
     var speed by rememberSaveable(source, work) { mutableFloatStateOf(1f) }
     var translation by rememberSaveable(source, work) { mutableStateOf(PageTranslation.Default) }
@@ -459,7 +460,7 @@ internal fun VoicePlayer(
                         ready = true
                     }
                     if (state == Player.STATE_ENDED && currentWanted && !currentAppLocked) {
-                        if (index + 1 < tracks.size) currentSelect(index + 1, 0L)
+                        if (autoplay && index + 1 < tracks.size) currentSelect(index + 1, 0L)
                         else wanted = false
                     }
                 }
@@ -1167,6 +1168,10 @@ internal fun VoicePlayer(
 
             Spacer(Modifier.height(ParkGap.s))
 
+            if (tracks.size > 1) {
+                FilterChip(selected = autoplay, onClick = { autoplay = !autoplay },
+                    label = { Text(prefs.tr("自动连播")) })
+            }
             // Subtitle Panel (occupies all remaining height)
             VoiceSubtitlesPanel(
                 source = source,

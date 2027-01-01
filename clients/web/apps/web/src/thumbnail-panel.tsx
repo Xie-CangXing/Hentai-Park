@@ -19,7 +19,7 @@ export function PreviewGrid({ title, className, loading, children }: {
       {!loading && <select
         aria-label={t('每行预览数')}
         value={columns}
-        disabled={!prefs.ready || prefs.busy}
+        disabled={!prefs.ready}
         onChange={event => void prefs.save({ previewColumns: Number(event.target.value) })}
       >
         <option value={0}>{t('自动')}</option>

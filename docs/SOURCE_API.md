@@ -196,6 +196,8 @@ return { browser: {
 
 支持匿名访问、但推荐需要登录的源声明 `anonymousDefaultFeed: 'ranking'`，值必须指向 `feeds` 中真实可匿名访问的入口，优先排行榜。主页和站点页在未登录时使用该入口；已登录时使用 `defaultFeed`，用户显式选择的标签保持原选择。不要把空列表或网络失败一概当作匿名状态。
 
+首次加载 `feed(key, req)` 时，支持分批显示的宿主可提供 `req.onFirstBatch`。插件可调用一次 `req.onFirstBatch?.(items)`，提前显示通过筛选、顺序与最终列表开头一致的作品。仍须返回包含这些作品的完整页面。只有最终结果决定分页和缓存，后续批次失败时照常抛出错误。
+
 ### 选项定义
 
 站点设置中的 `siteUserAgent`、`siteRequestHeaders` 和 `siteCookieImport` 由客户端保留。插件无需声明这些字段，也不能通过 `this.config` 读取它们。
@@ -522,6 +524,8 @@ return {
 
 ### 小说：`textChapter`
 
+Web、macOS、Linux 和 Windows 混合站点可在同一插件中保留原有类型，通过作品的 `mediaKind: 'novel'` 和 `textChapter` 提供小说。不同媒体的作品 ID 必须互不冲突。`characterCount` 是可选的非负整数字符数。作品可用 `interactionAvailable: false` 和 `relatedAvailable: false` 分别关闭原站互动和远程推荐，保留静态关联分组。栏目或搜索筛选值可用 `albumAvailable: false` 关闭相册。省略这些开关时沿用站点能力。 Pixiv 仅在宿主声明 `Park.__native.mixedNovel === true` 时开放小说栏目、搜索筛选、链接和正文。
+
 小说插件声明 `type: 'novel', category: 'novel'`，实现 `textChapter` 后运行时导出 `capabilities.textChapter: true`。列表和详情填写 `mediaKind: 'novel'` 和 `language: 'zh'` 或 `'en'`。没有真实封面时返回 `cover: ''`，应用显示文字封面，不请求虚构图片。
 
 ```js
@@ -825,6 +829,10 @@ comments(workId, {page = 1, cursor = null, parentId = null, sort = 'default', co
 resolveContentLink(url) // null | {type: 'work', id} | {type: 'search', url} | {type: 'external', url}
 searchLink(url, request) // WorkPage
 ```
+
+仅当宿主（Web、macOS、Linux、Windows）提供 `Park.__native.authorSearch === true` 时，Pixiv 才注册 `searchAuthors` 和 `searchLink` 并扩展作者链接。用 `{keyword, page}` 查询候选，或用 `{url}` 读取单个作者及分类。作者独立于作品，按站内 ID 区分，头像使用会话授权。
+
+`searchAuthors({keyword, page} | {url}) → {items: [{id, name, url, avatar?}], hasNext, total?, tabs?: [{label, url}], selected?}`
 
 - `WorkItem`、`WorkDetail` 和 `SubscriptionPost` 的顶层字段 `commentsAvailable?: boolean` 表示该作品是否开放评论。严格布尔值 `false` 隐藏评论入口；`true` 仍要求源支持 `capabilities.comments`；缺省或非布尔值表示未知，按源能力显示。评论数为 0 不代表关闭评论。读取时若发现原帖已关闭评论，抛出 `UNSUPPORTED`，不能用空列表掩盖。
 - `workId` 使用该源的作品身份；`context` 携带原页面、分集或榜单上下文。分集评论必须按作品与分集隔离，不能把其他集的评论拼入当前列表。

@@ -153,7 +153,7 @@ internal fun DownloadTaskAction(store: ProgressStore, row: LibraryWork, state: I
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var saving by remember(row) { mutableStateOf(false) }
-    FilledTonalIconButton(enabled=!saving,onClick={
+    FilledTonalIconButton(shape = MaterialTheme.shapes.small, enabled=!saving,onClick={
             saving=true
             scope.launch {
                 try {

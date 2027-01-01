@@ -10,6 +10,15 @@ extension ProgressSession {
         await Self.favoritesChanged([work.libraryID])
     }
 
+    /// 历史菜单复用书目快照，避免为判断原站互动额外请求详情。
+    public func storedInteractionAvailable(_ work: LibraryWork) async throws -> Bool {
+        try await run { store, _ in
+            guard let raw = try store.storedWork(source: work.source, work: work.workId) else { return false }
+            let item = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+            return item?["interactionAvailable"] as? Bool != false
+        }
+    }
+
     public func storedAuthors(_ work: LibraryWork) async throws -> [String] {
         try await run { store, _ in
             guard let raw = try store.storedWork(source: work.source, work: work.workId) else { return [] }
@@ -110,6 +119,7 @@ extension ProgressSession {
                 "mediaKind": item.mediaKind ?? siteMedia,
                 "contentDomain": domain,
             ]
+            if let allowed = item.interactionAvailable { summary["interactionAvailable"] = allowed }
             if let cover = item.cover, !cover.isEmpty { summary["cover"] = cover }
             if let aspect = item.coverAspect { summary["coverAspect"] = aspect }
             if let blurred = item.coverBlurred { summary["coverBlurred"] = blurred }

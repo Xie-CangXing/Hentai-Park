@@ -12,6 +12,16 @@ import ParkCore
   let tr: (String) -> String
   let select: (Int) -> Void
 
+  private var playBadge: some View {
+    Image(systemName: "play.fill")
+      .font(.title2.weight(.semibold))
+      .foregroundStyle(.primary)
+      .frame(width: 56, height: 56)
+      .parkFloatingGlass(in: Circle(), fallback: .ultraThinMaterial)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+  }
+
   var body: some View {
     ForEach(blocks.indices, id: \.self) { index in
       switch blocks[index] {
@@ -25,29 +35,14 @@ import ParkCore
             title: title, maximum: 1200, tr: tr, open: { select(index) })
           .accessibilityLabel(Text(tr("播放")))
           .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-          .overlay {
-            Image(systemName: "play.fill")
-              .font(.title2.weight(.semibold))
-              .foregroundColor(.white)
-              .frame(width: 56, height: 56)
-              .background(Circle().fill(.ultraThinMaterial))
-              .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
-              .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
-              .allowsHitTesting(false)
-              .accessibilityHidden(true)
-          }
+          .overlay { playBadge }
         } else {
           Button { select(index) } label: {
             ZStack {
               RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.black.opacity(0.25))
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
-              Image(systemName: "play.fill")
-                .font(.title2.weight(.semibold))
-                .foregroundColor(.white)
-                .frame(width: 56, height: 56)
-                .background(Circle().fill(.ultraThinMaterial))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+              playBadge
             }
           }
           .buttonStyle(.plain)
@@ -108,6 +103,7 @@ import ParkCore
           }
         }
       }
+      .parkGlassGroup(spacing: 10)
       .padding(.horizontal, 16)
       .padding(.vertical, 8)
       #if os(iOS)
@@ -241,7 +237,7 @@ struct ParkImageViewer: View {
       }
       .buttonStyle(.plain)
       .padding(.horizontal, 6)
-      .background(.regularMaterial, in: Capsule())
+      .parkFloatingGlass(in: Capsule())
       .padding(.bottom, 4)
     }
   }

@@ -278,7 +278,12 @@ export function SearchBox({
           )}
 
           {!value.trim() && historyItems.length > 0 ? (
-            <section>
+            <section onMouseDown={event => {
+              // WebKit can blur the input and close the dropdown before the history button receives its click.
+              if (event.button === 0 && event.target instanceof Element && event.target.closest('button')) {
+                event.preventDefault();
+              }
+            }}>
               <div className="section-header" style={{ marginBottom: 8 }}>
                 <small className="muted">{t('最近搜索')}</small>
                 <button
@@ -291,7 +296,7 @@ export function SearchBox({
               </div>
               <div className="tag-row" style={{ margin: 0 }}>
                 {historyItems.map((term) => (
-                  <span key={term}>
+                  <span key={term} className="removable-chip">
                     <button type="button" className="chip" onClick={() => commitSearch(term)}>{term}</button>
                     <button type="button" className="chip" aria-label={t('删除')+' '+term} onClick={() => void editHistory('remove', term)}>×</button>
                   </span>

@@ -187,10 +187,15 @@ input, textarea { caret-color: var(--control-accent); }
 .comic-pages + .reader-controls { margin-block-start: 16px; }
 .comic-reader > .comic-pages + .reader-controls { margin-block: 24px 8px; }
 .comic-pages.scroll-pages { gap: 0; }
+.comic-pages.scroll-pages .authorized-image { width: 100%; aspect-ratio: 0.72; }
+.comic-pages.scroll-pages .authorized-image:has(img:not([hidden]), canvas:not([hidden])):not(:has(.reader-image-loading)) { aspect-ratio: auto; }
+.comic-pages .authorized-image:has(.reader-image-loading) { position: relative; min-height: 120px; }
+.comic-pages .reader-image-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #b5afa4; background: #1e1d1a; pointer-events: none; }
+.comic-pages figure[data-half] .authorized-image:has(.reader-image-loading, .image-error) { width: 100% !important; transform: none !important; }
 .comic-pages.scroll-pages :is(img, canvas) { max-height: none; border-radius: 0; }
 .comic-pages.scroll-pages figcaption { display: none; }
 .comic-pages.single-page > figure { width: 100%; min-width: 0; }
-.image-reader-viewport { width: 100%; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.image-reader-viewport { touch-action: pan-x pan-y; width: 100%; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .comic-reader > .image-reader-pagination { margin-block: 24px 8px; }
 .comic-pages:is(.single-page,.double-page) .authorized-image { aspect-ratio: auto !important; min-height: 0; }
 .comic-pages:is(.single-page,.double-page) :is(img,canvas) { max-height: 75dvh; object-fit: contain; }
@@ -607,3 +612,9 @@ details[open] > summary { margin-bottom: 16px; }
     .media-stage:has(> .media-surface:not(.media-surface-audio)) > .action-row { padding-inline:16px; }
   }
 }
+
+.session-gate .session-panel form:has(input[autocomplete=username]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.session-gate input[autocomplete=username] { min-width: 0; width: 100%; }

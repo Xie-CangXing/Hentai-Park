@@ -49,9 +49,34 @@ public sealed class MainWindow : Window
     internal Stack<(long Time, string Key)> SubscriptionPages { get; } = new();
     private string _primarySectionTag = "discover";
     private bool _restoringNavigation;
+    private Action? _pendingNavigation;
+    private bool _processingNavigation;
+
+    // Let WinUI finish the press/release event. A newer request supersedes
+    // a queued selection before it can build a page or mutate the history.
+    private void QueueNavigation(Action navigate)
+    {
+        var queued = _pendingNavigation != null;
+        _pendingNavigation = navigate;
+        if (queued) return;
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            var latest = _pendingNavigation;
+            _pendingNavigation = null;
+            if (!IsGated && OpenWindows.Contains(this) && latest is not null)
+            {
+                _processingNavigation = true;
+                try { latest(); }
+                finally { _processingNavigation = false; }
+            }
+        })) _pendingNavigation = null;
+    }
+
     private readonly Microsoft.UI.System.ThemeSettings _systemTheme;
 
     private readonly List<WorkspaceTab> _tabs = [];
+    // Dragging a work tab ahead of the workspace changes visual order only.
+    private WorkspaceTab PrimaryTab => _tabs.Single(tab => tab.IsPrimary);
     private WorkspaceTab _activeTab = null!;
 
     private Grid _rootGrid = null!;
@@ -104,6 +129,9 @@ public sealed class MainWindow : Window
         }
     }
     private Grid _titleBarDragRegion = null!;
+    private readonly Border _workspaceHistory = new();
+    private Border? _historyHost;
+    private StackPanel _historyButtons = null!;
     private Button _backButton = null!;
     private Button _forwardButton = null!;
     // The shell keeps the global shortcut available on pages with a more specific search.
@@ -125,6 +153,10 @@ public sealed class MainWindow : Window
     private AutoSuggestBox _globalSearchBox = null!;
     private Button _incognitoPill = null!;
     private NavigationView _navView = null!;
+    private NavigationViewItem _discoverItem = null!;
+    private NavigationViewItem _domainsItem = null!;
+    private NavigationViewItem? _libraryItem;
+    private CancellationTokenSource? _badgeRefresh;
     private TabView _tabView = null!;
     private bool _syncingTabView;
     private Grid _tabsContentHost = null!;
@@ -133,7 +165,14 @@ public sealed class MainWindow : Window
     {
         foreach (var window in OpenWindows) window.ClearToasts();
         try { await AppHost.Instance.Backups.RestoreAsync(file, password); }
-        finally { foreach (var window in OpenWindows) window.ClearToasts(); }
+        finally
+        {
+            foreach (var window in OpenWindows)
+            {
+                window.ClearToasts();
+                window.RefreshFavoriteBadge();
+            }
+        }
     }
 
     private Border _toastHost = null!;
@@ -222,6 +261,7 @@ public sealed class MainWindow : Window
     // 原生 WebView2 是独立 HWND，应用锁和窗口关闭必须同步隐藏它。
     internal event Action? StopVerification;
     internal event Action? ActiveTabChanged;
+    internal event Action? GateChanged;
     internal bool HasVerification => StopVerification != null;
     internal static MainWindow? OwnerOf(FrameworkElement element) =>
         OpenWindows.FirstOrDefault(window => window.Content.XamlRoot == element.XamlRoot);
@@ -302,6 +342,12 @@ public sealed class MainWindow : Window
         BuildShellLayout();
         ApplySecurityAndTheme();
         OpenWindows.Add(this);
+        _rootGrid.Loaded += (_, _) =>
+        {
+            RefreshFavoriteBadge();
+            LibraryAndSettingsViews.CheckAtStartup(this, _rootGrid);
+        };
+        if (_libraryItem != null) AppHost.Instance.Library.CollectionChanged += LibraryChanged;
         Park.Engine.Runtime.BrowserProgress.Changed += OnBrowserProgress;
 
         AppSettings.Instance.Changed += OnSettingsChanged;
@@ -325,6 +371,8 @@ public sealed class MainWindow : Window
             ClearShareRequest();
             Park.Engine.Runtime.BrowserProgress.Changed -= OnBrowserProgress;
             OpenWindows.Remove(this);
+            AppHost.Instance.Library.CollectionChanged -= LibraryChanged;
+            _badgeRefresh?.Cancel();
             VoiceBar.Stop();
             AppSettings.Instance.Changed -= OnSettingsChanged;
             L.LocaleChanged -= RefreshShellLocale;
@@ -519,7 +567,6 @@ public sealed class MainWindow : Window
         // 1. Custom 46epx Immersive TitleBar
         var titleBar = BuildTitleBar(c);
         Grid.SetRow(titleBar, 0);
-        _rootGrid.Children.Add(titleBar);
 
         // 2. Adaptive Workspace Body
         if (_standaloneWork is not null)
@@ -539,7 +586,7 @@ public sealed class MainWindow : Window
             _tabs.Add(primaryTab);
             _activeTab = primaryTab;
 
-            _workspace.Children.Add(_primaryStageHost);
+            _workspace.Children.Add(BuildWorkspace(_primaryStageHost));
         }
         else
         {
@@ -554,7 +601,10 @@ public sealed class MainWindow : Window
         Grid.SetRow(VoiceBar, 1);
         content.Children.Add(VoiceBar);
         Grid.SetRow(content, 1);
+        // WinUI chooses the first focusable descendant on activation. Start in
+        // the workspace, not the title bar's editable AutoSuggestBox.
         _rootGrid.Children.Add(content);
+        _rootGrid.Children.Add(titleBar);
 
         // Non-blocking Toast / InfoBar host (above workspace, below lock/onboarding overlays)
         _toastHost = new Border
@@ -884,49 +934,13 @@ public sealed class MainWindow : Window
         var bar = new Grid
         {
             Height = 46,
-            Padding = new Thickness(8, 0, 142, 0),
+            Padding = new Thickness(16, 0, 142, 0),
             ColumnSpacing = 8,
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
         };
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // nav buttons
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // brand
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // fluid search/tools
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // incognito pill
-
-        var navBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        _backButton = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE72B", FontSize = 14 },
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
-            BorderThickness = new Thickness(0),
-            Width = 32,
-            Height = 32,
-            CornerRadius = new CornerRadius(6),
-            IsEnabled = false,
-            Opacity = 0.4,
-        };
-        ToolTipService.SetToolTip(_backButton, L.Tr("返回"));
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_backButton, L.Tr("返回"));
-        _backButton.Click += (_, _) => NavigateBack();
-        navBtns.Children.Add(_backButton);
-
-        _forwardButton = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE72A", FontSize = 14 },
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
-            BorderThickness = new Thickness(0),
-            Width = 32,
-            Height = 32,
-            CornerRadius = new CornerRadius(6),
-            IsEnabled = false,
-            Opacity = 0.4,
-            Visibility = Visibility.Collapsed,
-        };
-        _forwardButton.Click += (_, _) => NavigateForward();
-        navBtns.Children.Add(_forwardButton);
-
-        Grid.SetColumn(navBtns, 0);
-        bar.Children.Add(navBtns);
 
         var brandRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         brandRow.Children.Add(new Border
@@ -956,7 +970,7 @@ public sealed class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
         brandRow.Children.Add(brandTitle);
-        Grid.SetColumn(brandRow, 1);
+        Grid.SetColumn(brandRow, 0);
         bar.Children.Add(brandRow);
 
         _titleBarDragRegion = bar;
@@ -1019,7 +1033,7 @@ public sealed class MainWindow : Window
         };
         searchContainer.Children.Add(_globalSearchAction);
         searchContainer.Children.Add(_globalSearchBox);
-        Grid.SetColumn(searchContainer, 2);
+        Grid.SetColumn(searchContainer, 1);
         bar.Children.Add(searchContainer);
 
         // Incognito status capsule in titlebar (focusable native Button!)
@@ -1058,7 +1072,7 @@ public sealed class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_incognitoPill, L.Tr("无痕浏览"));
         ToolTipService.SetToolTip(_incognitoPill, L.Tr("无痕浏览"));
         _incognitoPill.Click += (_, _) => AppSettings.Instance.Incognito = false;
-        Grid.SetColumn(_incognitoPill, 3);
+        Grid.SetColumn(_incognitoPill, 2);
         bar.Children.Add(_incognitoPill);
 
         // The whole row is caption space except for the interactive controls.
@@ -1068,7 +1082,7 @@ public sealed class MainWindow : Window
             brandTitle.Visibility = bar.ActualWidth < 680 ? Visibility.Collapsed : Visibility.Visible;
             var scale = bar.XamlRoot.RasterizationScale;
             var regions = new List<Windows.Graphics.RectInt32>();
-            foreach (FrameworkElement control in new FrameworkElement[] { _backButton, _forwardButton, _globalSearchAction, _globalSearchBox, _incognitoPill })
+            foreach (FrameworkElement control in new FrameworkElement[] { _globalSearchAction, _globalSearchBox, _incognitoPill })
             {
                 if (control.Visibility != Visibility.Visible || control.ActualWidth <= 0) continue;
                 var origin = control.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point());
@@ -1100,6 +1114,43 @@ public sealed class MainWindow : Window
         return bar;
     }
 
+    private Grid BuildWorkspace(FrameworkElement content, TabView? tabs = null)
+    {
+        // Keep the history controls in the scaled workspace, beside the tab strip.
+        var workspace = new Grid();
+        workspace.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        workspace.RowDefinitions.Add(new());
+        workspace.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        workspace.ColumnDefinitions.Add(new());
+
+        _backButton = ParkKit.CompactIconButton("\uE72B", L.Tr("返回"), () => QueueNavigation(NavigateBack));
+        _forwardButton = ParkKit.CompactIconButton("\uE72A", L.Tr("前进"), () => QueueNavigation(NavigateForward));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAcceleratorKey(_backButton, "Alt+Left");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAcceleratorKey(_forwardButton, "Alt+Right");
+        foreach (var button in new[] { _backButton, _forwardButton })
+        {
+            button.Resources["ButtonBackgroundDisabled"] = button.Background;
+            ((FontIcon)button.Content).MirroredWhenRightToLeft = true;
+        }
+        _historyButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 4,
+            Children = { _backButton, _forwardButton },
+        };
+        workspace.Children.Add(_workspaceHistory);
+        if (tabs is not null)
+        {
+            Grid.SetColumn(tabs, 1);
+            workspace.Children.Add(tabs);
+        }
+        Grid.SetRow(content, 1);
+        Grid.SetColumnSpan(content, 2);
+        workspace.Children.Add(content);
+        return workspace;
+    }
+
     private NavigationView BuildNavigationView(ParkBrushScheme c)
     {
         var nav = new NavigationView
@@ -1118,26 +1169,23 @@ public sealed class MainWindow : Window
         void OpenSection(NavigationViewItem? item, bool reenter)
         {
             if (_restoringNavigation || item?.Tag is not string tag) return;
-            var primary = _tabs[0];
-            if (tag == _primarySectionTag && (!reenter || (primary.BackStack.Count == 0 && _activeTab == primary))) return;
-            if (tag.StartsWith("domain:", StringComparison.Ordinal))
+            var primary = PrimaryTab;
+            if (tag == _primarySectionTag && (!reenter || (primary.BackStack.Count == 0 && _activeTab == primary)))
             {
-                SelectPrimarySection("discover", tag[7..]);
+                if (reenter) _pendingNavigation = null;
+                return;
             }
-            else
+            QueueNavigation(() =>
             {
-                SelectPrimarySection(tag, null);
-            }
+                if (tag.StartsWith("domain:", StringComparison.Ordinal)) SelectPrimarySection("discover", tag[7..]);
+                else SelectPrimarySection(tag, null);
+            });
         }
         nav.SelectionChanged += (_, args) => OpenSection(args.SelectedItemContainer as NavigationViewItem, false);
         nav.ItemInvoked += (_, args) => OpenSection(args.InvokedItemContainer as NavigationViewItem, true);
 
         // Multi-tab workspace: native WinUI TabView strip (auto-hides when only 1 tab is open),
         // keeping each tab's StageHost permanently mounted for zero spurious Unloaded events.
-        var workspaceRoot = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-        workspaceRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        workspaceRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
         _tabView = new TabView
         {
             IsAddTabButtonVisible = false,
@@ -1171,8 +1219,6 @@ public sealed class MainWindow : Window
                 _tabs.AddRange(reordered);
             }
         };
-        Grid.SetRow(_tabView, 0);
-        workspaceRoot.Children.Add(_tabView);
 
         _tabsContentHost = new Grid
         {
@@ -1181,8 +1227,6 @@ public sealed class MainWindow : Window
             BorderThickness = new Thickness(1, 1, 0, 0),
             CornerRadius = new CornerRadius(8, 0, 0, 0),
         };
-        Grid.SetRow(_tabsContentHost, 1);
-        workspaceRoot.Children.Add(_tabsContentHost);
 
         _primaryStageHost = new Border
         {
@@ -1200,9 +1244,8 @@ public sealed class MainWindow : Window
         _tabs.Add(primaryTab);
         _activeTab = primaryTab;
         _tabsContentHost.Children.Add(_primaryStageHost);
+        nav.Content = BuildWorkspace(_tabsContentHost, _tabView);
         RebuildTabStrip();
-
-        nav.Content = workspaceRoot;
         return nav;
     }
 
@@ -1292,6 +1335,7 @@ public sealed class MainWindow : Window
         try
         {
             _tabView.Visibility = _tabs.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateHistoryButtons();
             _tabView.TabItems.Clear();
             if (_tabs.Count <= 1) return;
 
@@ -1337,13 +1381,14 @@ public sealed class MainWindow : Window
     private void SwitchToTab(WorkspaceTab tab)
     {
         if (ReferenceEquals(_activeTab, tab) || !_tabs.Contains(tab)) return;
+        _pendingNavigation = null;
         StopVerification?.Invoke();
         _activeTab.StageHost.Visibility = Visibility.Collapsed;
         _activeTab = tab;
         _activeTab.StageHost.Visibility = Visibility.Visible;
         ActiveTabChanged?.Invoke();
         RebuildTabStrip();
-        UpdateBackButtonState();
+        UpdateNavigationState();
     }
 
     private void CloseTab(WorkspaceTab tab)
@@ -1353,7 +1398,7 @@ public sealed class MainWindow : Window
         if (index < 0) return;
         if (ReferenceEquals(_activeTab, tab))
         {
-            var next = _tabs[Math.Max(0, index - 1)];
+            var next = _tabs[index == 0 ? 1 : index - 1];
             SwitchToTab(next);
         }
         tab.StageHost.Child = null;
@@ -1362,61 +1407,73 @@ public sealed class MainWindow : Window
         _tabs.Remove(tab);
         _tabsContentHost?.Children.Remove(tab.StageHost);
         RebuildTabStrip();
-        UpdateBackButtonState();
+        UpdateNavigationState();
     }
 
-    private static void PopulateNavigation(NavigationView nav)
-    {
-        var discoverItem = new NavigationViewItem
-        {
-            Content = L.Tr("发现"),
-            Tag = "discover",
-            Icon = new FontIcon { Glyph = "\uE80F" },
-            SelectsOnInvoked = true,
-        };
+    private readonly List<Action> _navigationLabels = [];
 
-        foreach (var domainKey in AppSettings.Instance.DomainOrder)
+    private void PopulateNavigation(NavigationView nav)
+    {
+        NavigationViewItem Item(string? tag, string glyph, Func<string> label, double iconSize = 16)
         {
-            discoverItem.MenuItems.Add(new NavigationViewItem
+            var item = new NavigationViewItem
             {
-                Content = L.DomainDisplayName(domainKey),
-                Tag = $"domain:{domainKey}",
-                Icon = new FontIcon { Glyph = "\uE8B7", FontSize = 13 },
-            });
+                Content = label(),
+                Tag = tag,
+                Icon = new FontIcon { Glyph = glyph, FontSize = iconSize },
+                SelectsOnInvoked = tag != null,
+            };
+            _navigationLabels.Add(() => item.Content = label());
+            return item;
         }
 
-        nav.MenuItems.Add(discoverItem);
-        nav.MenuItems.Add(new NavigationViewItem
-        {
-            Content = L.Tr("收藏"),
-            Tag = "library",
-            Icon = new FontIcon { Glyph = "\uE8F1" },
-        });
-        nav.MenuItems.Add(new NavigationViewItem
-        {
-            Content = L.Tr("下载"),
-            Tag = "downloads",
-            Icon = new FontIcon { Glyph = "\uE896" },
-        });
-        nav.MenuItems.Add(new NavigationViewItem
-        {
-            Content = L.Tr("订阅"),
-            Tag = "subscriptions",
-            Icon = new FontIcon { Glyph = "\uE787" },
-        });
+        _discoverItem = Item("discover", "\uE80F", () => L.Tr("发现"));
+        nav.MenuItems.Add(_discoverItem);
 
-        nav.FooterMenuItems.Add(new NavigationViewItem
+        // A parent with no route only toggles its children, including in compact mode.
+        _domainsItem = Item(null, "\uECA5", () => L.Tr("全部域"));
+        foreach (var key in AppSettings.Instance.DomainOrder)
+            _domainsItem.MenuItems.Add(Item($"domain:{key}", "\uE8B7", () => L.DomainDisplayName(key), 13));
+        nav.MenuItems.Add(_domainsItem);
+
+        _libraryItem = Item("library", "\uE8F1", () => L.Tr("收藏"));
+        nav.MenuItems.Add(_libraryItem);
+        nav.MenuItems.Add(Item("downloads", "\uE896", () => L.Tr("下载")));
+        nav.MenuItems.Add(Item("subscriptions", "\uE787", () => L.Tr("订阅")));
+        nav.FooterMenuItems.Add(Item("sources", "\uE774", () => L.Tr("站点管理")));
+        nav.FooterMenuItems.Add(Item("settings", "\uE713", () => L.Tr("设置")));
+    }
+
+    private void LibraryChanged(LibraryCollection collection)
+    {
+        if (collection is LibraryCollection.Favorites or LibraryCollection.Chapters)
+            DispatcherQueue.TryEnqueue(RefreshFavoriteBadge);
+    }
+
+    private async void RefreshFavoriteBadge()
+    {
+        if (_libraryItem is not { } item || !OpenWindows.Contains(this)) return;
+        _badgeRefresh?.Cancel();
+        void Display(int count)
         {
-            Content = L.Tr("站点管理"),
-            Tag = "sources",
-            Icon = new FontIcon { Glyph = "\uE774" },
-        });
-        nav.FooterMenuItems.Add(new NavigationViewItem
+            item.InfoBadge = count > 0 ? new InfoBadge { Value = count } : null;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, count > 0
+                ? L.Tr("收藏，{value0} 个新章节", new Dictionary<string, object?> { ["value0"] = count })
+                : L.Tr("收藏"));
+        }
+        if (IsGated || !AppSettings.Instance.BadgeUnread) { Display(0); return; }
+        using var request = new CancellationTokenSource();
+        _badgeRefresh = request;
+        try
         {
-            Content = L.Tr("设置"),
-            Tag = "settings",
-            Icon = new FontIcon { Glyph = "\uE713" },
-        });
+            // Merge rapid writes from the same check or reading session. SQLite reads can run synchronously.
+            await Task.Delay(200, request.Token);
+            var count = await Task.Run(() => AppHost.Instance.Library.UnreadFavoriteUpdatesAsync(request.Token), request.Token);
+            if (!request.IsCancellationRequested && !IsGated && AppSettings.Instance.BadgeUnread) Display(count);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception) { if (!request.IsCancellationRequested) Display(0); }
+        finally { if (_badgeRefresh == request) _badgeRefresh = null; }
     }
 
     internal void SearchAcrossSources(string keyword, string? category = null, bool metadataOnly = false, bool remember = false, FrameworkElement? returnView = null)
@@ -1477,6 +1534,13 @@ public sealed class MainWindow : Window
 
     private void NavigateInActiveTab(Func<FrameworkElement> pageBuilder, bool recordHistory, FrameworkElement? returnView, WorkspaceTab? targetTab = null)
     {
+        _pendingNavigation = null;
+        // Defer user initiated page construction until pointer feedback is painted.
+        if (!_processingNavigation && _rootGrid.IsLoaded)
+        {
+            QueueNavigation(() => NavigateInActiveTab(pageBuilder, recordHistory, returnView, targetTab));
+            return;
+        }
         var tab = targetTab ?? _activeTab;
         if (!ReferenceEquals(tab, _activeTab))
             SwitchToTab(tab);
@@ -1497,8 +1561,8 @@ public sealed class MainWindow : Window
         tab.CurrentBuilder = pageBuilder;
         var nextView = pageBuilder();
         tab.StageHost.Child = nextView;
-        if (recordHistory) ParkKit.FadeIn(nextView, 150);
-        UpdateBackButtonState();
+        if (recordHistory) ParkKit.FadeIn(nextView, 70, from: 0.92);
+        UpdateNavigationState();
     }
 
     private static void TrimRetainedViews(WorkspaceTab tab)
@@ -1554,10 +1618,9 @@ public sealed class MainWindow : Window
         NavigateInActiveTab(() => LibraryAndSettingsViews.CreateSubscriptionsView(this, CreateCallbacks(),
             LibraryAndSettingsViews.SubscriptionSection.Targets), recordHistory: true, returnView: CurrentActiveView);
 
-    public void NavigateBackFromView() => NavigateBack();
-
     private void NavigateBack()
     {
+        _pendingNavigation = null;
         var tab = _activeTab;
         if (tab.BackStack.Count == 0) return;
 
@@ -1575,11 +1638,12 @@ public sealed class MainWindow : Window
         var view = prev.RetainedView ?? prev.Build();
         tab.StageHost.Child = view;
         RestoreScrollOffset(view, prev.VerticalOffset);
-        UpdateBackButtonState();
+        UpdateNavigationState();
     }
 
     private void NavigateForward()
     {
+        _pendingNavigation = null;
         var tab = _activeTab;
         if (tab.ForwardStack.Count == 0) return;
 
@@ -1597,23 +1661,51 @@ public sealed class MainWindow : Window
         var view = next.RetainedView ?? next.Build();
         tab.StageHost.Child = view;
         RestoreScrollOffset(view, next.VerticalOffset);
-        UpdateBackButtonState();
+        UpdateNavigationState();
     }
 
-    private void UpdateBackButtonState()
+    private void UpdateNavigationState()
     {
         if (_backButton is null || _activeTab is null) return;
+        // Submitting a global query keeps the same title bar alive. Move focus
+        // off its editor before the new page changes the available commands.
+        if (!IsGated && _globalSearchBox.XamlRoot is { } root)
+        {
+            for (var node = FocusManager.GetFocusedElement(root) as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node != _globalSearchBox) continue;
+                if (_navView?.SelectedItem is NavigationViewItem selected && selected.IsLoaded)
+                    selected.Focus(FocusState.Programmatic);
+                else if (_discoverItem?.IsLoaded == true)
+                    _discoverItem.Focus(FocusState.Programmatic);
+                break;
+            }
+        }
         UpdateGlobalSearch();
+        UpdateHistoryButtons();
+    }
+
+    private void UpdateHistoryButtons()
+    {
         var canBack = _activeTab.BackStack.Count > 0;
         var canForward = _activeTab.ForwardStack.Count > 0;
         _backButton.IsEnabled = canBack;
-        _backButton.Opacity = canBack ? 1.0 : 0.4;
-        if (_forwardButton is not null)
+        _forwardButton.IsEnabled = canForward;
+        _backButton.Opacity = canBack ? 1 : 0.38;
+        _forwardButton.Opacity = canForward ? 1 : 0.38;
+        var host = _tabs.Count == 1 && CurrentActiveView is WorkspacePage page
+            ? page.HistoryHost : _workspaceHistory;
+        if (host != _historyHost)
         {
-            _forwardButton.Visibility = canForward ? Visibility.Visible : Visibility.Collapsed;
-            _forwardButton.IsEnabled = canForward;
-            _forwardButton.Opacity = canForward ? 1.0 : 0.4;
+            // An unloaded page can still own the buttons even when Parent is null.
+            if (_historyHost is not null) _historyHost.Child = null;
+            _historyHost = host;
+            _historyButtons.Margin = host == _workspaceHistory
+                ? new Thickness(12, 4, 8, 4) : new Thickness(0, 2, 12, 0);
+            host.Child = _historyButtons;
         }
+        _historyButtons.Visibility = _tabs.Count > 1 || canBack || canForward
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private Func<FrameworkElement> BuildDiscoverBuilder(string? domainFilter)
@@ -1624,7 +1716,7 @@ public sealed class MainWindow : Window
             NavigateInActiveTab(() => history.Create(CreateCallbacks(), this), recordHistory: true, returnView: CurrentActiveView);
         }
 
-        return () => DiscoverAndSearchViews.CreateDiscoverView(
+        FrameworkElement Create() => DiscoverAndSearchViews.CreateDiscoverView(
             domainFilter,
             CreateCallbacks(),
             onSelectDomain: OpenDiscoverDomain,
@@ -1635,18 +1727,34 @@ public sealed class MainWindow : Window
             onReferenceSearch: (keyword, category) => SearchAcrossSources(keyword, category, metadataOnly: true, returnView: CurrentActiveView),
             onDomainSearch: (keyword, category) => SearchAcrossSources(keyword, category, remember: true, returnView: CurrentActiveView),
             onSearchSource: src => OpenSource(src.Key, returnView: CurrentActiveView, focusSearch: true));
+
+        return () =>
+        {
+            var view = Create();
+            view.Loaded += (_, _) =>
+            {
+                if (_primaryStageHost.Child != view) return;
+                _primarySectionTag = domainFilter is null ? "discover" : "domain:" + domainFilter;
+                var target = domainFilter is null ? _discoverItem : _domainsItem.MenuItems.OfType<NavigationViewItem>()
+                    .FirstOrDefault(item => Equals(item.Tag, _primarySectionTag));
+                if (target == null || ReferenceEquals(_navView.SelectedItem, target)) return;
+                _restoringNavigation = true;
+                try { _navView.SelectedItem = target; }
+                finally { _restoringNavigation = false; }
+            };
+            return view;
+        };
     }
 
     internal void OpenDiscoverDomain(string? domainFilter)
     {
         // Clicking a domain capsule on Discover preserves Back history instead of wiping it.
-        _primarySectionTag = domainFilter is null ? "discover" : "domain:" + domainFilter;
-        NavigateInActiveTab(BuildDiscoverBuilder(domainFilter), recordHistory: true, returnView: CurrentActiveView);
+        QueueNavigation(() => NavigateInActiveTab(BuildDiscoverBuilder(domainFilter), recordHistory: true, returnView: CurrentActiveView));
     }
 
     private void SelectPrimarySection(string section, string? domainFilter)
     {
-        var primary = _tabs[0];
+        var primary = PrimaryTab;
         if (!ReferenceEquals(_activeTab, primary)) SwitchToTab(primary);
         _primarySectionTag = domainFilter is null ? section : "domain:" + domainFilter;
         primary.BackStack.Clear();
@@ -1748,9 +1856,12 @@ public sealed class MainWindow : Window
         foreach (var child in _rootGrid.Children.Take(2))
             child.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
         if (IsGated) ClearToasts();
+        else DispatcherQueue.TryEnqueue(() => LibraryAndSettingsViews.CheckAtStartup(this, _rootGrid));
         if (_browserProgress is not null) _browserProgress.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
         if (_browserNotice is not null) _browserNotice.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
         if (_compactPlayer is not null) _compactPlayer.Visibility = IsGated ? Visibility.Collapsed : Visibility.Visible;
+        RefreshFavoriteBadge();
+        GateChanged?.Invoke();
     }
 
     internal void TogglePlayerOverlay(Border frame)
@@ -1788,6 +1899,69 @@ public sealed class MainWindow : Window
     }
 
     internal bool IsGated => _locked || !AppSettings.Instance.AdultConfirmed || !AppSettings.Instance.Onboarded || _closing;
+
+    private readonly SemaphoreSlim _promptSlot = new(1, 1);
+
+    // WinUI permits one ContentDialog per XamlRoot. Retain the result of a check while
+    // another prompt or a user-initiated dialog owns the window, without fetching again.
+    internal async Task<ContentDialogResult?> ShowPromptAsync(ContentDialog dialog, Func<bool> relevant,
+        CancellationToken token = default)
+    {
+        static bool ContainsDialog(DependencyObject node)
+        {
+            if (node is ContentDialog) return true;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                if (ContainsDialog(VisualTreeHelper.GetChild(node, i))) return true;
+            return false;
+        }
+
+        bool Valid() => !token.IsCancellationRequested && !_closing && OpenWindows.Contains(this) &&
+            _rootGrid.IsLoaded && relevant();
+        await _promptSlot.WaitAsync(token);
+        try
+        {
+            var retries = 0;
+            while (Valid())
+            {
+                var blocker = VisualTreeHelper.GetOpenPopupsForXamlRoot(_rootGrid.XamlRoot)
+                    .FirstOrDefault(p => p.IsOpen && p.Child is { } child && ContainsDialog(child));
+                if (IsGated || !IsActiveWindow || blocker != null)
+                {
+                    var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void Wake() => changed.TrySetResult();
+                    void OnChanged(object? sender, object args) => Wake();
+                    if (blocker != null) blocker.Closed += OnChanged;
+                    Activated += OnChanged;
+                    Closed += OnChanged;
+                    GateChanged += Wake;
+                    ActiveTabChanged += Wake;
+                    try { await changed.Task.WaitAsync(token); }
+                    finally
+                    {
+                        if (blocker != null) blocker.Closed -= OnChanged;
+                        Activated -= OnChanged;
+                        Closed -= OnChanged;
+                        GateChanged -= Wake;
+                        ActiveTabChanged -= Wake;
+                    }
+                    continue;
+                }
+                void HideIfGated() { if (IsGated) dialog.Hide(); }
+                GateChanged += HideIfGated;
+                try
+                {
+                    var result = await dialog.ShowAsync();
+                    return Valid() && !IsGated ? result : null;
+                }
+                // A dialog can still be closing after its popup leaves the visual tree.
+                catch (Exception error) when ((error is System.Runtime.InteropServices.COMException or InvalidOperationException)
+                    && retries++ < 3) { await Task.Delay(150, token); }
+                finally { GateChanged -= HideIfGated; }
+            }
+            return null;
+        }
+        finally { _promptSlot.Release(); }
+    }
 
     private static void StopLockTimer()
     {
@@ -1861,16 +2035,16 @@ public sealed class MainWindow : Window
                 _incognitoPill.Visibility = AppSettings.Instance.Incognito ? Visibility.Visible : Visibility.Collapsed;
 
             if (key == "desktopScale") _workspace.ApplyScale();
+            if (key == "badgeUnread") RefreshFavoriteBadge();
             if (key == "voiceBackgroundPlayback" && !AppSettings.Instance.VoiceBackgroundPlayback)
                 VoiceBar.Stop();
             if (key is "secureScreen" or "appLock")
                 ApplySecurityAndTheme();
             if (key == "appLock" && !AppSettings.Instance.AppLock) SetLocked(false);
             if (key is "adultConfirmed" or "onboarded") RefreshOverlaysVisibility();
-            if (key == "domainOrder" && _navView?.MenuItems.OfType<NavigationViewItem>()
-                .FirstOrDefault(item => Equals(item.Tag, "discover")) is { } discover)
+            if (key == "domainOrder" && _domainsItem is not null)
             {
-                var items = discover.MenuItems;
+                var items = _domainsItem.MenuItems;
                 var order = AppSettings.Instance.DomainOrder;
                 for (var i = 0; i < order.Count; i++)
                 {
@@ -1908,6 +2082,8 @@ public sealed class MainWindow : Window
             _rootGrid.FlowDirection = L.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
             ToolTipService.SetToolTip(_backButton, L.Tr("返回"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_backButton, L.Tr("返回"));
+            ToolTipService.SetToolTip(_forwardButton, L.Tr("前进"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_forwardButton, L.Tr("前进"));
             _globalSearchBox.PlaceholderText = L.Tr("全局搜索、粘贴链接或输入番号 (Ctrl+K)");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_globalSearchBox, L.Tr("全局搜索"));
             ParkKit.SetTonalButtonLabel(_globalSearchAction, L.Tr("全局搜索"));
@@ -1920,23 +2096,10 @@ public sealed class MainWindow : Window
 
             if (_standaloneWork is null)
             {
-                var selected = (_navView.SelectedItem as NavigationViewItem)?.Tag as string;
-                var expanded = ((NavigationViewItem)_navView.MenuItems[0]).IsExpanded;
-                _restoringNavigation = true;
-                try
-                {
-                    _navView.MenuItems.Clear();
-                    _navView.FooterMenuItems.Clear();
-                    PopulateNavigation(_navView);
-                    var discover = (NavigationViewItem)_navView.MenuItems[0];
-                    discover.IsExpanded = expanded;
-                    _navView.SelectedItem = _navView.MenuItems.Concat(_navView.FooterMenuItems)
-                        .Concat(discover.MenuItems).OfType<NavigationViewItem>()
-                        .FirstOrDefault(item => Equals(item.Tag, selected));
-                }
-                finally { _restoringNavigation = false; }
+                // Preserve WinUI's selected container and expanded subtree during a language change.
+                foreach (var refresh in _navigationLabels) refresh();
 
-                _tabs[0].Title = L.Tr("工作区");
+                PrimaryTab.Title = L.Tr("工作区");
                 RebuildTabStrip();
                 foreach (var tab in _tabs.Where(t => !t.IsPrimary))
                 {
@@ -1945,9 +2108,10 @@ public sealed class MainWindow : Window
                 }
             }
 
-            var primary = _tabs[0];
+            var primary = PrimaryTab;
             if (primary.StageHost.Child is ReaderSurface primaryReader) primaryReader.RefreshLabels?.Invoke();
             else if (primary.CurrentBuilder is not null) primary.StageHost.Child = primary.CurrentBuilder();
+            UpdateNavigationState();
             if (_compactPlayer?.Children.OfType<Button>().FirstOrDefault() is { } restore)
                 ParkKit.SetTonalButtonLabel(restore, L.Tr("退出画中画"));
 
@@ -2033,16 +2197,30 @@ public sealed class MainWindow : Window
         _ = RequestExitAsync();
     }
 
+    internal bool CanUpgrade => !IsGated && OpenWindows.Count == 1;
+
+    internal async Task ExitForUpdateAsync(Action launch)
+    {
+        if (!CanUpgrade || _allowClose) return;
+        _launchUpdate = launch;
+        try { await RequestExitAsync(); }
+        finally { _launchUpdate = null; }
+    }
+
+    private Action? _launchUpdate;
+
     private async Task RequestExitAsync()
     {
         if (_closing || _allowClose) return;
         _closing = true;
+        GateChanged?.Invoke();
         StopVerification?.Invoke();
         // Closing may have originated in AppWindow.Closing itself.
         await Task.Yield();
         if (!await TavernSessionView.TryCloseDraftAsync(Content.XamlRoot))
         {
             _closing = false;
+            GateChanged?.Invoke();
             return;
         }
         if (OpenWindows.FirstOrDefault(window => window != this && !window._allowClose) is { } next)
@@ -2075,6 +2253,8 @@ public sealed class MainWindow : Window
         var shutdown = AppHost.Instance.Shutdown;
         if (await shutdown.ExitAsync(DetachViews))
         {
+            try { _launchUpdate?.Invoke(); }
+            catch { NativeWindowHelper.ShowStartupError(L.Tr("无法打开安装程序，请重试或前往官方发布页下载"), L.IsRtl); }
             _allowClose = true;
             Close();
             return;

@@ -634,7 +634,7 @@ export function SearchPage({
     keyword: initialQuery, options: declarations, values: parsedFilters ?? {}, version: [execution, manifest?.version],
   });
   const { current, change: setViewInUrl } = useBrowseView();
-  const view = current === 'list' || current === 'grid' ? current : initialSource ? defaultLayout(manifest) : 'grouped';
+  const override = current === 'list' || current === 'grid' ? current : undefined;
   const parsedSelection = JSON.parse(selection) as { sources?: string[]; mediaKind?: string; category?: string };
   const candidates = searchable(sourceCatalog.data ?? [], initialScope);
   const eligibleMultiSources = candidates.filter(item => !excluded.includes(item.source)
@@ -650,6 +650,7 @@ export function SearchPage({
   const previous = shared.incognito && !initialQuery && !routeFilters ? undefined : searchVisits.get(visitKey(requestScope) ?? '');
   const [nextCursor, setNextCursor] = useState<string | null | undefined>(previous?.nextCursor);
   const [loadedResults, setResults] = useState<ApiWork[]>(previous?.items ?? []);
+  const view = override ?? (initialSource ? defaultLayout(manifest, loadedResults) : 'grouped');
   const resultFilter = useResultFilters(initialSource, manifest?.type === 'voice',
     (manifest?.capabilities as Record<string, unknown> | undefined)?.previewContent === true);
   const dated = loadedResults.filter(work => !(from || to) || withinWorkDates(work, from, to));
@@ -864,7 +865,7 @@ export function SearchPage({
     source = initialSource,
     cursor = '',
     limit = initialLimit,
-    nextView = view,
+    nextView: string = override ?? (initialSource ? '' : 'grouped'),
     filters = filtersForQuery(queryValue),
   ) =>
     '/search?q=' +
@@ -877,8 +878,7 @@ export function SearchPage({
     (cursor ? '&cursor=' + encodeURIComponent(cursor) : '') +
     '&limit=' +
     String(limit) +
-    '&view=' +
-    encodeURIComponent(nextView) +
+    (nextView ? '&view=' + encodeURIComponent(nextView) : '') +
     (filters || (source && dateParams.has('filters')) ? '&filters=' + encodeURIComponent(filters) : '') +
     (queryValue === initialQuery && initialKeywords ? '&keywords=' + encodeURIComponent(initialKeywords) : '') +
     searchSelectionQuery(dateParams);
@@ -896,7 +896,7 @@ export function SearchPage({
     // 混合结果的游标绑定整个站点集合。打开独立结果页，返回时复用原集合及位置。
     if (!inPlace && (!fanOut || !previous?.groups)) {
       if (source === initialSource && !initialCursor) repeatSearch();
-      else navigate(submitUrl(initialQuery, initialScope, source, '', initialLimit, defaultLayout(sourceCatalog.data?.find(item => item.source === source)?.manifest))
+      else navigate(submitUrl(initialQuery, initialScope, source, '', initialLimit, '')
         + (initialFilters || dateParams.has('filters') ? '' : '&filters='));
       return;
     }
@@ -982,7 +982,7 @@ export function SearchPage({
       (params.get('source') ?? '') === initialSource &&
       (params.get('cursor') ?? '') === initialCursor &&
       Number(params.get('limit')) === initialLimit &&
-      params.get('view') === view &&
+      (params.get('view') ?? view) === view &&
       (params.get('filters') ?? '') === initialFilters
     ) {
       repeatSearch();
@@ -1302,7 +1302,7 @@ export function SearchPage({
           ? [...new Set(results.map((work) => work.source))].map((src) => {
               const groupItems = results.filter((work) => work.source === src);
               const batch = groupBatches.current.get(src);
-              const fullSourceHref = submitUrl(initialQuery, initialScope, src, '', batch ? 12 : initialLimit, defaultLayout(sourceCatalog.data?.find(item => item.source === src)?.manifest), initialFilters)
+              const fullSourceHref = submitUrl(initialQuery, initialScope, src, '', batch ? 12 : initialLimit, '', initialFilters)
                 + (initialFilters || dateParams.has('filters') ? '' : '&filters=') + groupKeywords(batch);
               return (
                 <div className="section-block result-group" key={src}>

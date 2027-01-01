@@ -169,14 +169,14 @@ internal fun DetailActions(
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
-            verticalArrangement = Arrangement.spacedBy(ParkGap.xs),
+            verticalArrangement = Arrangement.spacedBy(ParkGap.s),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             // The tools wrap together instead of taking the space needed by the primary label.
             if (primary != null) {
                 val iconSpace = if (primary.icon == null) 0.dp else iconWidth + iconGap
                 val needed = labelWidth(primary.label) + buttonPadding * 2 + iconSpace
-                Button(
+                ParkButton(
                     onClick = primary.onClick,
                     enabled = primary.enabled,
                     modifier = Modifier.weight(1f).widthIn(min = maxOf(150.dp, needed)).heightIn(min = 48.dp),

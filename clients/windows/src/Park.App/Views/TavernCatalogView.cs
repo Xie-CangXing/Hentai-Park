@@ -17,11 +17,11 @@ internal static class TavernCatalogView
     public static FrameworkElement Create(MainWindow window, string? sessionId = null)
     {
         var db=AppHost.Instance.Library.Database;
-        var layout=new Grid{RowSpacing=8,Padding=new Thickness(24)};
+        var layout=new Park.App.Controls.WorkspacePage{RowSpacing=8,Padding=new Thickness(24)};
         layout.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         layout.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
         var top=new StackPanel{Spacing=8};
-        top.Children.Add(ParkKit.SerifHeader(L.Tr("角色卡与世界书"),24));
+        top.Children.Add(layout.WithHistory(ParkKit.SerifHeader(L.Tr("角色卡与世界书"),24)));
         var search=new TextBox{PlaceholderText=L.Tr("搜索")};top.Children.Add(search);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(search,L.Tr("搜索"));
         ToolTipService.SetToolTip(search, L.Tr("搜索") + " (Ctrl+F)");

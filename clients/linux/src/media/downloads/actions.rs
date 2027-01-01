@@ -465,8 +465,8 @@ pub(super) fn export_button(
             job.present();
             let hold = gio::Application::default().map(|a| a.hold());
             let result = gio::spawn_blocking(move || match kind {
-                Export::Game(ids) => save_game(&store, ids, &path, &stopped),
-                Export::Video(key) => store.export_video_episode(key, dir, request).is_ok(),
+                Export::Game(ids) => save_game(&store, ids, &path, &stopped).then_some(()).ok_or("导出失败，请重试"),
+                Export::Video(key) => store.export_video_episode(key, dir, request).map(|_| ()).map_err(|_| "导出失败，请重试"),
                 Export::Comic(site, work, pdf) => store
                     .export_comic(
                         site,
@@ -482,7 +482,8 @@ pub(super) fn export_button(
                         locale,
                         request,
                     )
-                    .is_ok(),
+                    .map(|_| ())
+                    .map_err(crate::media::comic_export_error),
             })
             .await;
             drop(hold);
@@ -491,10 +492,10 @@ pub(super) fn export_button(
                 notice(
                     &window,
                     &app,
-                    if matches!(result, Ok(true)) {
-                        "已导出"
-                    } else {
-                        "导出失败，请重试"
+                    match result {
+                        Ok(Ok(())) => "已导出",
+                        Ok(Err(message)) => message,
+                        Err(_) => "导出失败，请重试",
                     },
                 );
             }

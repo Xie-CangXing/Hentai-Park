@@ -531,15 +531,13 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                             }
                             WorkFavoriteAction(store,prefs,source,id,snapshot,favorite,catalog,{favorite=it},navigate) { enabled,toggle ->
                                 if (favorite) {
-                                    val shape=androidx.compose.foundation.shape.CircleShape
-                                    Box(Modifier.size(48.dp).combinedClickable(enabled=enabled,
-                                        role=androidx.compose.ui.semantics.Role.Button,
-                                        onLongClickLabel=prefs.tr("设置分类"),onLongClick={ editingCategories=true },onClick=toggle),
-                                        contentAlignment=Alignment.Center) {
-                                        Surface(shape=shape,color=MaterialTheme.colorScheme.secondaryContainer) {
-                                            Box(Modifier.size(40.dp),contentAlignment=Alignment.Center) {
-                                                Icon(androidx.compose.ui.res.painterResource(R.drawable.favorites_selected),prefs.tr("取消应用内收藏"))
-                                            }
+                                    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
+                                        Box(Modifier.size(48.dp).combinedClickable(
+                                            enabled = enabled, role = androidx.compose.ui.semantics.Role.Button,
+                                            onLongClickLabel = prefs.tr("设置分类"), onLongClick = { editingCategories = true },
+                                            onClick = toggle,
+                                        ), contentAlignment = Alignment.Center) {
+                                            Icon(painterResource(R.drawable.favorites_selected), prefs.tr("取消应用内收藏"))
                                         }
                                     }
                                 } else DetailIconButton(enabled=enabled,onClick=toggle) {
@@ -554,7 +552,7 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                         }
                         if (showSiteAction && siteFavorite != null) {
                             var original by remember(source,id) { mutableStateOf(false) }
-                            FilledTonalButton(onClick = { original = true }) { Text(siteFavorite) }
+                            ParkSecondaryButton(onClick = { original = true }) { Text(siteFavorite) }
                             if (original) SiteInteractionDialog(source,id,prefs,item.optString("title",id)) { original = false }
                         }
                         val interactionLabel = if (!showSiteAction && capabilities?.optBoolean("interaction") == true)
@@ -752,10 +750,12 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
             HorizontalDivider()
             Column(Modifier.widthIn(max = 1040.dp).fillMaxWidth().padding(horizontal = ParkGap.page)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.xs), itemVerticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = ::clearSelection, enabled = !updating) {
-                        Icon(painterResource(R.drawable.close_action), prefs.tr("取消选择"))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = ::clearSelection, enabled = !updating) {
+                            Icon(painterResource(R.drawable.close_action), prefs.tr("取消选择"))
+                        }
+                        Text(prefs.tr("已选 {count}", mapOf("count" to chosen.size.toString())), style = MaterialTheme.typography.titleSmall)
                     }
-                    Text(prefs.tr("已选 {count}", mapOf("count" to chosen.size.toString())), style = MaterialTheme.typography.titleSmall)
                     ParkTool(prefs.tr(if (all) "取消全选" else "全选"), enabled = !updating) {
                         selection = if (all) arrayListOf() else ArrayList(episodes.map { it.id })
                     }

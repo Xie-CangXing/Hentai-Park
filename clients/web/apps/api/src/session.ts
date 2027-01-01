@@ -23,6 +23,8 @@ export interface SecuritySettingsSnapshot {
 export interface SessionOptions {
   sessionMode?: 'local' | 'server';
   authToken?: string;
+  account?: { username: string; passwordHash: string };
+  saveAccount?: (account: { username: string; passwordHash: string }) => void;
   allowedOrigin?: string;
   securitySettings?: () => SecuritySettingsSnapshot;
   saveAppLockPinHash?: (hash: string | null) => void;
@@ -179,7 +181,8 @@ export function installSessions(
   const configured = options.allowedOrigin ?? process.env.WEB_ALLOWED_ORIGIN;
   const origins = mode === 'server' ? serverOrigins(configured) : [];
   const requestOrigins = new WeakMap<FastifyRequest, URL>();
-  if (mode === 'server') validateCredential(credential);
+  let account = mode === 'server' ? options.account : undefined;
+  if (mode === 'server' && !account) validateCredential(credential);
 
   const canLock = (security?: SecuritySettingsSnapshot) =>
     Boolean(
@@ -222,6 +225,7 @@ export function installSessions(
     if (security?.appLockPinHash && verifyAppLockPin(supplied, security.appLockPinHash)) {
       return true;
     }
+    if (account) return verifyAppLockPin(supplied, account.passwordHash);
     return Boolean(
       credential &&
       Buffer.byteLength(supplied) === Buffer.byteLength(credential) &&
@@ -304,7 +308,9 @@ export function installSessions(
       authenticated: Boolean(current),
       locked: Boolean(current?.locked),
       hasPin: Boolean(security?.appLockPinHash),
-      hasInstanceCredential: Boolean(credential),
+      hasInstanceCredential: Boolean(credential || account),
+      hasAccount: Boolean(account),
+      username: current && !current.locked ? account?.username : undefined,
       csrfToken: current?.csrf,
     };
   };
@@ -332,12 +338,12 @@ export function installSessions(
   app.get('/api/v1/session', async (request) => ({ ...describe(attached.get(request)), requestId: request.id }));
 
   app.post('/api/v1/session/login', async (request, reply) => {
-    const body = request.body as { token?: unknown } | undefined;
+    const body = request.body as { username?: unknown; token?: unknown } | undefined;
     const security = options.securitySettings?.();
     if (mode === 'server' || canLock(security)) {
       const supplied = typeof body?.token === 'string' ? body.token : '';
       // A PIN unlocks an existing session, never a new server login.
-      if (!verifyCredential(supplied, mode === 'local' ? security : undefined)) throw failure(401, 'AUTH');
+      if (!verifyCredential(supplied, mode === 'local' ? security : undefined) || (account && body?.username !== account.username)) throw failure(401, 'AUTH');
     }
     const previous = attached.get(request);
     if (previous && previous.locked) {
@@ -396,6 +402,36 @@ export function installSessions(
     return { configured: true, requestId: request.id };
   });
 
+  // 管理操作仅接受实例密码，独立 PIN 只用于解锁。
+  function authorizeChange(request: FastifyRequest, password: unknown) {
+    const current = attached.get(request);
+    if (!current || current.locked || !sessions.has(current.id)) throw failure(401, 'AUTH');
+    if (mode === 'server' && (typeof password !== 'string' || !verifyCredential(password))) {
+      throw failure(403, 'INVALID_PASSWORD');
+    }
+    if (mode === 'local' && request.headers.origin !== (configured ?? `${request.protocol}://${request.headers.host}`)) {
+      throw failure(403, 'ORIGIN_FORBIDDEN');
+    }
+  }
+
+  if (mode === 'server' && options.saveAccount) {
+    app.post('/api/v1/session/account', async (request, reply) => {
+      const body = request.body as { currentPassword?: unknown; username?: unknown; password?: unknown } | undefined;
+      authorizeChange(request, body?.currentPassword);
+      const username = typeof body?.username === 'string' ? body.username.trim() : '';
+      const password = body?.password;
+      if (!username || username.length > 64 || /[\x00-\x1f\x7f]/.test(username) ||
+          typeof password !== 'string' || password.trim().length < 12 || password.length > 256 ||
+          /[\r\n]/.test(password)) throw failure(400, 'BAD_REQUEST');
+      const next = { username, passwordHash: hashAppLockPin(password) };
+      options.saveAccount!(next);
+      account = next;
+      for (const id of sessions.keys()) drop(id);
+      setCookies(reply);
+      return { updated: true };
+    });
+  }
+
   app.post('/api/v1/session/logout', async (request, reply) => {
     const current = attached.get(request);
     if (current) drop(current.id);
@@ -404,6 +440,7 @@ export function installSessions(
   });
 
   return {
+    authorizeChange,
     id: (request: FastifyRequest) => attached.get(request)?.id ?? '',
     valid: (request: FastifyRequest) => {
       const value = attached.get(request);

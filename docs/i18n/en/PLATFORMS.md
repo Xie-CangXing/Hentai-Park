@@ -60,3 +60,9 @@ The GTK preview supports browsing, reading and downloads. It uses GStreamer for 
 ## Web
 
 You can [host it yourself](../../../clients/web/DEPLOYMENT.md) for one user. Remote access requires an instance credential. Use HTTPS or connect over HTTP on a trusted private network. Clients do not sync automatically. Web supports JSON and `.parkbak`. The shared .parkbak sections carry collections, history, progress, notes, subscription targets, Tavern resources and conversations, shared settings and optional site sessions. Check the restore report for platform-specific items. Check collections and progress after import; save downloaded media separately.
+
+<a id="updates"></a>
+
+## App and plugin updates
+
+Check for app updates in Settings → About and review plugin updates in site management. Startup checks are optional. Android and Linux hand verified packages to the system. Windows opens the installer or updates and restarts a writable portable copy, preserving `data`. On iPhone and iPad, share or export the IPA and sign it again. For `/Applications/HentaiPark.app`, macOS can open an unsigned PKG. Use the ZIP elsewhere or if the system blocks installation. Web can request an upgrade when the [host task](../../../clients/web/DEPLOYMENT.md#从-web-请求-docker-升级) is configured. Otherwise the administrator updates the instance.

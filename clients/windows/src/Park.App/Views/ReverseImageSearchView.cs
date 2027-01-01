@@ -31,7 +31,7 @@ using WinRT.Interop;
 
 namespace Park.App.Views;
 
-internal sealed class ReverseImageSearchView : UserControl
+internal sealed class ReverseImageSearchView : WorkspacePage
 {
     private readonly MainWindow _host;
     private readonly Image _preview = new() { Height = 220, Stretch = Stretch.Uniform };
@@ -54,9 +54,8 @@ internal sealed class ReverseImageSearchView : UserControl
     public ReverseImageSearchView(MainWindow host)
     {
         _host = host;
-        var body = new StackPanel { MaxWidth = 840, Spacing = 14, Padding = new Thickness(24, 18, 24, 36) };
+        var body = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 0, 36) };
         var colors = ParkTheme.Current;
-        body.Children.Add(ParkKit.SerifHeader(L.Tr("寻找图片出处"), 26));
         body.Children.Add(Label(L.Tr("从截图或插画查找出处，再用作品名或番号搜索资源")));
         bool managing = false;
         void Manage()
@@ -95,17 +94,16 @@ internal sealed class ReverseImageSearchView : UserControl
         KeyboardAccelerators.Add(paste);
         body.Children.Add(input);
         var tools = new FlowWrapPanel();
-        tools.Children.Add(ParkKit.CompactIconButton("\uE77F", L.Tr("粘贴图片"), onClick: async () =>
+        var pasteImage = ParkKit.CompactIconButton("\uE77F", L.Tr("粘贴图片"), onClick: async () =>
         {
             try { await AcceptDataAsync(Clipboard.GetContent()); }
             catch { _status.Text = L.Tr("剪贴板没有可粘贴的图片"); }
-        }));
+        });
         _crop = ParkKit.CompactIconButton("\uE7A8", L.Tr("裁剪图片"), onClick: async () => await CropAsync());
-        tools.Children.Add(_crop);
         _remove = ParkKit.CompactIconButton("\uE74D", L.Tr("移除图片"), onClick: ClearImage);
-        tools.Children.Add(_remove);
+        var manage = ParkKit.CompactIconButton("\uE713", L.Tr("站点管理"), onClick: Manage);
+        tools.Children.Add(ParkKit.ToolGroup(6, pasteImage, _crop, _remove, manage));
         tools.Children.Add(_titles.Controls);
-        tools.Children.Add(ParkKit.CompactIconButton("\uE713", L.Tr("站点管理"), onClick: Manage));
         body.Children.Add(tools);
         var groups = new StackPanel { Spacing = 12 };
         body.Children.Add(groups);
@@ -153,8 +151,15 @@ internal sealed class ReverseImageSearchView : UserControl
                 foreach (var source in members)
                 {
                     var manifest = source.Manifest;
-                    var choice = new ToggleButton { IsChecked = selected.Contains(source.Key), Content = manifest.Name, MinHeight = 34, CornerRadius = new CornerRadius(10),
+                    var choice = new ToggleButton { IsChecked = selected.Contains(source.Key), Content = new TextBlock
+                        {
+                            Text = manifest.Name, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
+                            TextLineBounds = TextLineBounds.Tight,
+                        },
+                        HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+                        MinHeight = 34, CornerRadius = new CornerRadius(17),
                         Padding = new Thickness(12, 6, 12, 6), BorderThickness = new Thickness(0) };
+                    AutomationProperties.SetName(choice, manifest.Name);
                     var note = L.TranslatePlugin(manifest.I18n, manifest.Description);
                     if (manifest.VpnHint) note = (note + "\n" + L.Tr("在中国大陆访问可能需要 VPN 或代理")).Trim();
                     if (note.Length > 0)
@@ -186,7 +191,7 @@ internal sealed class ReverseImageSearchView : UserControl
         body.Children.Add(_cancel);
         body.Children.Add(_status);
         body.Children.Add(_results);
-        Content = new ScrollViewer { Content = body };
+        SetScrollingBody(ParkKit.SerifHeader(L.Tr("寻找图片出处"), 26), null, new ScrollViewer { Content = body }, maxWidth: 792);
         void SourcesChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RefreshServices(); });
         Loaded += (_, _) =>
         {

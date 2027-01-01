@@ -1096,6 +1096,11 @@ struct ParkCoverSelection: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, ParkGap.m)
+        .task(id: "\(hasNext)-\(loading)-\(paused)-\(totalLoaded)") {
+            // Keep loading when a short page leaves this footer mounted.
+            guard hasNext, !loading, !paused else { return }
+            loadMore()
+        }
     }
 }
 
@@ -1751,6 +1756,69 @@ func bookTitleLines(_ title: String) -> String {
 
 // MARK: - Apple Native Materials & Surfaces
 
+// A native toolbar or a floating panel already supplies the glass for its buttons.
+private struct ParkGlassSurfaceKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var parkInsideGlass: Bool {
+        get { self[ParkGlassSurfaceKey.self] }
+        set { self[ParkGlassSurfaceKey.self] = newValue }
+    }
+}
+
+extension View {
+    @ViewBuilder func parkSecondaryAction() -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            self.buttonStyle(ParkGlassPillButtonStyle())
+        } else { self }
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder func parkGlassGroup(spacing: CGFloat = 8) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: spacing) { self }
+        } else { self }
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder func parkFloatingGlass(in shape: some Shape, interactive: Bool = false,
+                                        fallback: Material = .regularMaterial) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            self.environment(\.parkInsideGlass, true)
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else { self.background(fallback, in: shape) }
+        #else
+        self.background(fallback, in: shape)
+        #endif
+    }
+
+    @ViewBuilder func parkProminentAction() -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            self.buttonStyle(.glassProminent)
+        } else { self.buttonStyle(.borderedProminent) }
+        #else
+        self.buttonStyle(.borderedProminent)
+        #endif
+    }
+
+    @ViewBuilder func parkFilterAction() -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            self.buttonStyle(.glass)
+        } else { self.buttonStyle(.borderless) }
+        #else
+        self.buttonStyle(.borderless)
+        #endif
+    }
+}
+
 struct ParkGlassBackground: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     var cornerRadius: CGFloat = ParkRadii.medium
@@ -1759,7 +1827,7 @@ struct ParkGlassBackground: ViewModifier {
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
             content
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .parkFloatingGlass(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         } else {
             fallback(content)
         }
@@ -1845,25 +1913,41 @@ extension View {
 }
 
 struct ParkPrimaryPillButtonStyle: ButtonStyle {
+    @Environment(\.parkInsideGlass) private var insideGlass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let base = configuration.label
             .font(.subheadline.weight(.semibold))
-            .foregroundColor(ParkPalette.onAccent(scheme))
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
             #if os(iOS)
             .frame(minHeight: 44)
             #endif
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) {
+            Group {
+                if insideGlass { base.foregroundStyle(.tint).contentShape(Capsule()) }
+                else if isEnabled { base.foregroundStyle(.white).glassEffect(.regular.tint(.accentColor).interactive(), in: Capsule()) }
+                else { base.foregroundStyle(.secondary).glassEffect(.regular, in: Capsule()) }
+            }
+            .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
+        } else { fallback(base, pressed: configuration.isPressed) }
+        #else
+        fallback(base, pressed: configuration.isPressed)
+        #endif
+    }
+
+    private func fallback<V: View>(_ base: V, pressed: Bool) -> some View {
+        base.foregroundColor(ParkPalette.onAccent(scheme))
             .background(
                 Capsule(style: .continuous)
                     .fill(ParkPalette.defaultAccent(scheme))
             )
-            .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(isEnabled ? (pressed ? 0.82 : 1) : 0.45)
+            .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
     }
 }
 
@@ -1883,6 +1967,7 @@ struct ParkFilterLabel: View {
 }
 
 struct ParkGlassPillButtonStyle: ButtonStyle {
+    @Environment(\.parkInsideGlass) private var insideGlass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var isEnabled
@@ -1898,9 +1983,11 @@ struct ParkGlassPillButtonStyle: ButtonStyle {
             #endif
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            base
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
+            Group {
+                if insideGlass { base.contentShape(Rectangle()) }
+                else { base.glassEffect(.regular.interactive(), in: Capsule()) }
+            }
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
         } else {
             fallback(base, pressed: configuration.isPressed)
         }
@@ -1985,8 +2072,12 @@ struct ParkAdaptiveToolbar<Content: View>: View {
                 HStack(spacing: 8) { controls(false) }.fixedSize(horizontal: true, vertical: false)
                 ParkFlowLayout { controls(true) }
             }
+            .parkGlassGroup()
         } else {
-            ParkFlowLayout { controls(true) }
+            // The legacy adaptive grid can allocate less than one action group per cell.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) { controls(true) }.fixedSize(horizontal: true, vertical: false)
+            }
         }
     }
 }
@@ -2081,7 +2172,19 @@ struct ParkSearchCapsule: View {
         .frame(minHeight: controlHeight)
         .contentShape(Rectangle())
         .onTapGesture { fieldFocus.wrappedValue = true }
-        .parkSurfaceCard(cornerRadius: 22)
+        .modifier(SearchFieldSurface())
+    }
+
+    private struct SearchFieldSurface: ViewModifier {
+        func body(content: Content) -> some View {
+            #if os(iOS) && compiler(>=6.2)
+            if #available(iOS 26, *) {
+                content.glassEffect(.regular, in: Capsule())
+            } else { content.parkSurfaceCard(cornerRadius: 22) }
+            #else
+            content.parkSurfaceCard(cornerRadius: 22)
+            #endif
+        }
     }
 }
 
@@ -2093,6 +2196,7 @@ private struct OptionalAccessibilityID: ViewModifier {
 }
 
 struct ParkCircleGlassButtonStyle: ButtonStyle {
+    @Environment(\.parkInsideGlass) private var insideGlass
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var isEnabled
     var size: CGFloat = 38
@@ -2113,9 +2217,11 @@ struct ParkCircleGlassButtonStyle: ButtonStyle {
             .frame(width: size, height: size)
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            base
-                .glassEffect(.regular.interactive(), in: Circle())
-                .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
+            Group {
+                if insideGlass { base.contentShape(Rectangle()) }
+                else { base.glassEffect(.regular.interactive(), in: Circle()) }
+            }
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
         } else {
             fallback(base, pressed: configuration.isPressed)
         }
@@ -2179,6 +2285,16 @@ extension EnvironmentValues {
 }
 #endif
 
+@MainActor struct ParkBackButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Label(label, systemImage: "chevron.backward").labelStyle(.iconOnly) }
+            .buttonStyle(ParkCircleGlassButtonStyle())
+    }
+}
+
 @MainActor struct ParkSubpageHeader<Trailing: View>: View {
     @Environment(\.parkUsesNativeNavBar) private var usesNativeNavBar
     let title: String
@@ -2199,9 +2315,7 @@ extension EnvironmentValues {
     }
 
     private var backButton: some View {
-        Button(action: back) { Image(systemName: "chevron.backward") }
-            .buttonStyle(ParkCircleGlassButtonStyle())
-            .accessibilityLabel(Text(backLabel))
+        ParkBackButton(label: backLabel, action: back)
     }
 
     private var heading: some View {
@@ -2226,7 +2340,7 @@ extension EnvironmentValues {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .navigationBarTrailing) {
-                        trailing()
+                        trailing().environment(\.parkInsideGlass, true)
                     }
                 }
         } else {
@@ -2253,6 +2367,7 @@ extension EnvironmentValues {
                 stacked
             }
         }
+        .parkGlassGroup()
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }

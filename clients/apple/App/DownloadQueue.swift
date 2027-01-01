@@ -405,7 +405,7 @@ struct DownloadRemoval {
         }.pickerStyle(.inline)
       } label: {
         ParkFilterLabel(title: tr(kinds.first { $0.0 == selection.kind }?.1 ?? "全部类型"))
-      }.buttonStyle(.borderless)
+      }.parkFilterAction()
         .accessibilityLabel(Text(tr("媒体类型")))
         .accessibilityValue(Text(tr(kinds.first { $0.0 == selection.kind }?.1 ?? "全部")))
       Menu {
@@ -418,7 +418,7 @@ struct DownloadRemoval {
       } label: {
         let label = selection.status.flatMap { statuses.indices.contains(Int($0)) ? statuses[Int($0)] : nil }
         ParkFilterLabel(title: tr(label ?? "下载状态"))
-      }.buttonStyle(.borderless)
+      }.parkFilterAction()
       .accessibilityLabel(Text(tr("下载状态")))
       .accessibilityValue(Text(tr(selection.status.flatMap { statuses.indices.contains(Int($0)) ? statuses[Int($0)] : nil } ?? "全部")))
       Button { selection.selecting = true } label: {
@@ -426,7 +426,7 @@ struct DownloadRemoval {
           #if os(iOS)
           .frame(minHeight: 44).contentShape(Rectangle())
           #endif
-      }.buttonStyle(.borderless).disabled(selectable.isEmpty)
+      }.parkFilterAction().disabled(selectable.isEmpty)
     }
   }
 
@@ -469,7 +469,7 @@ struct DownloadRemoval {
           if needsTools { modeButton() }
           actions
         }
-      }.padding(.horizontal, 16).disabled(busy)
+      }.parkGlassGroup().padding(.horizontal, 16).disabled(busy)
       Group {
         if selection.selecting {
           ParkFlowLayout {
@@ -481,7 +481,7 @@ struct DownloadRemoval {
             }.disabled(selectedWorks.isEmpty)
           }
         } else if needsTools { filters }
-      }.padding(.horizontal, 16).padding(.vertical, 3).disabled(busy)
+      }.parkGlassGroup().padding(.horizontal, 16).padding(.vertical, 3).disabled(busy)
       if let importMessage { Text(tr(importMessage)).padding(.horizontal) }
       if let removal = selection.removal {
         VStack(alignment: .leading, spacing: 4) {
@@ -972,7 +972,7 @@ struct DownloadRemoval {
             do { try await session.setDownloadsOnlyOnWiFi(value);wifiChanged();wifiOnly=value;failed=false }
             catch { failed=true }
           }
-        })).disabled(saving)
+        }))
       }
       ForEach(DownloadLimit.allCases, id: \.self) { limit in
         if let current = values[limit] {
@@ -984,22 +984,23 @@ struct DownloadRemoval {
               do {
                 try await session.setDownloadLimit(limit, to: value)
                 changed()
-                values = try await session.downloadLimits()
+                values[limit] = value
                 failed = false
               } catch { failed = true }
             }
           })) {
             ForEach(1...8, id: \.self) { Text(String($0)).tag($0) }
-          }.pickerStyle(.menu).disabled(saving)
+          }.pickerStyle(.menu)
         }
       }
       if failed {
         Text(tr("操作失败，请重试"))
-        Button(tr("重试")) { reload += 1 }
+        Button(tr("重试")) { if !saving { reload += 1 } }
       }
-      Button(tr("完成")) { dismiss() }.disabled(saving)
+      Button(tr("完成")) { if !saving { dismiss() } }
     }
     .padding()
+    .allowsHitTesting(!saving)
     .interactiveDismissDisabled(saving)
     .task(id: reload) {
       do { values = try await session.downloadLimits(); wifiOnly=try await session.downloadsOnlyOnWiFi(); failed = false }
@@ -1010,7 +1011,7 @@ struct DownloadRemoval {
 
 @MainActor final class ComicExportJobs: ObservableObject {
   struct Job: Identifiable {
-    enum State { case running, done(Int), failed }
+    enum State { case running, done(Int), failed(String) }
     let id = UUID()
     let work: LibraryWorkID
     let title: String
@@ -1056,7 +1057,15 @@ struct DownloadRemoval {
       guard let index = jobs.firstIndex(where: { $0.id == job.id }) else { return }
       switch result {
       case .success(let count): jobs[index].state = .done(count)
-      case .failure: jobs[index].state = .failed
+      case .failure(let error):
+        let key: String
+        switch error {
+        case StorageError.UnavailableDownload: key = "离线文件不可用，请检查存储位置后重试"
+        case StorageError.IoFailure, is CocoaError: key = "导出失败，请检查存储空间和写入权限"
+        case StorageError.InvalidDownload: key = "下载内容无效或图片无法处理，请检查后重新下载"
+        default: key = "导出失败，请重试"
+        }
+        jobs[index].state = .failed(key)
       }
       revision += 1
     }
@@ -1143,8 +1152,8 @@ struct DownloadRemoval {
                 Text(job.title + (job.pdf ? " · PDF" : " · CBZ"))
                 switch job.state {
                 case .running: ProgressView(tr("正在导出…"))
-                case .failed:
-                  Text(tr("导出失败，请重试"))
+                case .failed(let key):
+                  Text(tr(key))
                   Button(tr("移除记录")) { jobs.dismiss(job.id) }
                 case .done(let count):
                   Text(tr("已导出 {value0} 个文件").replacingOccurrences(of: "{value0}", with: String(count)))
@@ -1288,6 +1297,37 @@ private struct FolderReference: Codable, Identifiable, Sendable {
   @State private var names: [String] = []
   @State private var index = 0
   @State private var pixels: CGImage?
+  @State private var companion: CGImage?
+  @State private var aspects: [Double] = []
+  @State private var dual = false
+  @State private var cover = true
+  @State private var split = false
+  @State private var right = false
+  @State private var gray = false
+  @State private var inverted = false
+
+  private var spreads: [ComicSpread] {
+    ComicSpread.pages(aspects: aspects, dual: dual, coverSingle: cover, splitWide: split, rtl: false)
+  }
+
+  private var spreadIndex: Int {
+    spreads.firstIndex { ($0.first == Int32(index) && ($0.half == .right) == right) || $0.second == Int32(index) } ?? 0
+  }
+
+  private func turn(_ id: UUID, _ delta: Int) {
+    let target = spreadIndex + delta
+    guard !busy, spreads.indices.contains(target) else { return }
+    let spread = spreads[target]
+    right = spread.half == .right
+    load(id, book: book, at: Int(spread.first))
+  }
+
+  private func artwork(_ image: CGImage) -> some View {
+    let original = Image(decorative: image, scale: 1).resizable().scaledToFit()
+    return Group {
+      if inverted { original.colorInvert() } else { original }
+    }.saturation(gray ? 0 : 1)
+  }
   @State private var failed = false
   @State private var busy = false
   @State private var picking = false
@@ -1334,6 +1374,7 @@ private struct FolderReference: Codable, Identifiable, Sendable {
     busy = true
     failed = false
     pixels = nil
+    companion = nil
     selected = id
     book = title
     if page == nil { names = [] }
@@ -1343,12 +1384,29 @@ private struct FolderReference: Codable, Identifiable, Sendable {
         if page == nil {
           let (list, renewal) = try await Task.detached { try ref.children(title) }.value
           names = list
+          right = false
+          aspects = Array(repeating: 0, count: list.count)
           if let renewal { roots[pos].bookmark = renewal; persist() }
         }
         guard let title, !names.isEmpty else { return }
         index = page ?? names.firstIndex(of: ref.positions[title] ?? "") ?? 0
+        guard names.indices.contains(index) else { return }
+        // Decode at most the current page and its candidate neighbour. A wide page stands alone.
         let file = names[index]
-        pixels = try await Task.detached { try ref.page(title, file) }.value
+        let image = try await Task.detached { try ref.page(title, file) }.value
+        aspects[index] = Double(image.width) / Double(max(1,image.height))
+        if dual && !(cover && index == 0) && aspects[index] <= 1 && index+1 < names.count {
+          let next = names[index+1]
+          let other = try await Task.detached { try ref.page(title,next) }.value
+          aspects[index+1] = Double(other.width) / Double(max(1,other.height))
+          if aspects[index+1] <= 1 { companion = other }
+        }
+        if !dual && split && image.width > image.height {
+          let middle = image.width / 2
+          pixels = image.cropping(to: CGRect(x: right ? middle : 0, y: 0,
+            width: right ? image.width-middle : middle, height: image.height))
+        } else { pixels = image; right = false }
+        guard !incognito else { return }
         roots[pos].positions[title] = file
         persist()
       } catch { failed = true }
@@ -1377,11 +1435,26 @@ private struct FolderReference: Codable, Identifiable, Sendable {
         if book == nil {
           List(names, id: \.self) { name in Button(name) { load(selected, book: name) } }
         } else if !names.isEmpty {
-          if let pixels { Image(decorative: pixels, scale: 1).resizable().scaledToFit().accessibilityLabel(names[index]) }
+          HStack(spacing: 2) {
+            if let pixels { artwork(pixels).accessibilityLabel(names[index]) }
+            if let companion { artwork(companion).accessibilityLabel(names[index+1]) }
+          }
           HStack {
-            Button(tr("上一页")) { load(selected, book: book, at: index - 1) }.disabled(index == 0)
+            Button(tr("上一页")) { turn(selected,-1) }.disabled(busy || spreadIndex == 0)
             Text("\(index+1) / \(names.count)").monospacedDigit()
-            Button(tr("下一页")) { load(selected, book: book, at: index + 1) }.disabled(index + 1 >= names.count)
+            Button(tr("下一页")) { turn(selected,1) }.disabled(busy || spreadIndex+1 >= spreads.count)
+            Menu {
+              Toggle(tr("双页显示"),isOn:$dual)
+              Toggle(tr("首页单独显示"),isOn:$cover).disabled(!dual)
+              Toggle(tr("拆分宽页"),isOn:$split).disabled(dual)
+              Toggle(tr("灰度"),isOn:$gray)
+              Toggle(tr("反色"),isOn:$inverted)
+            } label: { Label(tr("阅读设置"),systemImage:"slider.horizontal.3") }.disabled(busy)
+          }
+          .onChange(of: [dual,cover,split]) { _ in
+            right = false
+            let target = spreads.first { $0.first == Int32(index) || $0.second == Int32(index) }
+            load(selected,book:book,at:target.map { Int($0.first) } ?? index)
           }
         }
       } else {

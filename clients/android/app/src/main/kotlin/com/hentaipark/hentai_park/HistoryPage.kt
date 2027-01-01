@@ -287,7 +287,7 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
             }
             if (!selecting) WorkScrollToTop(list, prefs, columns, visible.size, hideWhenIdle = !grid)
         }
-        if (selecting) Button(enabled = chosen.isNotEmpty() && !saving, onClick = { clearing = false; saveFailed = false; confirming = chosen },
+        if (selecting) ParkButton(enabled = chosen.isNotEmpty() && !saving, onClick = { clearing = false; saveFailed = false; confirming = chosen },
             modifier = Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = ParkGap.m)) { Text(if (chosen.size == 1) prefs.tr("移除记录") else prefs.tr("移除 {value0} 项", mapOf("value0" to chosen.size.toString()))) }
     }
     if (reviewChanges) AlertDialog(

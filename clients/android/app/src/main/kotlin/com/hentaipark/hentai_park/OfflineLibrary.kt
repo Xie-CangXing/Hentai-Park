@@ -93,6 +93,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     val configuration = LocalConfiguration.current
     val wideSettings = configuration.screenWidthDp >= 840 && configuration.smallestScreenWidthDp >= 600
     val settingsNavigation = remember { SettingsNavigation() }
+    var settingsQuery by remember(tab) { mutableStateOf("") }
     var tabletSettingsSection by rememberSaveable { mutableStateOf("外观") }
     var siteOrder by rememberSaveable { mutableStateOf(false) }
     var plugins by rememberSaveable { mutableStateOf(false) }
@@ -356,7 +357,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                                     Text(prefs.tr("第 {value0} 页", mapOf("value0" to (selected.historyPage + 1).toString())),
                                         style = MaterialTheme.typography.bodyMedium)
                                 }
-                                Button(
+                                ParkButton(
                                     onClick = { chapterId = (resume ?: selected.chapters.first()).id },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(prefs.tr(if (resume == null) "开始阅读" else "继续阅读")) }
@@ -859,53 +860,26 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     }
                     return@Box
                 }
-                if (tab == 3 && wideSettings) {
+                if (tab == 3) {
                     Row(Modifier.fillMaxSize()) {
-                        LazyColumn(
-                            state = lists[3],
-                            modifier = Modifier.width(if (configuration.screenWidthDp >= 960) 368.dp else 340.dp).fillMaxHeight(),
-                            contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
-                        ) {
-                            item {
-                                Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    ParkBarTitle(prefs.tr(rootLabels[3]))
-                                    Text(
-                                        text = "HentaiPark",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontFamily = FontFamily.Serif,
-                                    )
+                        SettingsDirectory(
+                            prefs, lists[3], enabledSiteCount, settingsQuery, { settingsQuery = it },
+                            selected = tabletSettingsSection.takeIf { wideSettings },
+                            modifier = if (!wideSettings) Modifier.fillMaxSize()
+                                else Modifier.width(if (configuration.screenWidthDp >= 960) 368.dp else 340.dp).fillMaxHeight(),
+                        ) { section ->
+                            if (wideSettings) {
+                                if (section != tabletSettingsSection) settingsNavigation.navigate {
+                                    if (section == "站点") siteOrder = true
+                                    else tabletSettingsSection = section
                                 }
-                            }
-                            for ((group, sections) in settingsGroups) {
-                                item(key = "settings-wide/$group") {
-                                    Box(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page).padding(top = ParkGap.l)) {
-                                        SettingsGroup(prefs.tr(group)) {
-                                            sections.forEachIndexed { index, section ->
-                                                if (index > 0) SettingsDivider()
-                                                val summary = if (section == "站点") enabledSiteCount?.let {
-                                                    prefs.tr("{count} 个站点已启用", mapOf("count" to it.toString()))
-                                                } else prefs.sectionSummary(section)
-                                                SettingAction(
-                                                    title = prefs.tr(section),
-                                                    subtitle = summary?.takeIf(String::isNotBlank),
-                                                    icon = settingsIcon(section),
-                                                    selected = section != "站点" && section == tabletSettingsSection,
-                                                ) {
-                                                    if (section != tabletSettingsSection) settingsNavigation.navigate {
-                                                        if (section == "站点") siteOrder = true
-                                                        else tabletSettingsSection = section
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            } else when (section) {
+                                "备份" -> backups = true
+                                "站点" -> siteOrder = true
+                                else -> settings = section
                             }
                         }
+                        if (!wideSettings) return@Row
                         VerticalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             CompositionLocalProvider(
@@ -948,17 +922,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 val libraryHeaders = (if (showLibraryTools) 1 else 0) + (if (queueActions) 1 else 0) + damagedRows.size + recordingRows.size + visibleGames.size
                 if (tab in 1..2) PreserveWorkAnchor(lists[tab], libraryColumns, entries.size, libraryHeaders, libraryAnchors[tab])
                 val pageContent: @Composable ()->Unit = { LazyColumn(state = lists[tab], modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(top=if(configuration.smallestScreenWidthDp >= 600) 8.dp else 0.dp,bottom=12.dp)) {
-                    if (tab == 3) item {
-                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ParkBarTitle(prefs.tr(rootLabels[tab]))
-                            Text(
-                                text = "HentaiPark",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontFamily = FontFamily.Serif,
-                            )
-                        }
-                    }
                     when (tab) {
                         0 -> recentHistory()
                         2 -> if (queueActions) item {
@@ -989,29 +952,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                                                 }
                                             }) { row -> store.setDownloadQueued(row.source, row.workId, resume) }
                                             DownloadChanges.notifyQueued()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        3 -> {
-                            for ((group, sections) in settingsGroups) {
-                                item(key = "settings/$group") {
-                                    Box(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = ParkGap.page).padding(top = ParkGap.xl)) {
-                                        SettingsGroup(prefs.tr(group)) {
-                                            sections.forEachIndexed { index, section ->
-                                                if (index > 0) SettingsDivider()
-                                                val summary = if (section == "站点") enabledSiteCount?.let {
-                                                    prefs.tr("{count} 个站点已启用", mapOf("count" to it.toString()))
-                                                } else prefs.sectionSummary(section)
-                                                SettingAction(prefs.tr(section), summary?.takeIf(String::isNotBlank), icon = settingsIcon(section)) {
-                                                    when (section) {
-                                                        "备份" -> backups = true
-                                                        "站点" -> siteOrder = true
-                                                        else -> settings = section
-                                                    }
-                                                }
-                                            }
                                         }
                                     }
                                 }
@@ -1069,9 +1009,9 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                             if (filtered) "调整搜索或筛选条件试试" else if (tab==1) "在作品详情页点“收藏”，作品就会出现在这里"
                             else "在作品详情页点击下载按钮，下载后可离线阅读或观看\n也可以导入本地的 CBZ / ZIP 漫画",
                             action = if (tab == 2 && !filtered) {{
-                                Button(onClick = importComic) { Text(prefs.tr("导入本地漫画")) }
+                                ParkButton(onClick = importComic) { Text(prefs.tr("导入本地漫画")) }
                             }} else if (tab == 1 && !filtered) {{
-                                Button(onClick = { settingsNavigation.navigate { lastBackAt = 0L; tab = 0 } }) {
+                                ParkButton(onClick = { settingsNavigation.navigate { lastBackAt = 0L; tab = 0 } }) {
                                     Text(prefs.tr("发现"))
                                 }
                             }} else null)

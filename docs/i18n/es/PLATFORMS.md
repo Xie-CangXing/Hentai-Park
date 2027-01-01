@@ -60,3 +60,9 @@ La versión preliminar GTK permite explorar, leer y descargar. Usa GStreamer par
 ## Web
 
 Puedes [alojarla en tu servidor](../../../clients/web/DEPLOYMENT.md) para una persona. El acceso remoto requiere una credencial de la instancia. Se recomienda HTTPS. En una red privada de confianza también se puede usar HTTP. Los clientes no se sincronizan automáticamente. Web admite JSON y `.parkbak`. Las secciones compartidas de .parkbak incluyen colecciones, historial, progreso, notas, suscripciones, recursos y conversaciones de la taberna, ajustes comunes y sesiones opcionales. Consulta los elementos omitidos en el informe. Comprueba los favoritos y el progreso tras la importación y guarda por separado los archivos descargados.
+
+<a id="updates"></a>
+
+## Actualizaciones de la aplicación y los complementos
+
+Busca actualizaciones en Ajustes → Acerca de y revisa los complementos en la gestión de sitios. Puedes desactivar la comprobación al iniciar. Android y Linux entregan el paquete verificado al sistema. Windows abre el instalador o actualiza y reinicia la versión portátil con permisos de escritura, conservando `data`. En iPhone y iPad, comparte o exporta el IPA y vuelve a firmarlo. En macOS, `/Applications/HentaiPark.app` permite abrir el PKG sin firmar. Usa el ZIP en otras ubicaciones o si se bloquea la instalación. Web permite solicitar una actualización si se configura la [tarea del servidor](../../../clients/web/DEPLOYMENT.md#从-web-请求-docker-升级). De lo contrario, la realiza el administrador.

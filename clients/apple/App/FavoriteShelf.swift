@@ -168,6 +168,7 @@ private extension View {
                     }.buttonStyle(ParkCircleGlassButtonStyle())
                         .disabled(term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                .parkGlassGroup()
                 if let results {
                     if results.isEmpty { Text(tr("没有找到")) }
                     List(results) { row in
@@ -725,29 +726,9 @@ enum DownloadTileAction: Equatable {
             } else {
                 if needsTools {
                     HStack(spacing: ParkGap.s) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.footnote)
-                                .foregroundColor(ParkPalette.onSurfaceVariant(scheme))
-                            TextField(tr(origin.site == nil ? "搜索" : "搜索已加载的收藏"), text: search)
-                                .textFieldStyle(.plain)
-                                .accessibilityIdentifier("shelf-search")
-                                .id(origin.selected)
-                            if !search.wrappedValue.isEmpty {
-                                Button {
-                                    search.wrappedValue = ""
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundColor(ParkPalette.onSurfaceVariant(scheme))
-                                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(tr("清空"))
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(Capsule().fill(ParkPalette.surfaceHigh(scheme)))
+                        ParkSearchCapsule(text: search, placeholder: tr(origin.site == nil ? "搜索" : "搜索已加载的收藏"),
+                                          clearLabel: tr("清空"), accessibilityID: "shelf-search") {}
+                            .id(origin.selected)
 
                         Button {
                             let next = !options.grid
@@ -774,6 +755,7 @@ enum DownloadTileAction: Equatable {
                             .accessibilityLabel(tr("刷新"))
                         }
                     }
+                    .parkGlassGroup(spacing: ParkGap.s)
                     .padding(.horizontal, ParkGap.page)
                 }
 
@@ -892,9 +874,10 @@ enum DownloadTileAction: Equatable {
                         removal = Set(targets.map(\.libraryID))
                         removing = !removal.isEmpty
                     } label: { Label(tr("取消收藏"), systemImage: "trash") }
-                } label: { Label(tr("更多"), systemImage: "ellipsis").labelStyle(.iconOnly) }
+                } label: { Label(tr("更多"), systemImage: "ellipsis").labelStyle(.titleAndIcon) }
             }
             .buttonStyle(ParkGlassPillButtonStyle())
+            .parkGlassGroup(spacing: ParkGap.s)
             .disabled(count == 0)
             if incognito {
                 Text(tr("无痕模式下无法更改已读状态")).font(.caption).foregroundStyle(.secondary)
@@ -911,11 +894,8 @@ enum DownloadTileAction: Equatable {
             Image(systemName: hasActiveFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 .font(.subheadline)
                 .foregroundColor(hasActiveFilters ? .accentColor : ParkPalette.onSurface(scheme))
-                .frame(width: 36, height: 36)
-                .background(Circle().fill(hasActiveFilters ? Color.accentColor.opacity(0.15) : ParkPalette.surfaceHigh(scheme)))
         }
-        .buttonStyle(.plain)
-        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        .buttonStyle(ParkCircleGlassButtonStyle(size: 36))
         .accessibilityLabel(tr("筛选与排序"))
 
         Button {
