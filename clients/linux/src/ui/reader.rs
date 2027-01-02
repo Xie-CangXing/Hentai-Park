@@ -259,6 +259,10 @@ pub fn open_book(
     open(key.chapter_id.clone(), title);
     if chapters.len() > 1 {
         let nav = row(8);
+        nav.set_margin_start(10);
+        nav.set_margin_end(10);
+        nav.set_margin_top(6);
+        nav.set_margin_bottom(6);
         picker.set_enable_search(true);
         picker.set_hexpand(true);
         picker.set_tooltip_text(Some(&app.tr("章节目录")));
@@ -399,6 +403,7 @@ fn load_chapter(
                     .build();
                 let chrome = mount_canvas(&content, &viewport, &tools);
                 let message = column(4);
+                message.set_visible(false);
                 content.append(&message);
                 let spin = gtk::SpinButton::with_range(1.0, count as f64, 1.0);
                 spin.set_value((index.clamp(0, i64::from(count - 1)) + 1) as f64);
@@ -701,6 +706,7 @@ fn save_position(
         if !matches!(saved, Ok(Ok(_))) {
             if let Some(m) = message.upgrade() {
                 m.append(&label(&app.tr("操作失败，请重试")));
+                m.set_visible(true);
             }
         }
         drop(hold);
@@ -771,7 +777,7 @@ fn mount_canvas(
         .vscrollbar_policy(gtk::PolicyType::Never)
         .child(tools)
         .build();
-    chrome.add_css_class("background");
+    chrome.add_css_class("park-reader-chrome");
     stage.add_overlay(&chrome);
     content.append(&stage);
     chrome

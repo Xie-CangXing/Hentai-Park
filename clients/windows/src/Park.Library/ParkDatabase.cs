@@ -174,30 +174,33 @@ public sealed class ParkDatabase : IAsyncDisposable, IDisposable
         }
     }
 
-    public async Task<T> ReadAsync<T>(Func<SqliteConnection, Task<T>> reader, CancellationToken ct = default)
-    {
-        await using var conn = new SqliteConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        await ExecuteNonQueryAsync(conn, "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;", ct).ConfigureAwait(false);
-        return await reader(conn).ConfigureAwait(false);
-    }
+    public Task<T> ReadAsync<T>(Func<SqliteConnection, Task<T>> reader, CancellationToken ct = default) =>
+        Task.Run(async () =>
+        {
+            ct.ThrowIfCancellationRequested();
+            await using var conn = new SqliteConnection(_connectionString);
+            await conn.OpenAsync(ct).ConfigureAwait(false);
+            await ExecuteNonQueryAsync(conn, "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;", ct).ConfigureAwait(false);
+            return await reader(conn).ConfigureAwait(false);
+        }, ct);
 
-    public async Task<T> WriteTransactionAsync<T>(Func<SqliteConnection, SqliteTransaction, Task<T>> writer, CancellationToken ct = default)
-    {
-        await _writeGate.WaitAsync(ct).ConfigureAwait(false);
-        try
+    public Task<T> WriteTransactionAsync<T>(Func<SqliteConnection, SqliteTransaction, Task<T>> writer, CancellationToken ct = default) =>
+        Task.Run(async () =>
         {
-            var conn = _connection ?? throw new ObjectDisposedException(nameof(ParkDatabase));
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
-            var result = await writer(conn, tx).ConfigureAwait(false);
-            await tx.CommitAsync(ct).ConfigureAwait(false);
-            return result;
-        }
-        finally
-        {
-            _writeGate.Release();
-        }
-    }
+            await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var conn = _connection ?? throw new ObjectDisposedException(nameof(ParkDatabase));
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+                var result = await writer(conn, tx).ConfigureAwait(false);
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+                return result;
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+        }, ct);
 
     public Task WriteTransactionAsync(Func<SqliteConnection, SqliteTransaction, Task> writer, CancellationToken ct = default) =>
         WriteTransactionAsync(async (conn, tx) =>

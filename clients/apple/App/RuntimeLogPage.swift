@@ -106,10 +106,12 @@ enum RuntimeExportFeedback {
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            HStack { Text(tr("运行日志")).font(.headline); Spacer(); Button(tr("关闭")) { dismiss() } }
+        VStack(alignment: .leading, spacing: 0) {
+            ParkSubpageHeader(title: tr("运行日志"), backLabel: tr("关闭")) { dismiss() }
             if let feedback {
-                Text(tr(feedback)).foregroundColor(feedback == "已导出" ? .primary : .red)
+                Text(tr(feedback))
+                    .foregroundColor(feedback == "已导出" ? .primary : .red)
+                    .padding(.horizontal)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -124,8 +126,11 @@ enum RuntimeExportFeedback {
                         Text(verbatim: report.presentedText).font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
             }.allowsHitTesting(!busy)
-        }.padding().task { await reload() }
+        }
+        .parkPageSurface()
+        .task { await reload() }
         .alert(tr("长效日志"), isPresented: $confirmClear) {
             Button(tr("取消"), role: .cancel) {}
             if let report { Button(tr("导出诊断日志")) { export(report) } }

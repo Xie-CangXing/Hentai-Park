@@ -1,6 +1,6 @@
 # Platforms and installation
 
-HentaiPark started as an app just for Android phones. **The Android phone app is still the only version I recommend for everyday use.** It’s the only one whose layout and interactions I’ve tested and fine-tuned on real devices. The Android tablet experience and every other client are still prototypes.
+**For everyday use, I recommend Android and Windows.** I’ve fine-tuned the layout and controls on both platforms. The other versions are still in testing.
 
 <a id="android"></a>
 

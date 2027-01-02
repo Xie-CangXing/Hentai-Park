@@ -68,7 +68,7 @@ internal fun FeedArticle(
     setFavorite: (Boolean) -> Unit,
     images: SourceImages?,
     failure: String?,
-    visibilityAction: (@Composable () -> Unit)? = null,
+    visibilityToggle: Pair<Boolean, () -> Unit>? = null,
     retry: () -> Unit,
 ) {
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
@@ -128,6 +128,10 @@ internal fun FeedArticle(
         source, id, title, "article", site.optString("category"),
         summary?.optString("cover")?.takeIf(String::isNotBlank), null,
     )
+    var translationSheet by rememberSaveable(source, id) { mutableStateOf(false) }
+    if (translationSheet) PageTranslationSheet(prefs, translation, { translationSheet = false }) { translation = it }
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val compactTopBar = config.screenWidthDp < 440 || config.fontScale > 1.2f
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Row(
             Modifier
@@ -138,8 +142,16 @@ internal fun FeedArticle(
         ) {
             ParkBackButton(prefs) { dispatcher?.onBackPressed() }
             ParkBarTitle(site.optString("name", source))
-            visibilityAction?.invoke()
-            PageTranslationAction(prefs, translation, true) { translation = it }
+            if (!compactTopBar && visibilityToggle != null) {
+                val (revealed, toggle) = visibilityToggle
+                IconButton(onClick = toggle) {
+                    Icon(
+                        painterResource(if (revealed) R.drawable.visibility else R.drawable.visibility_off),
+                        prefs.tr(if (revealed) "隐藏已屏蔽内容" else "显示已屏蔽内容"),
+                    )
+                }
+            }
+            if (!compactTopBar) PageTranslationAction(prefs, translation, true) { translation = it }
             if (detail != null) BundleDownload(store, prefs, book)
             else IconButton(enabled = false, onClick = {}) { Icon(painterResource(R.drawable.nav_downloads), prefs.tr("下载")) }
             if (summary != null) {
@@ -148,6 +160,7 @@ internal fun FeedArticle(
                         Icon(
                             painterResource(if (favorite) R.drawable.favorites_selected else R.drawable.nav_favorites),
                             prefs.tr(if (favorite) "取消应用内收藏" else "应用内收藏"),
+                            tint = if (favorite) MaterialTheme.colorScheme.primary else LocalContentColor.current,
                         )
                     }
                 }
@@ -159,7 +172,10 @@ internal fun FeedArticle(
             if (detail != null) DetailMoreActions(
                 source, id, detail, prefs,
                 if (site.optJSONObject("capabilities")?.optBoolean("interaction") == true) prefs.tr("原站互动") else null,
-                search = { navigate(JSONObject().put("type", "allSites").put("keyword", it)) }, article = true,
+                search = { navigate(JSONObject().put("type", "allSites").put("keyword", it)) },
+                translateAction = if (compactTopBar) ({ translationSheet = true }) else null,
+                visibilityToggle = if (compactTopBar) visibilityToggle else null,
+                article = true,
             )
         }
 
@@ -237,12 +253,34 @@ internal fun FeedArticle(
                                 }
                             }
                             if (commentsAvailable) {
-                                Spacer(Modifier.height(4.dp))
-                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { commentsPage = true },
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(prefs.tr("评论"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                                    Icon(painterResource(R.drawable.settings_next), null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(ParkGap.m))
+                                DisableSelection {
+                                    Surface(
+                                        onClick = { commentsPage = true },
+                                        shape = MaterialTheme.shapes.small,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = ParkGap.m),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
+                                        ) {
+                                            Icon(
+                                                painterResource(R.drawable.comment_action),
+                                                null,
+                                                Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Text(prefs.tr("评论"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                                            Icon(
+                                                painterResource(R.drawable.settings_next),
+                                                null,
+                                                Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

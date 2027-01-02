@@ -45,8 +45,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -183,7 +186,10 @@ internal fun PostVideoSequence(
     back: () -> Unit,
 ) {
     val context = LocalContext.current
-    var rows by remember { mutableStateOf((initialRows + listOfNotNull(initialItem)).distinctBy { it.optString("id") }) }
+    var rows by remember { mutableStateOf((initialRows + listOfNotNull(initialItem))
+        .filter { !it.isNull("id") && it.optString("id").isNotBlank() }
+        .distinctBy { it.optString("id") }
+        .map { if (initialItem != null && it.optString("id") == initialItem.optString("id")) initialItem else it }) }
     var page by remember { mutableIntStateOf(initialPage) }
     var cursor by remember { mutableStateOf(initialCursor) }
     var more by remember { mutableStateOf(initialMore) }
@@ -242,10 +248,10 @@ internal fun PostVideoSequence(
         try {
             val result = load(page + 1, cursor)
             if (epoch != generation) return@LaunchedEffect
-            val fresh = result.optJSONArray("items").objects() +
-                result.optJSONArray("sections").objects().flatMap { it.optJSONArray("items").objects() }
+            val fresh = result.optJSONArray("sections").objects().flatMap { it.optJSONArray("items").objects() } +
+                result.optJSONArray("items").objects()
             val seen = rows.mapTo(mutableSetOf()) { it.optString("id") }
-            val unique = fresh.filter { it.optString("id").isNotBlank() && seen.add(it.getString("id")) }
+            val unique = fresh.filter { !it.isNull("id") && it.optString("id").isNotBlank() && seen.add(it.getString("id")) }
             val matched = unique.filter { reveal || blocked(it) == null }
             gaps = if (if (post) postClips(matched).isEmpty() else matched.isEmpty()) gaps + 1 else 0
             rows = rows + unique
@@ -519,6 +525,7 @@ private fun ShortVideoTopBar(
     onDramaEpisodesClick: (() -> Unit)? = null,
     autoplay: Boolean = false,
     toggleAutoplay: (() -> Unit)? = null,
+    extraActions: (@Composable (() -> Unit) -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Box(
@@ -582,35 +589,39 @@ private fun ShortVideoTopBar(
                             Icon(painterResource(R.drawable.search_action), prefs.tr("搜索"), tint = Color.White)
                         }
                     }
+                }
+                if (!drama || extraActions != null) {
                     Box {
                         IconButton(onClick = { menu = true }) {
                             Icon(painterResource(R.drawable.more_action), prefs.tr("更多"), tint = Color.White)
                         }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        ParkDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            extraActions?.invoke { menu = false }
+                            val hasTop = onRefresh != null || toggleAutoplay != null
                             if (onRefresh != null) {
-                                DropdownMenuItem(
-                                    text = { Text(prefs.tr("刷新")) },
-                                    onClick = { menu = false; onRefresh() },
-                                )
+                                ParkMenuItem(prefs.tr("刷新"), R.drawable.refresh_action) {
+                                    menu = false; onRefresh()
+                                }
                             }
                             if (toggleAutoplay != null) {
-                                DropdownMenuItem(
-                                    text = { Text(prefs.tr("自动连播")) },
-                                    trailingIcon = { Checkbox(checked = autoplay, onCheckedChange = null) },
-                                    onClick = { menu = false; toggleAutoplay() },
-                                )
+                                ParkMenuItem(
+                                    label = prefs.tr("自动连播"),
+                                    icon = R.drawable.replay_action,
+                                    trailing = { Switch(checked = autoplay, onCheckedChange = null) },
+                                ) { menu = false; toggleAutoplay() }
+                            }
+                            if (onShortSettings != null || onSiteSettings != null) {
+                                ParkMenuSection(prefs.tr("设置"), showDivider = hasTop)
                             }
                             if (onShortSettings != null) {
-                                DropdownMenuItem(
-                                    text = { Text(prefs.tr("短视频设置")) },
-                                    onClick = { menu = false; onShortSettings() },
-                                )
+                                ParkMenuItem(prefs.tr("短视频设置"), R.drawable.settings_video) {
+                                    menu = false; onShortSettings()
+                                }
                             }
                             if (onSiteSettings != null) {
-                                DropdownMenuItem(
-                                    text = { Text(prefs.tr("站点设置")) },
-                                    onClick = { menu = false; onSiteSettings() },
-                                )
+                                ParkMenuItem(prefs.tr("站点设置"), R.drawable.tune) {
+                                    menu = false; onSiteSettings()
+                                }
                             }
                         }
                     }
@@ -618,6 +629,37 @@ private fun ShortVideoTopBar(
             }
         }
     }
+}
+
+@Composable
+internal fun VerticalModeSetting(prefs: ReaderPreferences, writes: PreferenceWrites, inPlayer: Boolean = false) {
+    val options = buildMap {
+        if (!inPlayer || prefs.verticalPlaybackMode == "ask") put("ask", prefs.tr("首次播放时询问"))
+        put("standard", prefs.tr("标准模式"))
+        put("immersive", prefs.tr("沉浸模式"))
+    }
+    SettingChoice(prefs.tr("竖屏播放模式"), prefs.verticalPlaybackMode, options) {
+        writes.save { prefs.changeVerticalPlaybackMode(it) }
+    }
+}
+
+@Composable
+internal fun VerticalModePrompt(prefs: ReaderPreferences, back: () -> Unit) {
+    val writes = rememberPreferenceWrites()
+    fun choose(mode: String) {
+        writes.dismissFailure()
+        writes.save { prefs.changeVerticalPlaybackMode(mode) }
+    }
+    AlertDialog(onDismissRequest = { if (!writes.busy) back() },
+        title = { Text(prefs.tr("竖屏播放模式")) },
+        text = {
+            Column {
+                Text(prefs.tr("标准模式保留原有布局，沉浸模式以画面为主，操作靠右。稍后可在设置中更改。"))
+                if (writes.failed) Text(prefs.tr("保存失败，请重试"), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(enabled = !writes.busy, onClick = { choose("standard") }) { Text(prefs.tr("标准模式")) } },
+        confirmButton = { TextButton(enabled = !writes.busy, onClick = { choose("immersive") }) { Text(prefs.tr("沉浸模式")) } })
 }
 
 @Composable
@@ -634,6 +676,7 @@ private fun ShortVideoSettingsSheet(prefs: ReaderPreferences, dismiss: () -> Uni
         ) {
             Text(prefs.tr("短视频设置"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             HorizontalDivider()
+            VerticalModeSetting(prefs, writes, inPlayer = true)
             SettingChoice(
                 prefs.tr("预加载视频数"),
                 prefs.shortPreload,
@@ -851,8 +894,14 @@ internal fun VerticalMovies(
     onOpenDetail: ((JSONObject) -> Unit)? = null,
     onSettingsChanged: (() -> Unit)? = null,
     dramaWork: LibraryWork? = null,
+    moveWork: ((Int) -> Unit)? = null,
 ) {
     if (clips.isEmpty()) return
+    if (prefs.verticalPlaybackMode == "ask") {
+        VerticalModePrompt(prefs, back)
+        return
+    }
+    val immersive = prefs.verticalPlaybackMode == "immersive"
     val context = LocalContext.current.applicationContext
     val activity = androidx.activity.compose.LocalActivity.current as? MainActivity
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -998,6 +1047,7 @@ internal fun VerticalMovies(
         snapshotFlow { pager.isScrollInProgress }.first { !it }
         if (pager.settledPage != settledPage || !active.ended) return@LaunchedEffect
         when {
+            drama && !autoplay -> wantsPlay = false
             !autoplay -> active.player?.seekTo(0L)
             settledPage < feed.lastIndex -> pager.animateScrollToPage(settledPage + 1)
             hasMore && feedError == null -> fetchMore()
@@ -1060,7 +1110,7 @@ internal fun VerticalMovies(
         }
         val selected = clip.identity == playback?.identity
         LaunchedEffect(slot.player, autoplay) {
-            slot.player?.repeatMode = if (autoplay) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+            slot.player?.repeatMode = if (autoplay || drama) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
         }
         DisposableEffect(selected, slot.player, playbackVisible, playRequested) {
             val p = slot.player
@@ -1087,19 +1137,28 @@ internal fun VerticalMovies(
     }
 
     // 硬件键盘导航：上下/翻页键切条，空格切换播放暂停
+    val switchWork by rememberUpdatedState(moveWork)
+    val step by rememberUpdatedState<(Int) -> Unit> { direction ->
+        val change = switchWork
+        if (change != null) change(direction)
+        else {
+            val target = pager.currentPage + direction
+            if (target in 0 until pageCount && !pager.isScrollInProgress) {
+                scope.launch { pager.animateScrollToPage(target) }
+            }
+        }
+    }
     DisposableEffect(activity, pageCount) {
         val prevEvent = activity?.readerKeyEvent
         activity?.readerKeyEvent = { event ->
             if (event.action == KeyEvent.ACTION_DOWN) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
-                        val nextIdx = (pager.currentPage + 1).coerceAtMost(pageCount - 1)
-                        if (nextIdx != pager.currentPage) scope.launch { pager.animateScrollToPage(nextIdx) }
+                        if (event.repeatCount == 0) step(1)
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_PAGE_UP -> {
-                        val prevIdx = (pager.currentPage - 1).coerceAtLeast(0)
-                        if (prevIdx != pager.currentPage) scope.launch { pager.animateScrollToPage(prevIdx) }
+                        if (event.repeatCount == 0) step(-1)
                         true
                     }
                     KeyEvent.KEYCODE_SPACE -> {
@@ -1119,9 +1178,91 @@ internal fun VerticalMovies(
         ?: site?.optString("name")?.takeIf { it.isNotBlank() }
         ?: prefs.tr("短视频")
     val capabilities = site?.optJSONObject("capabilities")
-    val canComment = !drama && capabilities?.optBoolean("comments") == true &&
+    val canComment = (immersive || !drama) && capabilities?.optBoolean("comments") == true &&
         current?.item?.opt("commentsAvailable") != false
     val canInteract = !drama && capabilities?.optBoolean("interaction") == true
+    @Composable fun ClipDownload(tint: Color) {
+        if (current == null || dramaWork?.downloaded == true) return
+        val book = remember(source, current) {
+            val isPost = current.attachment != null || current.item.optString("presentation") == "post"
+            val media = if (isPost) "article" else "video"
+            val domain = current.item.optString("contentDomain").ifBlank { site?.optString("category").orEmpty().ifBlank { "shortvideo" } }
+            DownloadBook(
+                source = source,
+                work = current.work,
+                title = dramaWork?.title ?: current.title.ifBlank { current.work },
+                media = media,
+                domain = dramaWork?.contentDomain ?: domain,
+                cover = current.coverUrl.ifBlank { null },
+                singleChapterId = if (isPost || drama) null else current.episode,
+            )
+        }
+        CompositionLocalProvider(LocalContentColor provides tint) {
+            if (current.attachment != null || current.item.optString("presentation") == "post") {
+                BundleDownload(
+                    store = store,
+                    prefs = prefs,
+                    book = book,
+                    scope = current.item.optJSONObject("downloadScope"),
+                    tint = tint,
+                )
+            } else if (capabilities == null || capabilities.optBoolean("videos", true)) {
+                DetailDownload(
+                    store = store,
+                    book = book,
+                    episodes = dramaWork?.chapters ?: listOf(OfflineChapter(current.episode, current.title)),
+                    prefs = prefs,
+                    filled = false,
+                    tint = tint,
+                )
+            }
+        }
+    }
+    @Composable fun SocialActions() {
+        if (current == null) return
+        if (canComment) {
+            IconButton(onClick = { showComments = true }) {
+                Icon(
+                    painterResource(R.drawable.comment_action),
+                    contentDescription = prefs.tr("评论"),
+                    tint = Color.White,
+                )
+            }
+        }
+        WorkFavoriteAction(
+            store = store,
+            prefs = prefs,
+            source = source,
+            id = current.work,
+            summary = current.item,
+            favorite = favorite,
+            catalog = catalog,
+            changed = { favorite = it },
+            navigate = { targetWork -> onOpenDetail?.invoke(targetWork) },
+        ) { enabled, trigger ->
+            IconButton(enabled = enabled, onClick = trigger) {
+                Icon(
+                    painterResource(if (favorite) R.drawable.favorites_selected else R.drawable.nav_favorites),
+                    contentDescription = prefs.tr(if (favorite) "取消应用内收藏" else "应用内收藏"),
+                    modifier = Modifier.size(24.dp),
+                    tint = if (favorite) MaterialTheme.colorScheme.primary else Color.White,
+                )
+            }
+        }
+    }
+    @Composable fun StandardClipActions() {
+        ClipDownload(Color.White)
+        SocialActions()
+        if (canInteract) {
+            IconButton(onClick = { showInteraction = true }) {
+                Icon(
+                    painterResource(R.drawable.thumb_up_action),
+                    contentDescription = prefs.tr("原站互动"),
+                    tint = Color.White,
+                )
+            }
+        }
+    }
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
 
     Dialog(
@@ -1141,7 +1282,54 @@ internal fun VerticalMovies(
             TranslationPage(source to "short-video") {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     // 预加载和最近看过的页面提前组合，先有真实画面再解码。部分解码器从占位画面切过来只有黑屏。
-                    VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = maxOf(ahead, keep)) { index ->
+                    // VerticalPager handles touch scrolling, but does not drag with the primary mouse button.
+                    val gesture = Modifier.pointerInput(source, dramaWork?.workId, moveWork != null) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val mouse = down.type == PointerType.Mouse
+                            if (mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                            if (!mouse && switchWork == null) return@awaitEachGesture
+                            var vertical = false
+                            while (true) {
+                                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                                if (change.id != down.id || change.isConsumed) break
+                                val delta = change.position - down.position
+                                if (!change.pressed) {
+                                    if (vertical && abs(delta.y) >= 48.dp.toPx() && abs(delta.y) > abs(delta.x)) {
+                                        change.consume()
+                                        step(if (delta.y < 0) 1 else -1)
+                                    }
+                                    break
+                                }
+                                if (!vertical) {
+                                    if (delta.getDistance() < viewConfiguration.touchSlop) continue
+                                    if (abs(delta.x) >= abs(delta.y)) break
+                                    vertical = true
+                                }
+                                change.consume()
+                            }
+                        }
+                    }
+                    val wheel = Modifier.pointerInput(source) {
+                        awaitPointerEventScope {
+                            var previousTime = 0L
+                            var previousDirection = 0
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.type != PointerEventType.Scroll) continue
+                                val change = event.changes.firstOrNull() ?: continue
+                                val delta = change.scrollDelta
+                                if (abs(delta.y) <= abs(delta.x)) continue
+                                change.consume()
+                                val direction = if (delta.y > 0f) 1 else -1
+                                if (previousDirection != direction || change.uptimeMillis - previousTime > 200L) step(direction)
+                                previousTime = change.uptimeMillis
+                                previousDirection = direction
+                            }
+                        }
+                    }
+                    VerticalPager(pager, Modifier.fillMaxSize().then(wheel).then(gesture),
+                        userScrollEnabled = moveWork == null, beyondViewportPageCount = maxOf(ahead, keep)) { index ->
                         if (hasTail && index >= feed.size) {
                             ShortVideoTailContent(
                                 prefs = prefs,
@@ -1309,12 +1497,28 @@ internal fun VerticalMovies(
                         onSearch = onSearch,
                         onRefresh = refresh,
                         onShortSettings = if (!drama) { { showShortSettings = true } } else null,
-                        onSiteSettings = if (!drama) { { showSiteSettings = true } } else null,
+                        onSiteSettings = if (!drama && dramaWork?.downloaded != true) { { showSiteSettings = true } } else null,
                         dramaSpeed = dramaSpeed,
                         autoplay = autoplay,
-                        toggleAutoplay = if (!drama) { { autoplay = !autoplay } } else null,
+                        toggleAutoplay = if (immersive || !drama) { { autoplay = !autoplay } } else null,
                         onDramaSpeedClick = if (drama) { { showDramaSpeed = true } } else null,
-                        onDramaEpisodesClick = if (drama && dramaWork != null) { { showDramaEpisodes = true } } else null,
+                        extraActions = if (immersive && current != null) { close ->
+                            if (dramaWork?.downloaded != true && (current.attachment != null ||
+                                    current.item.optString("presentation") == "post" || capabilities?.optBoolean("videos", true) != false)) {
+                                Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(prefs.tr("下载"), Modifier.weight(1f))
+                                    ClipDownload(MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                            if (drama && dramaWork?.downloaded == false) {
+                                ParkMenuItem(prefs.tr("作品详情"), R.drawable.auto_stories) { close(); back() }
+                            }
+                            if (canInteract) ParkMenuItem(prefs.tr("原站互动"), R.drawable.thumb_up_action) {
+                                close()
+                                showInteraction = true
+                            }
+                        } else null,
+                        onDramaEpisodesClick = if (!immersive && drama && dramaWork != null) { { showDramaEpisodes = true } } else null,
                     )
 
                     // Bottom gradient scrim when info is visible
@@ -1352,7 +1556,8 @@ internal fun VerticalMovies(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.Bottom,
                                 ) {
-                                    val subtitle = current.item.optString("subtitle")
+                                    val subtitle = if (immersive) current.item.optString("description").ifBlank { current.item.optString("subtitle") }
+                                        else current.item.optString("subtitle")
                                     val titleStyle = MaterialTheme.typography.titleMedium.copy(
                                         color = Color.White,
                                         shadow = Shadow(ParkScrims.medium, blurRadius = 8f),
@@ -1370,7 +1575,7 @@ internal fun VerticalMovies(
                                                 .weight(1f, fill = false)
                                                 .verticalScroll(textScroll, enabled = textScrolls)
                                                 .combinedClickable(
-                                                    onClick = { if (!drama) expanded = !expanded },
+                                                    onClick = { if (immersive || !drama) expanded = !expanded },
                                                     onLongClick = { if (!drama) showWorkActions = true },
                                                 ),
                                         ) {
@@ -1383,7 +1588,7 @@ internal fun VerticalMovies(
                                                 cardTitle = true,
                                                 silentFailure = true,
                                             )
-                                            if (!drama && subtitle.isNotBlank()) {
+                                            if ((immersive || !drama) && subtitle.isNotBlank()) {
                                                 Spacer(Modifier.height(2.dp))
                                                 RemoteText(
                                                     original = subtitle,
@@ -1396,7 +1601,12 @@ internal fun VerticalMovies(
                                                 )
                                             }
                                         }
-                                        if (!drama) {
+                                        if (immersive && drama && dramaWork != null) {
+                                            TextButton(onClick = { showDramaEpisodes = true }) {
+                                                Icon(painterResource(R.drawable.video_episodes), null, tint = Color.White)
+                                                Text(prefs.tr("选集") + " · " + (settledPage + 1) + "/" + feed.size, color = Color.White)
+                                            }
+                                        } else if (!drama) {
                                             TextButton(
                                                 onClick = { expanded = !expanded },
                                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
@@ -1413,80 +1623,11 @@ internal fun VerticalMovies(
                                         }
                                     }
 
-                                    if (!drama) {
+                                    if (immersive) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) { SocialActions() }
+                                    } else if (!drama) {
                                         Spacer(Modifier.width(ParkGap.s))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            val book = remember(source, current) {
-                                                val isPost = current.attachment != null || current.item.optString("presentation") == "post"
-                                                val media = if (isPost) "article" else "video"
-                                                val domain = current.item.optString("contentDomain").ifBlank { site?.optString("category").orEmpty().ifBlank { "shortvideo" } }
-                                                DownloadBook(
-                                                    source = source,
-                                                    work = current.work,
-                                                    title = current.title.ifBlank { current.work },
-                                                    media = media,
-                                                    domain = domain,
-                                                    cover = current.coverUrl.ifBlank { null },
-                                                    singleChapterId = if (isPost) null else current.episode,
-                                                )
-                                            }
-                                            CompositionLocalProvider(LocalContentColor provides Color.White) {
-                                                if (current.attachment != null || current.item.optString("presentation") == "post") {
-                                                    BundleDownload(
-                                                        store = store,
-                                                        prefs = prefs,
-                                                        book = book,
-                                                        scope = current.item.optJSONObject("downloadScope"),
-                                                        tint = Color.White,
-                                                    )
-                                                } else if (capabilities == null || capabilities.optBoolean("videos", true)) {
-                                                    DetailDownload(
-                                                        store = store,
-                                                        book = book,
-                                                        episodes = listOf(OfflineChapter(current.episode, current.title)),
-                                                        prefs = prefs,
-                                                    )
-                                                }
-                                            }
-                                            if (canComment) {
-                                                IconButton(onClick = { showComments = true }) {
-                                                    Icon(
-                                                        painterResource(R.drawable.comment_action),
-                                                        contentDescription = prefs.tr("评论"),
-                                                        tint = Color.White,
-                                                    )
-                                                }
-                                            }
-                                            WorkFavoriteAction(
-                                                store = store,
-                                                prefs = prefs,
-                                                source = source,
-                                                id = current.work,
-                                                summary = current.item,
-                                                favorite = favorite,
-                                                catalog = catalog,
-                                                changed = { favorite = it },
-                                                navigate = { targetWork -> onOpenDetail?.invoke(targetWork) },
-                                            ) { enabled, trigger ->
-                                                IconButton(enabled = enabled, onClick = trigger) {
-                                                    Icon(
-                                                        painterResource(if (favorite) R.drawable.favorites_selected else R.drawable.nav_favorites),
-                                                        contentDescription = prefs.tr(if (favorite) "取消应用内收藏" else "应用内收藏"),
-                                                        modifier = Modifier.size(28.dp),
-                                                        tint = if (favorite) MaterialTheme.colorScheme.primary else Color.White,
-                                                    )
-                                                }
-                                            }
-                                            if (canInteract) {
-                                                IconButton(onClick = { showInteraction = true }) {
-                                                    Icon(
-                                                        painterResource(R.drawable.thumb_up_action),
-                                                        contentDescription = prefs.tr("原站互动"),
-                                                        tint = Color.White,
-                                                    )
-                                                }
-                                            }
-                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) { StandardClipActions() }
                                     }
                                 }
                             }
@@ -1557,7 +1698,7 @@ internal fun VerticalMovies(
                                 }
                             },
                             dismiss = { showWorkActions = false },
-                            details = {
+                            details = if (immersive) null else { ->
                                 showWorkActions = false
                                 onOpenDetail?.invoke(current.item)
                             },

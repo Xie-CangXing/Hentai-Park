@@ -102,15 +102,26 @@ internal fun GameDownloadEntry(row: JSONObject, store: ProgressStore, prefs: Rea
             Box(Modifier.weight(1f)) {
                 RemoteText(row.getJSONObject("item").optString("title"), prefs.autoTranslate, prefs, MaterialTheme.typography.titleSmall)
             }
-            if (!active) Box {
-                var menu by remember(key) { mutableStateOf(false) }
-                IconButton(enabled = !busy, onClick = { menu = true }) {
-                    Icon(painterResource(R.drawable.more_action), prefs.tr("更多"))
+            if (!active) {
+                var confirmRemove by remember(key) { mutableStateOf(false) }
+                IconButton(enabled = !busy, onClick = { confirmRemove = true }) {
+                    Icon(
+                        painterResource(R.drawable.delete_action),
+                        prefs.tr("移除任务（保留文件）"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(prefs.tr("移除任务（保留文件）"), color = MaterialTheme.colorScheme.error) },
-                        onClick = { menu = false; change("remove") })
-                }
+                if (confirmRemove) AlertDialog(
+                    onDismissRequest = { confirmRemove = false },
+                    title = { Text(prefs.tr("移除任务（保留文件）")) },
+                    text = { Text(row.getJSONObject("item").optString("title")) },
+                    dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(prefs.tr("取消")) } },
+                    confirmButton = {
+                        TextButton(onClick = { confirmRemove = false; change("remove") }) {
+                            Text(prefs.tr("移除"), color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                )
             }
         }
         SelectionContainer { Column {

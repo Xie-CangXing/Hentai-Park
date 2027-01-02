@@ -806,7 +806,7 @@ export function SubscriptionEventDestination({ id, navigate }: { id: string; nav
   }, [id, item, navigate]);
   if (state.error || (state.data && !item)) return <section>
     <Notice error={state.error || t('内容不存在或已被删除')} />
-    {state.error && <button type="button" onClick={state.reload}>{t('重试')}</button>}
+    {state.error && <button type="button" className="chip" onClick={state.reload}>{t('重试')}</button>}
     <a href="/subscriptions?view=updates">{t('订阅更新')}</a>
   </section>;
   return <p role="status">{t('正在读取更新…')}</p>;

@@ -3,6 +3,7 @@ import { useConversationInput } from './conversation-input.js';
 import { t } from './i18n.js';
 
 export type ComposerHandle = Pick<ReturnType<typeof useConversationInput>, 'flush' | 'afterSave'> & {
+  hasText: () => boolean;
   discard: () => void;
 };
 
@@ -26,6 +27,7 @@ export const TavernComposer = forwardRef<ComposerHandle, Props>(function TavernC
   const input = useConversationInput(asset, conversation);
   const draft = input.value;
   useImperativeHandle(ref, () => ({
+    hasText: () => draft.length > 0,
     flush: input.flush,
     discard: () => input.change('', true),
     afterSave: input.afterSave,

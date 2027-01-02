@@ -590,6 +590,7 @@ struct FavoritesFeed {
     cursor: RefCell<Value>,
     visited_cursors: RefCell<HashSet<String>>,
     seen_ids: RefCell<HashSet<String>>,
+    playback: browse::ShortList,
     card_size: Cell<Option<(i32, i32)>>,
     empty_streak: Cell<u8>,
     total_shown: Cell<usize>,
@@ -636,6 +637,7 @@ fn start_favorites_feed(shell: Rc<Shell>, page: Page, manifest: Rc<Value>, folde
         cursor: RefCell::new(Value::Null),
         visited_cursors: RefCell::new(HashSet::new()),
         seen_ids: RefCell::new(HashSet::new()),
+        playback: Default::default(),
         card_size: Cell::new(None),
         empty_streak: Cell::new(0),
         total_shown: Cell::new(0),
@@ -678,7 +680,7 @@ impl FavoritesFeed {
             self.page.clone(),
             source.clone(),
             park_ffi::BrowseMethod::Favorites,
-            json!([args]),
+            json!([args.clone()]),
             move |result| {
                 state.loading.set(false);
                 clear(&state.footer);
@@ -735,6 +737,7 @@ impl FavoritesFeed {
                 };
 
                 let covers = browse::Covers::default();
+                state.playback.borrow_mut().0.extend_from_slice(&visible);
                 for item in &visible {
                     let card = browse::build_work_card(
                         &state.shell,
@@ -744,6 +747,7 @@ impl FavoritesFeed {
                         h,
                         false,
                         &covers,
+                        &state.playback,
                     );
                     let child = gtk::FlowBoxChild::new();
                     child.set_widget_name(&string(item,"title"));
@@ -778,6 +782,9 @@ impl FavoritesFeed {
                     state.visited_cursors.borrow_mut().insert(next.to_string())
                 };
                 let more = data["hasNext"] == true && cursor_ok;
+                state.playback.borrow_mut().1 = more.then(|| json!({
+                    "method":"favorites", "args":[args], "cursor":next
+                }));
                 state.has_next.set(more);
                 state.next_page.set(page_num + 1);
                 *state.cursor.borrow_mut() = next;

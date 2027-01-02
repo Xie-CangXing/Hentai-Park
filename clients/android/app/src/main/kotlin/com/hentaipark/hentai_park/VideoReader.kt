@@ -61,16 +61,31 @@ internal data class VideoQueueActions(
 @Composable
 internal fun VideoReader(store: ProgressStore, work: LibraryWork, chapter: OfflineChapter, prefs: ReaderPreferences,
                          select: (String) -> Unit, back: () -> Unit, description: String = "", clipSeed:JSONObject?=null,
-                         queue: VideoQueueActions? = null) {
-    var display by rememberSaveable(work.source,work.workId) { mutableStateOf(VideoDisplay.Inline) }
-    if (display!=VideoDisplay.Inline && work.contentDomain=="aiDrama" && work.chapters.size>1) {
-        val seed = clipSeed ?: JSONObject().put("id", work.workId).put("title", work.title)
-        val clips=remember(work,seed) { work.chapters.map { MovieClip(work.workId,it.id,it.title,seed) } }
+                         queue: VideoQueueActions? = null, moveWork: ((Int) -> Unit)? = null, startVertical: Boolean = false,
+                         videoSite: JSONObject? = null) {
+    val drama = work.contentDomain == "aiDrama"
+    val vertical = queue == null && (drama || work.contentDomain == "shortvideo")
+    if (vertical && prefs.verticalPlaybackMode == "ask") {
+        VerticalModePrompt(prefs, back)
+        return
+    }
+    val immersive = vertical && prefs.verticalPlaybackMode == "immersive"
+    var display by rememberSaveable(work.source,work.workId) { mutableStateOf(if (startVertical) VideoDisplay.Portrait else VideoDisplay.Inline) }
+    if (immersive || (display != VideoDisplay.Inline && drama && (work.chapters.size > 1 || moveWork != null))) {
+        val clips = remember(work, clipSeed, description) {
+            val seed = clipSeed?.let { JSONObject(it.toString()) } ?: JSONObject()
+            seed.put("id", work.workId).put("title", work.title).put("contentDomain", work.contentDomain).put("mediaKind", "video")
+            if (description.isNotBlank()) seed.put("description", description)
+            work.chapters.map { MovieClip(work.workId, it.id, it.title, seed) }
+        }
         var current by rememberSaveable(work.source,work.workId) { mutableStateOf(chapter.id) }
-        VerticalMovies(store,work.source,clips,clips.indexOfFirst { it.episode==chapter.id }.coerceAtLeast(0),true,prefs,{},{
-            display=VideoDisplay.Inline
-            if(current!=chapter.id) select(current)
-        },focused={ current=it.episode }, scopeTitle = work.title, dramaWork = work)
+        VerticalMovies(store,work.source,clips,clips.indexOfFirst { it.episode==chapter.id }.coerceAtLeast(0),drama,prefs,{},{
+            if (immersive) back() else {
+                display = VideoDisplay.Inline
+                if (current != chapter.id) select(current)
+            }
+        },focused={ current=it.episode }, scopeTitle = work.title, dramaWork = work, moveWork = moveWork,
+            site = videoSite.takeUnless { work.downloaded })
         return
     }
     // 倍速跟随作品保留：换集会重建播放器，选好的倍速不应回到 1 倍。
@@ -697,38 +712,62 @@ private fun ChapterVideo(store:ProgressStore,work:LibraryWork,chapter:OfflineCha
         if (queue?.saveFailed == true) Text(prefs.tr("保存失败"))
         if (saveError) TextButton(onClick = { save() }) { Text(prefs.tr("保存失败，请重试")) }
         val fallbackControls = webTarget != null || error != null
-        if (!fullscreen || error != null) Row(Modifier.displayCutoutPadding().horizontalScroll(rememberScrollState())) {
+        if (!fullscreen || error != null) Row(
+            Modifier
+                .displayCutoutPadding()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = ParkGap.page, vertical = ParkGap.xs),
+            horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
             if (!fallbackControls && work.chapters.size > 1) {
-                FilterChip(selected = autoplay, onClick = { changeAutoplay(!autoplay) },
-                    label = { Text(prefs.tr("自动连播")) })
+                ParkFilterChip(
+                    selected = autoplay,
+                    onClick = { changeAutoplay(!autoplay) },
+                    label = { Text(prefs.tr("自动连播")) },
+                )
             }
-            queue?.previous?.let { TextButton(onClick = { leave(it) }) { Text(prefs.tr("上一集")) } }
-            queue?.next?.let { TextButton(onClick = { leave(it) }) { Text(prefs.tr("下一集")) } }
+            queue?.previous?.let { ParkTool(prefs.tr("上一集"), R.drawable.previous_chapter) { leave(it) } }
+            queue?.next?.let { ParkTool(prefs.tr("下一集"), R.drawable.next_chapter) { leave(it) } }
             // 网页播放和原生播放失败时没有画面控制层，仍允许切集和换线路。
             if (fallbackControls && work.chapters.size > 1) Box {
-                TextButton(onClick = { menu = "episodes" }) { Text(prefs.tr("选集")) }
-                DropdownMenu(menu == "episodes", { menu = null }) {
-                    val index=work.chapters.indexOfFirst { it.id==chapter.id }
-                    for ((offset,label) in listOf(-1 to "上一集",1 to "下一集")) {
-                        val target=work.chapters.getOrNull(index+offset)
-                        DropdownMenuItem(text={Text(prefs.tr(label))},enabled=target!=null,onClick={
-                            menu=null
-                            target?.let { leave { select(it.id) } }
-                        })
-                    }
-                    work.chapters.forEach { row -> DropdownMenuItem(text = { Text(row.title) }, onClick = {
+                ParkMenuChip(prefs.tr("选集"), active = false, onClick = { menu = "episodes" })
+                ParkDropdownMenu(menu == "episodes", { menu = null }) {
+                    val index = work.chapters.indexOfFirst { it.id == chapter.id }
+                    val prev = work.chapters.getOrNull(index - 1)
+                    val next = work.chapters.getOrNull(index + 1)
+                    ParkMenuItem(prefs.tr("上一集"), R.drawable.previous_chapter, enabled = prev != null) {
                         menu = null
-                        if (row.id != chapter.id) leave { select(row.id) }
-                    }) }
+                        prev?.let { leave { select(it.id) } }
+                    }
+                    ParkMenuItem(prefs.tr("下一集"), R.drawable.next_chapter, enabled = next != null) {
+                        menu = null
+                        next?.let { leave { select(it.id) } }
+                    }
+                    ParkMenuSection(showDivider = true)
+                    work.chapters.forEach { row ->
+                        ParkChoiceMenuItem(
+                            label = row.title,
+                            selected = row.id == chapter.id,
+                        ) {
+                            menu = null
+                            if (row.id != chapter.id) leave { select(row.id) }
+                        }
+                    }
                 }
             }
             if (fallbackControls && lines != null && options.size > 1) Box {
-                TextButton(onClick = { menu = "quality" }) { Text(options.getOrNull(line)?.label ?: prefs.tr("清晰度")) }
-                DropdownMenu(menu == "quality", { menu = null }) {
-                    options.forEachIndexed { index, option -> DropdownMenuItem(text = { Text(option.label) }, onClick = {
-                        menu = null
-                        switchLine(index)
-                    }) }
+                ParkMenuChip(options.getOrNull(line)?.label ?: prefs.tr("清晰度"), active = false, onClick = { menu = "quality" })
+                ParkDropdownMenu(menu == "quality", { menu = null }) {
+                    options.forEachIndexed { index, option ->
+                        ParkChoiceMenuItem(
+                            label = option.label,
+                            selected = index == line,
+                        ) {
+                            menu = null
+                            switchLine(index)
+                        }
+                    }
                 }
             }
         }

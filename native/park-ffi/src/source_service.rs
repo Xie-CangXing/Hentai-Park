@@ -14,7 +14,7 @@ mod host_video;
 #[cfg(target_os = "windows")]
 pub use host_live::{host_live_lines, HostLiveGrant, HostLiveRecording};
 #[cfg(target_os = "windows")]
-pub use host_video::host_episode_lines;
+pub use host_video::{host_episode_lines, HostVideoLine};
 pub use host_video::open_host_video;
 mod accounts;
 mod availability;

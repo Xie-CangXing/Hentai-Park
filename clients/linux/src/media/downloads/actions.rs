@@ -153,6 +153,7 @@ pub(super) fn toolbar(
         });
     });
     cleanup.set_halign(gtk::Align::Start);
+    cleanup.add_css_class("park-danger");
     batch.append(&cleanup);
     batch.set_visible(false);
     Batch {
@@ -241,9 +242,7 @@ fn bulk(window: &gtk::ApplicationWindow, app: Rc<App>, resume: bool, shown: Targ
     });
 }
 
-pub(crate) fn limits(parent: &gtk::ApplicationWindow, app: Rc<App>) {
-    let window = child(&app, parent, &app.tr("下载并发设置"), 460, 300);
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+pub(crate) fn limit_fields(body: &gtk::Box, app: &App) -> Vec<(&'static str, gtk::SpinButton, u64)> {
     let mut fields = Vec::new();
     for (key, title, default) in [
         ("downloadSiteConcurrency", "同时下载站点数", 3),
@@ -257,11 +256,19 @@ pub(crate) fn limits(parent: &gtk::ApplicationWindow, app: Rc<App>) {
         line.append(&name);
         let field = gtk::SpinButton::with_range(1., 8., 1.);
         field.set_tooltip_text(Some(&app.tr(title)));
+        name.set_mnemonic_widget(Some(&field));
         line.append(&field);
         body.append(&line);
         fields.push((key, field, default));
     }
     body.append(&gtk::Label::builder().label(app.tr("站点与作品并发适用于漫画、视频、小说和游戏直链。并发页数仅用于漫画图片。调低上限不会中断正在下载的任务。")).wrap(true).build());
+    fields
+}
+
+fn limits(parent: &gtk::ApplicationWindow, app: Rc<App>) {
+    let window = child(&app, parent, &app.tr("下载并发设置"), 460, 300);
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let fields = limit_fields(&body, &app);
     let save = gtk::Button::with_label(&app.tr("保存"));
     body.append(&save);
     body.set_sensitive(false);
@@ -287,12 +294,14 @@ pub(crate) fn limits(parent: &gtk::ApplicationWindow, app: Rc<App>) {
                 .map(|(key, field, _)| ((*key).to_owned(), Value::from(field.value_as_int())))
                 .collect::<Vec<_>>();
             glib::spawn_future_local(async move {
+                let changes = values.clone();
                 let result = gio::spawn_blocking(move || {
                     let _gate = park_storage::recovery::gate(&dir, true).map_err(|_| ())?;
                     park_storage::backup::set_preferences(&dir, values.into_iter()).map_err(|_| ())
                 })
                 .await;
                 if matches!(result, Ok(Ok(()))) {
+                    app.apply_preferences(changes);
                     start_queue(&app);
                     window.close();
                 } else {
@@ -359,7 +368,7 @@ pub(super) fn game_row(
             continue;
         }
         let (weak, app, ids) = (window.downgrade(), app.clone(), ids.clone());
-        panel.append(&control(&app.clone().tr(label), move || {
+        let btn = control(&app.clone().tr(label), move || {
             let Some(window) = weak.upgrade() else { return };
             let (app, ids) = (app.clone(), ids.clone());
             glib::spawn_future_local(async move {
@@ -392,10 +401,14 @@ pub(super) fn game_row(
                     notice(&window, &app, "操作失败，请重试");
                 }
             });
-        }));
+        });
+        if action == "remove" {
+            btn.add_css_class("park-danger");
+        }
+        panel.append(&btn);
     }
+    list.add_css_class("park-download-card");
     list.append(&panel);
-    list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 }
 
 #[derive(Clone)]

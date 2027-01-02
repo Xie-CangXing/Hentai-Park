@@ -87,8 +87,9 @@ struct VoiceTimelineGeometry {
     let rows=currentSection.map(choices) ?? []
     let node=rows.first{$0.id==subtitle} ?? rows.first
     let request=CueRequest(track:currentSection?.id ?? "",node:node?.id ?? "",retry:retry)
-    VStack(alignment:.leading) {
-      HStack {Button(tr("返回"),action:close);Spacer();Text(tr("当前曲目")).font(.headline)}
+    VStack(alignment:.leading, spacing: 0) {
+      ParkSubpageHeader(title: tr("当前曲目"), backLabel: tr("返回"), back: close)
+      VStack(alignment: .leading, spacing: 10) {
       Toggle(tr("自动连播"),isOn:$state.autoplay)
       Toggle(tr("合并曲目时间轴与字幕"),isOn:$state.joined)
         .onChange(of:state.joined){_ in selected=current;subtitle="";drag=nil}
@@ -147,7 +148,11 @@ struct VoiceTimelineGeometry {
           Button { select(request.track,cues[i].startMs) } label:{Text(verbatim:cues[i].text)}
         }.id(request)
       } else {Text(tr("暂无内容")).foregroundColor(.secondary)}
-    }.padding().task(id:request){
+      }
+      .padding()
+    }
+    .parkPageSurface()
+    .task(id:request){
       cues=[];loaded=nil;failed=false;wait=false
       guard let node else{return}
       wait=true
@@ -182,8 +187,8 @@ struct VoiceWorkInformation {
   }
   var body:some View {
     let info=visible
-    VStack(alignment:.leading) {
-      HStack {Text(tr("作品详情")).font(.headline);Spacer();Button(tr("返回"),action:close)}
+    VStack(alignment:.leading, spacing: 0) {
+      ParkSubpageHeader(title: tr("作品详情"), backLabel: tr("返回"), back: close)
       ScrollView {
         VStack(alignment:.leading,spacing:10) {
           Text(verbatim:info.title).font(.title2)
@@ -193,9 +198,11 @@ struct VoiceWorkInformation {
           if !info.tags.isEmpty {Text(verbatim:info.tags.joined(separator:" · "))}
           if let uploaded=info.uploaded,!uploaded.isEmpty {Text(verbatim:uploaded)}
           if let body=info.description,!body.isEmpty {Text(verbatim:body)}
-        }.frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
+        }.frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).padding()
       }
-    }.padding().task(id:key) {
+    }
+    .parkPageSurface()
+    .task(id:key) {
       stored=nil
       guard let session else{return}
       let match=try? await session.storedVoiceInfo(key)
@@ -443,8 +450,9 @@ enum VoiceScriptPage {
   @State private var retry=0
   @State private var failed=false
   var body:some View {
-    VStack(alignment:.leading,spacing:12){
-      HStack{Button(tr("返回"),action:close);Text(node.name).font(.headline).lineLimit(2)}
+    VStack(alignment:.leading,spacing:0){
+      ParkSubpageHeader(title: node.name, backLabel: tr("返回"), back: close)
+      Group {
       if let image{
         ParkImageViewer(image: image, title: node.name, tr: tr).id(node.id)
       } else if let text{
@@ -456,7 +464,11 @@ enum VoiceScriptPage {
       } else if failed{
         Text(tr("加载失败"));Button(tr("重试")){retry+=1}
       } else{ParkPageLoading()}
-    }.padding().task(id:retry){
+      }
+      .padding()
+    }
+    .parkPageSurface()
+    .task(id:retry){
       failed=false;image=nil;text=nil;offsets=[0]
       do{
         let bytes=try await session.voiceAttachment(library,key:key,node:node.id)
@@ -493,9 +505,8 @@ enum VoiceScriptPage {
   @State private var failed = false
 
   var body: some View {
-    VStack(alignment: .leading) {
-      Button(tr("返回"), action: dismiss).padding(.horizontal)
-      Text(node.name).font(.headline).padding(.horizontal)
+    VStack(alignment: .leading, spacing: 0) {
+      ParkSubpageHeader(title: node.name, backLabel: tr("返回"), back: dismiss)
       if let cues {
         List(cues.indices, id: \.self) { index in
           let cue = cues[index]
@@ -503,8 +514,11 @@ enum VoiceScriptPage {
             Button(cue.text) { seek(cue.startMs); dismiss() }
           } else { Text(cue.text) }
         }
-      } else if failed { Button(tr("重试")) { attempt += 1 } } else { ParkPageLoading() }
-    }.task(id: attempt) {
+        .parkPageSurface()
+      } else if failed { Button(tr("重试")) { attempt += 1 }.buttonStyle(ParkGlassPillButtonStyle()).padding() } else { ParkPageLoading() }
+    }
+    .parkPageSurface()
+    .task(id: attempt) {
       do {
         failed = false
         cues = try await session.voiceCues(library, key: key, node: node.id)
@@ -542,8 +556,15 @@ enum VoiceScriptPage {
             self.selected = track
           }).id(current)
       } else if failed {
-        Button(tr("返回"), action: back)
-        Button(tr("重试")) { attempt += 1 }
+        VStack(spacing: 0) {
+          ParkSubpageHeader(title: workTitle, backLabel: tr("返回"), back: back)
+          VStack(spacing: ParkGap.m) {
+            ParkEmptyStateView(icon: "exclamationmark.triangle", title: tr("加载失败"))
+            Button(tr("重试")) { attempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .parkPageSurface()
       } else { ParkPageLoading() }
     }.task(id: attempt) {
       guard folder == nil else { return }

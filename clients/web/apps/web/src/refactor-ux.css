@@ -197,6 +197,10 @@
     white-space: nowrap;
   }
 
+  @media (min-width: 840px) and (any-pointer: fine) {
+    .segmented-tabs .segmented-tab { min-height: 32px !important; padding: 4px 14px !important; }
+  }
+
   @media (any-pointer: coarse) {
     .segmented-tabs .segmented-tab { min-height: 44px !important; }
   }
@@ -609,6 +613,11 @@
     max-width: min(440px, calc(100vw - 24px));
     height: calc(100dvh - 24px);
     max-height: calc(100dvh - 24px);
+  }
+  @media (min-width: 1024px) {
+    .adaptive-sheet-right {
+      max-width: min(520px, calc(100vw - 24px));
+    }
   }
 
   .adaptive-sheet::backdrop,
@@ -1824,6 +1833,49 @@
     to { transform: rotate(360deg); }
   }
 
+  .source-desktop-panel {
+    margin: 0 0 16px;
+    padding: 16px 20px;
+    border: 1px solid var(--browse-border);
+    border-radius: 16px;
+    background: var(--browse-surface);
+  }
+  .source-desktop-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .source-desktop-panel-header h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+  .source-desktop-panel > h3 {
+    margin: 16px 0 6px;
+    font-size: 14px;
+    color: var(--browse-muted);
+  }
+  .source-desktop-panel .source-search-form {
+    padding-block: 8px;
+  }
+  .folder-reader-active {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .folder-reader-active > :not(.folder-reader-stage) {
+    display: none;
+  }
+  .folder-reader-stage {
+    width: 100%;
+  }
+  .folder-reader-canvas {
+    width: 100%;
+    max-width: none;
+    border-radius: 16px;
+  }
+
   .source-quick-actions {
     display: flex;
     justify-content: flex-start;
@@ -2088,33 +2140,157 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    gap: 6px;
     min-width: 40px;
     min-height: 40px;
-    padding: 0 10px;
+    padding: 0 12px;
+  }
+
+  @media (max-width: 839px) {
+    .rankings-page .ranking-header-btn {
+      padding: 0;
+      min-width: 44px;
+      min-height: 44px;
+    }
+    .rankings-page .ranking-action-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 
   .ranking-controls {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-
-  .rankings-page label.ranking-field {
     display: flex;
     flex-direction: column;
-    align-items: stretch;
-    justify-content: center;
-    gap: 2px;
-    margin: 0;
-    padding: 8px 14px;
+    margin-bottom: 14px;
+    border: 1px solid var(--browse-border);
     border-radius: 14px;
-    background: var(--control-surface);
-    min-width: 0;
-    text-align: start;
+    background: var(--browse-surface);
   }
 
-  .rankings-page .ranking-field > span,
+  .ranking-primary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 10px 14px;
+    border-radius: 13px;
+  }
+
+  .ranking-segmented {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--control-surface);
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .app-shell .ranking-segment {
+    flex: none;
+    min-height: 34px;
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--browse-muted);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .app-shell .ranking-segment.active {
+    background: var(--browse-surface);
+    color: var(--browse-text);
+    font-weight: 600;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
+  }
+
+  .rankings-page label.ranking-inline-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 0 4px 0 12px;
+    min-height: 36px;
+    border-radius: 10px;
+    background: var(--control-surface);
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+
+  .rankings-page .ranking-inline-select > span {
+    font-size: 12px;
+    color: var(--browse-muted);
+    white-space: nowrap;
+    flex: none;
+  }
+
+  .rankings-page .ranking-inline-select > select {
+    border: 0;
+    border-radius: 8px;
+    box-shadow: none;
+    padding: 4px 28px 4px 6px;
+    margin: 0;
+    background-color: transparent;
+    color: var(--browse-text);
+    font-size: 13px;
+    font-weight: 500;
+    min-height: 34px;
+    line-height: 1.35;
+    max-width: 100%;
+  }
+
+  .rankings-page .ranking-inline-board {
+    max-width: min(100%, 340px);
+  }
+
+  .ranking-divider {
+    width: 1px;
+    height: 22px;
+    background: var(--browse-border);
+    flex: none;
+  }
+
+  .ranking-secondary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 10px 14px;
+    background: var(--control-surface);
+    border-top: 1px solid var(--browse-border);
+    border-radius: 0 0 13px 13px;
+  }
+
+  .ranking-filter-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--browse-muted);
+    white-space: nowrap;
+    flex: none;
+  }
+
+  .ranking-secondary-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .rankings-page .ranking-secondary-bar label.ranking-inline-select {
+    background: var(--browse-surface);
+  }
+
   .ranking-field-label {
     display: block;
     text-align: start;
@@ -2123,44 +2299,53 @@
     line-height: 1.25;
   }
 
-  .rankings-page .ranking-field > select {
-    width: 100%;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    padding: 2px 24px 2px 0;
-    margin: 0;
-    background-color: transparent;
-    color: var(--browse-text);
-    font-size: 14px;
-    font-weight: 500;
-    min-height: 26px;
-    line-height: 1.4;
+  .ranking-multi-option {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
-  .ranking-multi-option {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+  .ranking-multi-option .multi-pill-group {
+    min-width: 0;
+    padding: 0;
+  }
+
+  .ranking-multi-option .chip[aria-pressed='true'] {
+    box-shadow: inset 0 0 0 1px var(--control-accent);
   }
 
   .ranking-status-note {
-    grid-column: 1 / -1;
     margin: 0;
+    padding: 0 14px 10px;
     font-size: 13px;
     color: var(--browse-muted);
+  }
+
+  .ranking-controls > .status {
+    margin: 10px 14px;
   }
 
   .ranking-meta-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 10px 16px;
     margin-bottom: 8px;
     font-size: 13px;
     color: var(--browse-muted);
+  }
+
+  .ranking-meta-bar:empty {
+    display: none;
+  }
+
+  .ranking-metric {
+    margin-inline-end: auto;
   }
 
   .rankings-page label.ranking-inline-picker {
@@ -2459,9 +2644,25 @@
   }
 
   @media (max-width: 839px) {
-    .ranking-controls {
-      grid-template-columns: 1fr;
+    .ranking-primary-bar {
+      padding: 10px;
       gap: 8px;
+    }
+
+    .rankings-page label.ranking-inline-select,
+    .rankings-page .ranking-inline-board {
+      flex: 1 1 100%;
+      max-width: none;
+      justify-content: space-between;
+    }
+
+    .rankings-page .ranking-inline-select > select {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .ranking-divider {
+      display: none;
     }
 
     .ranking-actions {

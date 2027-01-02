@@ -2424,5 +2424,15 @@
   "软件已是最新版本": "La aplicación está actualizada",
   "确认升级": "Actualizar",
   "官方发布页": "Página oficial",
-  "不再提醒": "No volver a recordar"
+  "不再提醒": "No volver a recordar",
+  "浏览": "Explorar",
+  "书库": "Biblioteca",
+  "工具": "Herramientas",
+  "隐藏作品": "Ocultar obras",
+  "显示作品": "Mostrar obras",
+  "竖屏播放模式": "Modo de reproducción vertical",
+  "标准模式": "Estándar",
+  "沉浸模式": "Inmersivo",
+  "首次播放时询问": "Preguntar al reproducir por primera vez",
+  "标准模式保留原有布局，沉浸模式以画面为主，操作靠右。稍后可在设置中更改。": "El modo estándar mantiene el diseño actual. El inmersivo da prioridad al vídeo y sitúa los controles a la derecha. Puedes cambiarlo en Ajustes."
 }

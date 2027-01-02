@@ -41,8 +41,8 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: List<LibraryWork>,
-    sites: List<JSONObject>, initialDomain: String, revision: Int, initialDomains: Set<String>?, resume: (LibraryWork) -> Unit,
-    details: (LibraryWork) -> Unit, changed: () -> Unit, back: () -> Unit) {
+    sites: List<JSONObject>, initialDomain: String, revision: Int, initialDomains: Set<String>?, resume: (LibraryWork, List<LibraryWork>) -> Unit,
+    details: (LibraryWork, List<LibraryWork>) -> Unit, changed: () -> Unit, back: () -> Unit) {
     var positions by remember { mutableStateOf<List<HistoryPosition>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
@@ -117,7 +117,7 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
         }
     }
     fun read(row: LibraryWork, p: HistoryPosition) {
-        if (p.pageCount > 0 || p.position != null || row.media in setOf("video", "voice")) resume(row) else details(row)
+        if (p.pageCount > 0 || p.position != null || row.media in setOf("video", "voice")) resume(row, visible.map { it.first }) else details(row, visible.map { it.first })
     }
     BackHandler(selecting) { cancelSelection() }
     val locale = remember(prefs.language) { prefs.language.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag) ?: Locale.getDefault() }
@@ -162,12 +162,13 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
     val domainChoices = remember(prefs, domains) { listOf("" to prefs.tr("全部域")) + domains.map { it to prefs.tr(domainNames[it] ?: it) } }
     val sourceChoices = remember(prefs, sources, manifests) { listOf("" to prefs.tr("全部站点")) + sources.map { it to name(it) } }
     val domainMenu: @Composable () -> Unit = {
-        HistoryScopeMenu(domainLabel, domain.isNotEmpty() || limitedDomains != null, domainChoices) {
+        HistoryScopeMenu(domainLabel, domain.isNotEmpty() || limitedDomains != null,
+            if (limitedDomains != null) "\u0000" else domain, domainChoices) {
             inheritedScope=false;domain = it; site = ""; cancelSelection()
         }
     }
     val sourceMenu: @Composable () -> Unit = {
-        HistoryScopeMenu(if (site.isEmpty()) prefs.tr("全部站点") else name(site), site.isNotEmpty(), sourceChoices) {
+        HistoryScopeMenu(if (site.isEmpty()) prefs.tr("全部站点") else name(site), site.isNotEmpty(), site, sourceChoices) {
             inheritedScope=false;site = it
             if (it.isNotEmpty()) domain = manifests[it]?.optString("category") ?: works.firstOrNull { row -> row.source == it }?.let(::category).orEmpty()
             cancelSelection()
@@ -280,7 +281,7 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
                                 }, trailingContent = {
                                     if (!selecting) IconButton(onClick = { read(row,p) }) { Icon(painterResource(R.drawable.play_action),prefs.tr("继续") + " · " + row.title) }
                                 }, modifier = if (selecting) Modifier.toggleable(id(p) in selectedIds, role = Role.Checkbox) { toggle(p) }
-                                    else Modifier.combinedClickable(onClick = { details(row) }, onLongClickLabel = prefs.tr("选择记录"), onLongClick = { toggle(p) }))
+                                    else Modifier.combinedClickable(onClick = { details(row, visible.map { it.first }) }, onLongClickLabel = prefs.tr("选择记录"), onLongClick = { toggle(p) }))
                         }
                     }
                 }
@@ -327,7 +328,7 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
                     }
                 }
             },
-            confirmButton = { TextButton(enabled = !saving, onClick = { remove(targets) }) { Text(prefs.tr(if (saveFailed) "重试" else if (clearing) "清空" else "移除")) } },
+            confirmButton = { TextButton(enabled = !saving, onClick = { remove(targets) }) { Text(prefs.tr(if (saveFailed) "重试" else if (clearing) "清空" else "移除"), color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(enabled = !saving, onClick = { confirming = null }) { Text(prefs.tr("取消")) } })
     }
 }
@@ -361,12 +362,17 @@ private fun HistoryProgressLabel(row: LibraryWork, position: HistoryPosition, pr
 }
 
 @Composable
-private fun HistoryScopeMenu(label: String, active: Boolean, choices: List<Pair<String,String>>, change: (String)->Unit) {
+private fun HistoryScopeMenu(label: String, active: Boolean, selectedKey: String, choices: List<Pair<String, String>>, change: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         ParkMenuChip(label, active, { expanded = true })
-        DropdownMenu(expanded, onDismissRequest={expanded=false}) {
-            choices.forEach { (key,name) -> DropdownMenuItem(text={Text(name)}, onClick={expanded=false;change(key)}) }
+        ParkDropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            choices.forEach { (key, name) ->
+                ParkChoiceMenuItem(
+                    label = name,
+                    selected = key == selectedKey,
+                ) { expanded = false; change(key) }
+            }
         }
     }
 }

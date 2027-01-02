@@ -128,6 +128,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     var recordingsRevision by remember { mutableIntStateOf(0) }
     val activity=androidx.activity.compose.LocalActivity.current as? MainActivity
     var discover by rememberSaveable { mutableStateOf(false) }
+    var onlineSeed by remember { mutableStateOf<PlaybackSeed?>(null) }
     var onlinePreview by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var onlineSource by rememberSaveable { mutableStateOf<String?>(null) }
     var onlineId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -156,11 +157,12 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
         "discovery:" + org.json.JSONArray(listOf(onlineSource, onlineId, onlineEpisode, aggregate, specialty, homeDomain, subscriptionEventKey))
     }
     fun openDiscovery(site: String? = null, id: String? = null, episode: String? = null,
-                      preview: org.json.JSONObject? = null, special: String = "", search: Boolean = false) {
+                      preview: org.json.JSONObject? = null, special: String = "", search: Boolean = false, seed: PlaybackSeed? = null) {
         onlineSource = site
         onlineId = id
         onlineEpisode = episode
         onlinePreview = preview
+        onlineSeed = seed
         specialty = special
         aggregate = search
         subscriptionEventKey = null
@@ -177,7 +179,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     LaunchedEffect(activity?.subscriptionLink){
         if(activity?.subscriptionLink==true){
             domainStates.removeState(discoveryRoute)
-            onlineSource=null;onlineId=null;onlineEpisode=null;onlinePreview=null;aggregate=false;specialty=""
+            onlineSource=null;onlineId=null;onlineEpisode=null;onlinePreview=null;onlineSeed=null;aggregate=false;specialty=""
             subscriptionEventKey=null;subscriptionDetail=null
             discover=false;tavern=false;session=null;plugins=false;backups=false;libraryUpdates=false;subscriptions=true
             subscriptionEvents=true;subscriptionNotificationEntry=true
@@ -276,17 +278,17 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
             SubscriptionRead(key, onlineSource.orEmpty(), onlineId.orEmpty(), onlineEpisode, subscriptionPost, subscriptionDetail)
         } else null
         CompositionLocalProvider(LocalSubscriptionRead provides notificationRead) {
-        Discovery(store,prefs,onlineSource,onlineId,onlineEpisode,aggregate,homeDomain,onlinePreview,specialty,
+        Discovery(store,prefs,onlineSource,onlineId,onlineEpisode,aggregate,homeDomain,onlinePreview,specialty,onlineSeed,
             initialCatalog = shelves.catalog.orEmpty(), manageSites={siteOrder=true},enterDomain = { chosen ->
             domainStates.removeState(discoveryRoute)
             homeDomain = chosen; tab = 0; history = false; discover = false; aggregate = false
             specialty = ""
             subscriptionEventKey = null
             subscriptionDetail = null
-            onlineSource = null; onlineId = null; onlineEpisode = null; onlinePreview = null
+            onlineSource = null; onlineId = null; onlineEpisode = null; onlinePreview = null; onlineSeed = null
         }) {
             domainStates.removeState(discoveryRoute)
-            discover=false;onlineSource=null;onlineId=null;onlineEpisode=null;onlinePreview=null;aggregate=false;specialty="";subscriptionEventKey=null;subscriptionDetail=null;retry++
+            discover=false;onlineSource=null;onlineId=null;onlineEpisode=null;onlinePreview=null;onlineSeed=null;aggregate=false;specialty="";subscriptionEventKey=null;subscriptionDetail=null;retry++
         }
         }
         }
@@ -367,12 +369,38 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                         Text(prefs.tr(if (selected.invalidDownload) "下载记录恢复失败" else "未完成"), Modifier.padding(16.dp))
                     }
                     item {
-                        if (tab == 1 && selected.source != "local") TextButton(onClick = {
-                            openDiscovery(selected.source, selected.workId)
-                        }) { Text(prefs.tr("作品详情")) }
-                        if (canManage) TextButton(onClick = { manage = !manage },
-                            modifier = Modifier.padding(horizontal = ParkGap.s)) {
-                            Text(prefs.tr("管理") + " · " + prefs.tr(if (manage) "收起" else "展开"))
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = ParkGap.xs),
+                            verticalArrangement = Arrangement.spacedBy(ParkGap.s),
+                        ) {
+                            if (tab == 1 && selected.source != "local") {
+                                ParkTool(prefs.tr("作品详情"), R.drawable.open_external) {
+                                    openDiscovery(selected.source, selected.workId)
+                                }
+                            }
+                            if (canManage) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) {
+                                            manage = !manage
+                                        }.padding(horizontal = ParkGap.m, vertical = ParkGap.s),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
+                                    ) {
+                                        Icon(painterResource(R.drawable.tune), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(prefs.tr("管理"), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                                        Icon(
+                                            painterResource(if (manage) R.drawable.expand_less else R.drawable.expand_more),
+                                            null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     if (manage && canManage) item {
@@ -391,28 +419,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     }
                 }
                 return@Column
-            }
-            fun openDetails(row: LibraryWork) {
-                if (row.source == "local" || row.downloaded && shelves.catalog?.none { it.optString("key") == row.source } == true) {
-                    source = row.source; workId = row.workId; detail = true
-                } else if (row.source == "tavern-session") session = row.workId
-                else openDiscovery(row.source, row.workId)
-            }
-            fun open(row: LibraryWork) {
-                if (row.source == "tavern-session") {
-                    session = row.workId
-                } else if (tab == 1 && row.downloaded && row.isVoiceWork) {
-                    // A downloaded track only describes the offline subset of a voice directory.
-                    openDetails(row)
-                } else if (!row.downloaded && (tab == 1 || row.media != "video" || row.contentDomain in setOf("shortvideo","aiDrama","asmr"))) {
-                    val episode = row.historyChapter.takeIf { tab == 0 && (row.media in setOf("comic", "novel") || row.contentDomain in setOf("aiDrama","asmr")) }
-                    openDiscovery(row.source, row.workId, episode)
-                } else {
-                    source = row.source; workId = row.workId
-                    val resume = row.chapters.find { it.id == row.historyChapter } ?: row.chapters.firstOrNull().takeIf { row.historyChapter == null }
-                    detail = tab != 0 || resume == null
-                    chapterId = if (detail) null else resume?.id
-                }
             }
             fun openDownload(row: LibraryWork, direct: Boolean) {
                 source=row.source
@@ -483,6 +489,36 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     else -> rows
                 }
             } }
+            fun playback(row: LibraryWork, siblings: List<LibraryWork>): PlaybackSeed? {
+                if ((row.contentDomain ?: siteByKey[row.source]?.optString("category")) !in setOf("shortvideo","aiDrama")) return null
+                return PlaybackSeed(siblings.filter { it.source == row.source }.map { item ->
+                    org.json.JSONObject(item.favoriteSummary()).apply {
+                        item.chapters.singleOrNull()?.let { put("singleChapterId", it.id) }
+                    }
+                })
+            }
+            fun openDetails(row: LibraryWork, siblings: List<LibraryWork> = entries) {
+                if (row.source == "local" || row.downloaded && shelves.catalog?.none { it.optString("key") == row.source } == true) {
+                    source = row.source; workId = row.workId; detail = true
+                } else if (row.source == "tavern-session") session = row.workId
+                else openDiscovery(row.source, row.workId, seed = playback(row, siblings))
+            }
+            fun open(row: LibraryWork, siblings: List<LibraryWork> = entries) {
+                if (row.source == "tavern-session") {
+                    session = row.workId
+                } else if (tab == 1 && row.downloaded && row.isVoiceWork) {
+                    // A downloaded track only describes the offline subset of a voice directory.
+                    openDetails(row)
+                } else if (!row.downloaded && (tab == 1 || row.media != "video" || row.contentDomain in setOf("shortvideo","aiDrama","asmr"))) {
+                    val episode = row.historyChapter.takeIf { tab == 0 && (row.media in setOf("comic", "novel") || row.contentDomain in setOf("aiDrama","asmr")) }
+                    openDiscovery(row.source, row.workId, episode, seed = playback(row, siblings))
+                } else {
+                    source = row.source; workId = row.workId
+                    val resume = row.chapters.find { it.id == row.historyChapter } ?: row.chapters.firstOrNull().takeIf { row.historyChapter == null }
+                    detail = tab != 0 || resume == null
+                    chapterId = if (detail) null else resume?.id
+                }
+            }
             fun keyOf(row: LibraryWork) = row.source to row.workId
             val activeFavoriteFilters = if (tab == 1) prefs.activeFavoriteFilters() else emptyList()
             val filtered = filters.active || activeFavoriteFilters.isNotEmpty()
@@ -603,7 +639,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     confirmButton = { TextButton(enabled = valid && !bulkWorking, onClick = {
                         confirmingDownloads = emptyList()
                         scope.launch { runBulk(targets) { row -> store.deleteDownload(row.source, row.workId, emptyList()) } }
-                    }) { Text(prefs.tr("删除")) } },
+                    }) { Text(prefs.tr("删除"), color = MaterialTheme.colorScheme.error) } },
                 )
             }
             if (favoriteAction == "remove" && selectedRows.isNotEmpty() && selectedWorks == selectionKeys) {
@@ -613,7 +649,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     confirmButton = { TextButton(onClick = {
                         favoriteAction = ""
                         scope.launch { runBulk { row -> store.saveWorkSummary(row.source, row.favoriteSummary(), false) } }
-                    }) { Text(prefs.tr("取消收藏")) } })
+                    }) { Text(prefs.tr("取消收藏"), color = MaterialTheme.colorScheme.error) } })
             }
             if (favoriteAction == "categories" && selectedRows.isNotEmpty() && selectedWorks == selectionKeys) {
                 val single = selectedRows.singleOrNull()
@@ -634,8 +670,8 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 }
                 return@Column
             }
-            fun openShelf(site: String, item: org.json.JSONObject?) {
-                openDiscovery(site, item?.getString("id"), preview = item)
+            fun openShelf(site: String, item: org.json.JSONObject?, seed: PlaybackSeed?) {
+                openDiscovery(site, item?.getString("id"), preview = item, seed = seed)
             }
             val selectionBottomBar: (@Composable () -> Unit)? = if (!phoneSelectionBottomBar) null else {
                 {
@@ -830,7 +866,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                                 if(match!=null) openDetails(match)
                                 else openDiscovery(site, id)
                             }) { row, resume ->
-                            if (resume) open(row) else openDetails(row)
+                            if (resume) open(row, rows) else openDetails(row, rows)
                         }
                     }
                 }
@@ -915,7 +951,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 val queueActions = tab == 2 && !selectionMode && (
                     entries.any { it.canChangeQueue(true) || it.canChangeQueue(false) } ||
                     visibleGames.any { it.optString("status") in setOf("paused", "failed", "queued", "running") })
-                var showDownloadFilters by rememberSaveable { mutableStateOf(false) }
                 // 筛选与状态提示共用一行，录制、异常下载和游戏任务单列，不计入普通作品序号。
                 val showLibraryTools = filtered || filters.query.isNotEmpty() || tabRows.isNotEmpty() ||
                     (tab == 2 && (gameTasks.isNotEmpty() || !recordingsData?.getOrNull().isNullOrEmpty()))
@@ -960,14 +995,11 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     }
                     if (tab == 1 || tab == 2) {
                         if (showLibraryTools) item(key = "filters/$tab") {
-                            if (tab == 2 && !filtered && filters.query.isEmpty()) {
-                                TextButton(onClick = { showDownloadFilters = !showDownloadFilters }) {
-                                    Text(prefs.tr("分类") + " · " + prefs.tr(if (showDownloadFilters) "收起" else "展开"))
-                                }
-                            }
-                            if (tab != 2 || filtered || filters.query.isNotEmpty() || showDownloadFilters)
-                                LibraryScopeChoices(tabRows, filters, prefs,store,shelves.catalog.orEmpty(),retry,
-                                if (tab == 2) recordingsData?.getOrNull().orEmpty() else emptyList(), if (tab == 2) gameTasks else emptyList())
+                            LibraryScopeChoices(
+                                tabRows, filters, prefs, store, shelves.catalog.orEmpty(), retry,
+                                if (tab == 2) recordingsData?.getOrNull().orEmpty() else emptyList(),
+                                if (tab == 2) gameTasks else emptyList(),
+                            )
                             if (tab == 1 && filtered && !selectionMode) {
                                 val hidden = tabRows.size - entries.size
                                 val summary = activeFavoriteFilters.ifEmpty { listOf(prefs.tr("筛选已启用")) } +
@@ -1119,7 +1151,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                                 repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
-                        tab != 0 -> libraryRows(store, prefs, entries, ::open, selectionMode, selectedWorks, { toggleSelection(it) },
+                        tab != 0 -> libraryRows(store, prefs, entries, { open(it) }, selectionMode, selectedWorks, { toggleSelection(it) },
                             filters.translation.enabled(prefs), if(tab==1)favoriteStats else null,
                             downloadOpen=if(tab==2) { row, direct -> if(direct || row.media=="bundle")openDownload(row,true) else openDetails(row) } else null,
                             queueOnline=queueOnline,
@@ -1162,44 +1194,73 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                         } else {
                             var recentChanges by remember(undo) { mutableStateOf(false) }
                             if (recentChanges) undo.RecentChangesSheet { recentChanges = false }
-                            val actions = buildList<Pair<String, () -> Unit>> {
-                                if (undo.hasRecentChanges) add(undo.recentTitle to { recentChanges = true })
-                                if (shelves.catalog.orEmpty().any { it.optBoolean("favorites") && it.optBoolean("enabled",true) })
-                                    add("原站收藏" to { siteShelf = true })
-                                add("播放列表" to { authorPlaylists = true })
-                                if (filters.uncategorized || filters.category.isNotEmpty()) add("检查当前分类的更新" to { refresh() })
-                                add("检查全部更新" to { refresh(allFavorites = true) })
-                                add("管理分类" to { categories = true })
-                            }
-                            LibraryHeader(rootLabels[tab], prefs, filters, isGrid, !bulkWorking && !clearingFilters, {
-                                scope.launch {
-                                    try {
-                                        prefs.setLibraryGrid(false, !isGrid)
-                                        libraryAnchors[1].update(lists[1], if (isGrid) 1 else columns, entries.size, libraryHeaders)
-                                        bulkError = false
-                                    }
-                                    catch (_: StorageException) { bulkError = true }
+                            val actions = buildList {
+                                var libraryStarted = false
+                                fun addLibrary(key: String, icon: Int, onClick: () -> Unit) {
+                                    add(LibraryMenuAction(key, icon, onClick, sectionBefore = if (!libraryStarted) "书库" else null))
+                                    libraryStarted = true
                                 }
-                            }, actions, onUpdates={ shelfUpdates=true }, select = beginSelection, showTools = showLibraryTools)
+                                if (undo.hasRecentChanges) addLibrary(undo.recentTitle, R.drawable.restore_order) { recentChanges = true }
+                                if (shelves.catalog.orEmpty().any { it.optBoolean("favorites") && it.optBoolean("enabled", true) })
+                                    addLibrary("原站收藏", R.drawable.favorites_selected) { siteShelf = true }
+                                addLibrary("播放列表", R.drawable.playlist_play) { authorPlaylists = true }
+
+                                var manageStarted = false
+                                fun addManage(key: String, icon: Int, onClick: () -> Unit) {
+                                    add(LibraryMenuAction(key, icon, onClick, sectionBefore = if (!manageStarted) "管理" else null))
+                                    manageStarted = true
+                                }
+                                if (filters.uncategorized || filters.category.isNotEmpty()) {
+                                    addManage("检查当前分类的更新", R.drawable.refresh_action) { refresh() }
+                                }
+                                addManage("检查全部更新", R.drawable.refresh_action) { refresh(allFavorites = true) }
+                                addManage("管理分类", R.drawable.category_action) { categories = true }
+                            }
+                            LibraryHeader(
+                                rootLabels[tab], prefs, filters, isGrid, !bulkWorking && !clearingFilters,
+                                toggleGrid = {
+                                    scope.launch {
+                                        try {
+                                            prefs.setLibraryGrid(false, !isGrid)
+                                            libraryAnchors[1].update(lists[1], if (isGrid) 1 else columns, entries.size, libraryHeaders)
+                                            bulkError = false
+                                        } catch (_: StorageException) { bulkError = true }
+                                    }
+                                },
+                                actions = actions,
+                                onUpdates = { shelfUpdates = true },
+                                select = beginSelection,
+                                showTools = showLibraryTools,
+                                activeFilter = filters.advanced || activeFavoriteFilters.isNotEmpty(),
+                            )
                             PullToRefreshBox(isRefreshing=refreshing,onRefresh={refresh()}) { content() }
                         }
                     }
                 } else if (tab == 2) {
                     Column(Modifier.fillMaxSize()) {
                         if (!selectionMode) {
-                            LibraryHeader(rootLabels[tab], prefs, filters, isGrid, !bulkWorking, {
-                                scope.launch {
-                                    try {
-                                        prefs.setLibraryGrid(true, !isGrid)
-                                        libraryAnchors[2].update(lists[2], if (isGrid) 1 else columns, entries.size, libraryHeaders)
-                                        bulkError = false
+                            LibraryHeader(
+                                rootLabels[tab], prefs, filters, isGrid, !bulkWorking,
+                                toggleGrid = {
+                                    scope.launch {
+                                        try {
+                                            prefs.setLibraryGrid(true, !isGrid)
+                                            libraryAnchors[2].update(lists[2], if (isGrid) 1 else columns, entries.size, libraryHeaders)
+                                            bulkError = false
+                                        } catch (_: StorageException) { bulkError = true }
                                     }
-                                    catch (_: StorageException) { bulkError = true }
-                                }
-                            }, listOf("导入本地漫画" to importComic, "只读文件夹" to { folderLibrary = true },
-                                "导出文件" to { exportFiles=true },
-                                "下载并发设置" to { concurrencySheet=true }, "管理分类" to { categories=true },
-                                "录制分卷" to { recordings=true }), select = beginSelection, showTools = showLibraryTools)
+                                },
+                                actions = listOf(
+                                    LibraryMenuAction("导入本地漫画", R.drawable.folder_action, importComic, sectionBefore = "文件"),
+                                    LibraryMenuAction("只读文件夹", R.drawable.folder_action, { folderLibrary = true }),
+                                    LibraryMenuAction("导出文件", R.drawable.save_action, { exportFiles = true }),
+                                    LibraryMenuAction("录制分卷", R.drawable.video_file, { recordings = true }),
+                                    LibraryMenuAction("下载并发设置", R.drawable.tune, { concurrencySheet = true }, sectionBefore = "管理"),
+                                    LibraryMenuAction("管理分类", R.drawable.category_action, { categories = true }),
+                                ),
+                                select = beginSelection,
+                                showTools = showLibraryTools,
+                            )
                         } else LibrarySelectionHeader(
                             prefs, selectedRows.size, entries.size, !bulkWorking,
                             ::clearSelection, ::selectAll, showActions = !phoneSelectionBottomBar,

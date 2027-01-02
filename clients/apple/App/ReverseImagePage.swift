@@ -320,50 +320,73 @@ private struct ReverseCropView:View {
   }
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 14) {
-        Text(tr("拖动选区或调整四条边界，只保留要搜索的部分。"))
-        preview
-        if let pixels = editor.pixels {
-          Text(tr("选区 {width} × {height} 像素")
-            .replacingOccurrences(of: "{width}", with: String(Int(pixels.width)))
-            .replacingOccurrences(of: "{height}", with: String(Int(pixels.height))))
-            .font(.headline).monospacedDigit()
-        } else if !Edge.allCases.contains(where: editor.invalid) {
-          Text(tr("选区的宽度和高度都至少需要 2 像素。")).font(.callout)
+    let controls = VStack(alignment: .leading, spacing: 14) {
+      if let pixels = editor.pixels {
+        Text(tr("选区 {width} × {height} 像素")
+          .replacingOccurrences(of: "{width}", with: String(Int(pixels.width)))
+          .replacingOccurrences(of: "{height}", with: String(Int(pixels.height))))
+          .font(.headline).monospacedDigit()
+      } else if !Edge.allCases.contains(where: editor.invalid) {
+        Text(tr("选区的宽度和高度都至少需要 2 像素。")).font(.callout)
+      }
+      edge("裁剪左边界", .left)
+      edge("裁剪右边界", .right)
+      edge("裁剪上边界", .top)
+      edge("裁剪下边界", .bottom)
+      if failed {
+        Label(tr("无法生成裁剪图片。请缩小选区后重试。"), systemImage: "exclamationmark.circle")
+          .font(.callout).fixedSize(horizontal: false, vertical: true)
+      }
+      if let side = editor.correction, editor.width >= 2, editor.height >= 2 {
+        Button(tr("检查裁剪范围")) { focused = side }.buttonStyle(ParkGlassPillButtonStyle())
+      }
+      ParkAdaptiveToolbar { _ in
+        Button(tr("取消"), action: cancel).keyboardShortcut(.cancelAction).parkSecondaryAction()
+        Button(tr("重置")) {
+          focused = nil
+          editor = ReverseCropEditor(width: input.image.width, height: input.image.height)
+          failed = false
+        }.parkSecondaryAction()
+        Button(tr("应用裁剪")) {
+          focused = nil
+          guard let pixels = editor.pixels, let piece = input.image.cropping(to: pixels),
+                let picture = try? SearchInputPicture.encode(piece) else {
+            failed = true
+            return
+          }
+          apply(picture)
+        }.parkProminentAction().disabled(editor.pixels == nil)
+      }
+    }
+    GeometryReader { proxy in
+      if proxy.size.width >= 720 {
+        HStack(alignment: .top, spacing: ParkGap.l) {
+          VStack(alignment: .leading, spacing: ParkGap.m) {
+            Text(tr("拖动选区或调整四条边界，只保留要搜索的部分。"))
+              .foregroundStyle(.secondary)
+            preview
+              .frame(maxWidth: .infinity, maxHeight: max(360, proxy.size.height - 80))
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+          Divider()
+          ScrollView {
+            controls
+          }
+          .frame(width: min(380, max(300, proxy.size.width * 0.38)))
         }
-        edge("裁剪左边界", .left)
-        edge("裁剪右边界", .right)
-        edge("裁剪上边界", .top)
-        edge("裁剪下边界", .bottom)
-        if failed {
-          Label(tr("无法生成裁剪图片。请缩小选区后重试。"), systemImage: "exclamationmark.circle")
-            .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .padding()
+      } else {
+        ScrollView {
+          VStack(spacing: 14) {
+            Text(tr("拖动选区或调整四条边界，只保留要搜索的部分。"))
+            preview
+            controls
+          }.padding()
         }
-        if let side = editor.correction, editor.width >= 2, editor.height >= 2 {
-          Button(tr("检查裁剪范围")) { focused = side }.buttonStyle(ParkGlassPillButtonStyle())
-        }
-        ParkAdaptiveToolbar { _ in
-          Button(tr("取消"), action: cancel).keyboardShortcut(.cancelAction).parkSecondaryAction()
-          Button(tr("重置")) {
-            focused = nil
-            editor = ReverseCropEditor(width: input.image.width, height: input.image.height)
-            failed = false
-          }.parkSecondaryAction()
-          Button(tr("应用裁剪")) {
-            focused = nil
-            guard let pixels = editor.pixels, let piece = input.image.cropping(to: pixels),
-                  let picture = try? SearchInputPicture.encode(piece) else {
-              failed = true
-              return
-            }
-            apply(picture)
-          }.parkProminentAction().disabled(editor.pixels == nil)
-        }
-      }.padding()
+      }
     }
     #if os(macOS)
-    .frame(minWidth: 320, idealWidth: 460, minHeight: 320, idealHeight: 620)
+    .frame(minWidth: 520, idealWidth: 880, minHeight: 460, idealHeight: 640)
     #else
     .toolbar {
       ToolbarItemGroup(placement: .keyboard) {
@@ -529,33 +552,71 @@ private struct ReverseCropView:View {
           ParkSubpageHeader(title: tr("图片反搜"), backLabel: tr("返回"), back: back) {
             Button(tr("反搜历史")) { showHistory = true }.parkSecondaryAction()
           }
-          List {
-            imagePicker
-            if initializationFailed { Button(tr("重试")) { attempt += 1 } }
-            else if engines.isEmpty { Text(tr("没有启用的反搜服务")) }
-            else {
-              VStack(alignment: .leading, spacing: 12) {
-                selectionHeader("选择服务（可多选）", sites: engines)
-                ForEach(["general", "gallery", "anime", "jav"], id: \.self) { key in
-                  let titles = ["general": "通用", "gallery": "本子", "anime": "里番", "jav": "JAV"]
-                  let members = engines.filter { ($0.reverseCategory ?? "general") == key }
-                  if !members.isEmpty {
-                    selectionHeader(titles[key] ?? key, sites: members)
-                    ParkFlowLayout { ForEach(members) { site in serviceChoice(site) } }
+          GeometryReader { proxy in
+            let serviceControls = Group {
+              if initializationFailed { Button(tr("重试")) { attempt += 1 } }
+              else if engines.isEmpty { Text(tr("没有启用的反搜服务")) }
+              else {
+                VStack(alignment: .leading, spacing: 12) {
+                  selectionHeader("选择服务（可多选）", sites: engines)
+                  ForEach(["general", "gallery", "anime", "jav"], id: \.self) { key in
+                    let titles = ["general": "通用", "gallery": "本子", "anime": "里番", "jav": "JAV"]
+                    let members = engines.filter { ($0.reverseCategory ?? "general") == key }
+                    if !members.isEmpty {
+                      selectionHeader(titles[key] ?? key, sites: members)
+                      ParkFlowLayout { ForEach(members) { site in serviceChoice(site) } }
+                    }
                   }
-                }
-                Text(tr("点击搜索后，图片会上传至所选服务；请勿上传私人或敏感图片")).font(.caption).foregroundStyle(.secondary)
-                if querying {
-                  HStack { ProgressView(); Button(tr("取消")) { clearInFlight(); note = "已取消" }.parkSecondaryAction() }
-                } else {
-                  Button { requestUpload(engines.map(\.key).filter(selected.contains)) } label: {
-                    Text(tr("开始反搜")).frame(maxWidth: .infinity)
-                  }.parkProminentAction().disabled(input == nil || selected.isEmpty).accessibilityIdentifier("reverse-start")
+                  Text(tr("点击搜索后，图片会上传至所选服务；请勿上传私人或敏感图片")).font(.caption).foregroundStyle(.secondary)
+                  if querying {
+                    HStack { ProgressView(); Button(tr("取消")) { clearInFlight(); note = "已取消" }.parkSecondaryAction() }
+                  } else {
+                    Button { requestUpload(engines.map(\.key).filter(selected.contains)) } label: {
+                      Text(tr("开始反搜")).frame(maxWidth: .infinity)
+                    }.parkProminentAction().disabled(input == nil || selected.isEmpty).accessibilityIdentifier("reverse-start")
+                  }
                 }
               }
             }
-            if let note {Text(tr(note))}
-            if !rows.isEmpty || !failures.isEmpty {resultList}
+            if proxy.size.width >= 760 {
+              HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                  VStack(alignment: .leading, spacing: ParkGap.l) {
+                    imagePicker
+                    Divider()
+                    serviceControls
+                  }
+                  .padding(ParkGap.page)
+                }
+                .frame(width: min(440, max(340, proxy.size.width * 0.42)))
+                Divider()
+                Group {
+                  if note != nil || !rows.isEmpty || !failures.isEmpty {
+                    List {
+                      if let note { Text(tr(note)) }
+                      if !rows.isEmpty || !failures.isEmpty { resultList }
+                    }
+                    .parkPageSurface()
+                  } else {
+                    ParkEmptyStateView(
+                      icon: "photo",
+                      title: tr("寻找图片出处"),
+                      subtitle: tr("从截图或插画查找出处，再用作品名或番号搜索资源")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                  }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+              }
+            } else {
+              List {
+                imagePicker
+                serviceControls
+                if let note { Text(tr(note)) }
+                if !rows.isEmpty || !failures.isEmpty { resultList }
+              }
+              .parkPageSurface()
+            }
           }
         }
       }

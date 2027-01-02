@@ -2424,5 +2424,15 @@
   "软件已是最新版本": "The app is up to date",
   "确认升级": "Update",
   "官方发布页": "Official release page",
-  "不再提醒": "Do not remind me again"
+  "不再提醒": "Do not remind me again",
+  "浏览": "Browse",
+  "书库": "Library",
+  "工具": "Tools",
+  "隐藏作品": "Hide works",
+  "显示作品": "Show works",
+  "竖屏播放模式": "Vertical playback mode",
+  "标准模式": "Standard",
+  "沉浸模式": "Immersive",
+  "首次播放时询问": "Ask on first playback",
+  "标准模式保留原有布局，沉浸模式以画面为主，操作靠右。稍后可在设置中更改。": "Standard keeps the current layout. Immersive puts the video first, with actions on the right. You can change this later in Settings."
 }

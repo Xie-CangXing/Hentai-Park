@@ -90,13 +90,14 @@ internal fun OrderHandle(list: LazyListState, key: Any, enabled: Boolean, label:
                 }
             } finally { if (active) { active = false; latestMoving(false) } }
         }, contentAlignment=Alignment.Center) { Icon(painterResource(R.drawable.drag_handle), label) }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            for ((target, text) in listOf(previous to "上移", next to "下移")) {
-                if (target == null) continue
-                DropdownMenuItem(text = { Text(prefs.tr(text)) }, onClick = {
-                    expanded = false
-                    if (enabled) latestMove(target)
-                })
+        ParkDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            ParkMenuItem(prefs.tr("上移"), R.drawable.arrow_up, enabled = previous != null) {
+                expanded = false
+                if (enabled && previous != null) latestMove(previous)
+            }
+            ParkMenuItem(prefs.tr("下移"), R.drawable.arrow_down, enabled = next != null) {
+                expanded = false
+                if (enabled && next != null) latestMove(next)
             }
         }
     }
@@ -123,9 +124,8 @@ internal fun FavoriteCategories(store: ProgressStore, prefs: ReaderPreferences, 
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: StorageException) { failed = true }
     }
-    ModalBottomSheet(onDismissRequest = { if (!saving) dismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .7f).padding(horizontal = 16.dp)) {
+    AdaptiveSheet(onDismiss = { if (!saving) dismiss() }, prefs = prefs, maxHeightFraction = 0.7f) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(prefs.tr(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 ParkSecondaryButton(enabled = rows != null && !saving, onClick = { createError = null; newName = "" }) { Text(prefs.tr("新建")) }

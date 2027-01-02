@@ -51,7 +51,7 @@ internal sealed class SourceHeader
         _title = title;
         _name = new TextBlock
         {
-            Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 17,
+            Text = title, FontFamily = ParkTheme.SansFont, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 17,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
         };
         ToolTipService.SetToolTip(_name, title);
@@ -67,7 +67,7 @@ internal sealed class SourceHeader
         });
         var buttons = new StackPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 4,
+            Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center,
             Children = { _search, Layout, Filter, _expand },
         };
         Grid.SetColumn(buttons, 1);
@@ -128,7 +128,7 @@ internal sealed class SourceHeader
     {
         var height = Math.Max(0, _page.ActualHeight - _page.Padding.Top - _page.Padding.Bottom - _page.RowSpacing);
         var scale = CoverLayoutHelper.TextScaleFactor();
-        var compact = height < 340 * scale || (_page.ActualWidth < 710 * scale && height < 480 * scale);
+        var compact = height < 280 * scale || (_page.ActualWidth < 520 * scale && height < 400 * scale);
         _tools.Spacing = compact ? 6 : _page.RowSpacing;
         _feeds.Padding = new Thickness(0, 0, 0, compact ? 2 : 10);
         _strip.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;

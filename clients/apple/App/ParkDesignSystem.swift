@@ -45,6 +45,14 @@ enum ParkRadii {
     static let large: CGFloat = 24
 }
 
+private struct ParkSeedColorKey: EnvironmentKey { static let defaultValue: UInt32 = 0 }
+extension EnvironmentValues {
+    var parkSeedColor: UInt32 {
+        get { self[ParkSeedColorKey.self] }
+        set { self[ParkSeedColorKey.self] = newValue }
+    }
+}
+
 enum ParkPalette {
     static func surface(_ scheme: ColorScheme) -> Color {
         #if os(iOS)
@@ -110,12 +118,33 @@ enum ParkPalette {
         #endif
     }
 
-    static func defaultAccent(_ scheme: ColorScheme) -> Color {
-        Color.accentColor
+    static func defaultAccent(_ scheme: ColorScheme, seed: UInt32 = 0) -> Color {
+        seed == 0 ? Color.accentColor : Color(parkRGB: seed)
     }
 
-    static func onAccent(_ scheme: ColorScheme) -> Color {
-        .white
+    static func onAccent(_ scheme: ColorScheme, seed: UInt32 = 0) -> Color {
+        if seed != 0 {
+            return contrastingForeground(for: seed)
+        }
+        #if os(iOS)
+        let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+        let color = UIColor.tintColor.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            let red = UInt32((min(1, max(0, r)) * 255).rounded())
+            let green = UInt32((min(1, max(0, g)) * 255).rounded())
+            let blue = UInt32((min(1, max(0, b)) * 255).rounded())
+            return contrastingForeground(for: (red << 16) | (green << 8) | blue)
+        }
+        #else
+        if let color = NSColor.controlAccentColor.usingColorSpace(.sRGB) {
+            let red = UInt32((min(1, max(0, color.redComponent)) * 255).rounded())
+            let green = UInt32((min(1, max(0, color.greenComponent)) * 255).rounded())
+            let blue = UInt32((min(1, max(0, color.blueComponent)) * 255).rounded())
+            return contrastingForeground(for: (red << 16) | (green << 8) | blue)
+        }
+        #endif
+        return contrastingForeground(for: scheme == .dark ? 0x0A84FF : 0x007AFF)
     }
 
     // Compare black and white against the actual sRGB fill, including generated site colors.
@@ -789,6 +818,7 @@ private struct CoverRequest: Hashable {
 
     @Environment(\.blurCovers) private var globalBlur
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.parkSeedColor) private var seedColor
     var libraryArtwork = false
     @Environment(\.dataSavingMode) private var savingMode
     @State private var frame: (CoverRequest, CGImage)?
@@ -838,14 +868,14 @@ private struct CoverRequest: Hashable {
                         if let rank {
                             Text("#\(rank)")
                                 .font(.caption2.weight(.semibold).monospacedDigit())
-                                .foregroundColor(rank <= 3 ? ParkPalette.onAccent(scheme) : .white)
+                                .foregroundColor(rank <= 3 ? ParkPalette.onAccent(scheme, seed: seedColor) : .white)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 3)
                                 .background(
                                     RoundedRectangle(cornerRadius: ParkRadii.tiny, style: .continuous)
-                                        .fill(rank <= 3 ? ParkPalette.defaultAccent(scheme) : ParkPalette.scrim)
+                                        .fill(rank <= 3 ? ParkPalette.defaultAccent(scheme, seed: seedColor) : ParkPalette.scrim)
                                 )
                         } else if let badge, !badge.isEmpty {
                             let rgb = Color.parkRGBValue(badgeColor)
@@ -1008,17 +1038,20 @@ struct ParkCoverSelection: View {
                 if multiple {
                     Image(systemName: selected ? "checkmark.square.fill" : "square")
                         .accessibilityHidden(true)
-                } else if selected {
-                    Image(systemName: "smallcircle.filled.circle")
-                        .accessibilityHidden(true)
                 }
                 if let icon {
                     Image(systemName: icon)
                         .font(.caption.weight(.medium))
                 }
                 Text(label)
-                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
+                    .hidden()
+                    .overlay {
+                        Text(label)
+                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                            .lineLimit(1)
+                    }
             }
             .foregroundColor(selected ? ParkPalette.defaultAccent(scheme) : ParkPalette.onSurface(scheme))
             .padding(.horizontal, 12)
@@ -1026,10 +1059,14 @@ struct ParkCoverSelection: View {
             .frame(minHeight: 34)
             .background(
                 Capsule()
-                    .fill(selected ? ParkPalette.defaultAccent(scheme).opacity(scheme == .dark ? 0.15 : 0.10) : ParkPalette.surfaceHigh(scheme))
+                    .fill(selected ? ParkPalette.defaultAccent(scheme).opacity(scheme == .dark ? 0.22 : 0.14) : ParkPalette.surfaceHigh(scheme))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(selected ? ParkPalette.defaultAccent(scheme).opacity(0.45) : Color.clear, lineWidth: 0.75)
             )
             #if os(iOS)
-            .frame(minHeight: 44)
+            .frame(minHeight: 44, alignment: .center)
             #endif
             .contentShape(Rectangle())
         }
@@ -1140,21 +1177,34 @@ struct ParkNativeFlowLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
         var y = bounds.minY
+        var lineWidth: CGFloat = 0
         var rowHeight: CGFloat = 0
+        var row: [(LayoutSubview, CGSize)] = []
+
+        func placeRow() {
+            var x = bounds.minX
+            for (item, size) in row {
+                item.place(at: CGPoint(x: x, y: y + (rowHeight - size.height) / 2),
+                           anchor: .topLeading, proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+        }
 
         for subview in subviews {
             let size = measure(subview, width: bounds.width)
-            if x > bounds.minX && x + size.width > bounds.maxX {
-                x = bounds.minX
+            if !row.isEmpty && lineWidth + size.width > bounds.width {
+                placeRow()
                 y += rowHeight + lineSpacing
+                row.removeAll(keepingCapacity: true)
+                lineWidth = 0
                 rowHeight = 0
             }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
+            row.append((subview, size))
+            lineWidth += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
+        placeRow()
     }
 }
 
@@ -1916,6 +1966,7 @@ struct ParkPrimaryPillButtonStyle: ButtonStyle {
     @Environment(\.parkInsideGlass) private var insideGlass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.parkSeedColor) private var seedColor
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -1924,13 +1975,13 @@ struct ParkPrimaryPillButtonStyle: ButtonStyle {
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
             #if os(iOS)
-            .frame(minHeight: 44)
+            .frame(minHeight: 44, alignment: .center)
             #endif
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26, *) {
             Group {
                 if insideGlass { base.foregroundStyle(.tint).contentShape(Capsule()) }
-                else if isEnabled { base.foregroundStyle(.white).glassEffect(.regular.tint(.accentColor).interactive(), in: Capsule()) }
+                else if isEnabled { base.foregroundStyle(ParkPalette.onAccent(scheme, seed: seedColor)).glassEffect(.regular.tint(ParkPalette.defaultAccent(scheme, seed: seedColor)).interactive(), in: Capsule()) }
                 else { base.foregroundStyle(.secondary).glassEffect(.regular, in: Capsule()) }
             }
             .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
@@ -1941,10 +1992,10 @@ struct ParkPrimaryPillButtonStyle: ButtonStyle {
     }
 
     private func fallback<V: View>(_ base: V, pressed: Bool) -> some View {
-        base.foregroundColor(ParkPalette.onAccent(scheme))
+        base.foregroundColor(ParkPalette.onAccent(scheme, seed: seedColor))
             .background(
                 Capsule(style: .continuous)
-                    .fill(ParkPalette.defaultAccent(scheme))
+                    .fill(ParkPalette.defaultAccent(scheme, seed: seedColor))
             )
             .opacity(isEnabled ? (pressed ? 0.82 : 1) : 0.45)
             .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
@@ -1961,7 +2012,7 @@ struct ParkFilterLabel: View {
             #endif
         }
         #if os(iOS)
-        .padding(.horizontal, 6).frame(minHeight: 44).contentShape(Rectangle())
+        .padding(.horizontal, 6).frame(minHeight: 44, alignment: .center).contentShape(Rectangle())
         #endif
     }
 }
@@ -1979,7 +2030,7 @@ struct ParkGlassPillButtonStyle: ButtonStyle {
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             #if os(iOS)
-            .frame(minHeight: 44)
+            .frame(minHeight: 44, alignment: .center)
             #endif
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {

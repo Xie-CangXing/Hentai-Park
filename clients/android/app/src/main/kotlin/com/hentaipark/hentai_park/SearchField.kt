@@ -246,16 +246,20 @@ internal fun SearchField(
             IconButton(onClick = { change(TextFieldValue()); clipboardError = null }) {
                 Icon(painterResource(R.drawable.close_action), prefs.tr("清空"), Modifier.size(18.dp))
             }
+        } else if (showSource) {
+            IconButton(onClick = ::pasteKeyword) {
+                Icon(
+                    painterResource(R.drawable.paste_action),
+                    prefs.tr("粘贴"),
+                    Modifier.size(20.dp),
+                    tint = colors.onSurfaceVariant,
+                )
+            }
         }
         if (multilingualSearch != null) {
-            KeywordTranslationButton(value.text.trim(), prefs, if (showSource) ::pasteKeyword else null) {
+            KeywordTranslationButton(value.text.trim(), prefs) {
                 focus.clearFocus()
                 multilingualSearch(it)
-            }
-        } else if (showSource && value.text.isEmpty()) {
-            IconButton(onClick = ::pasteKeyword) {
-                Icon(painterResource(R.drawable.paste_action), prefs.tr("粘贴"),
-                    Modifier.size(20.dp), tint = colors.onSurfaceVariant)
             }
         }
         if (multilingualSearch != null || showSource || value.text.isNotEmpty()) {

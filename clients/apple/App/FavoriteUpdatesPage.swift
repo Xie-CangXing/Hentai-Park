@@ -39,13 +39,17 @@ import SwiftUI
           self.entry = nil
         }
       } else {
-        VStack(alignment: .leading) {
-          HStack {
-            Button(tr("返回"), action: back)
-            Text(tr("书库更新")).font(.headline)
-            Spacer()
-            Button(tr("筛选")) { showFilters.toggle() }
-          }.padding(.horizontal)
+        VStack(alignment: .leading, spacing: 0) {
+          ParkSubpageHeader(title: tr("书库更新"), backLabel: tr("返回"), back: back) {
+            Button {
+              showFilters.toggle()
+            } label: {
+              Image(systemName: showFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            }
+            .buttonStyle(ParkCircleGlassButtonStyle())
+            .accessibilityLabel(Text(tr("筛选")))
+            .accessibilityAddTraits(showFilters ? [.isSelected] : [])
+          }
           List {
             if let data {
               Picker(tr("分类"), selection: $category) {
@@ -98,8 +102,11 @@ import SwiftUI
                 }.disabled(performingAction)
               }
             }
-          }.parkPageLoading(data == nil && !failed)
+          }
+          .parkPageSurface()
+          .parkPageLoading(data == nil && !failed)
         }
+        .parkPageSurface()
       }
     }.allowsHitTesting(!savingPreference).task(id: category) {
       result = nil

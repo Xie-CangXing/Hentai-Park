@@ -527,6 +527,18 @@ public struct SiteWork: Decodable, Identifiable, Sendable {
   fileprivate var bodyData: Data?
   var subscriptionPost = false
 
+  public func playbackItem(source: String, workID: String) -> SiteWork? {
+    guard !workID.isEmpty else { return nil }
+    if id == workID { return self }
+    guard let listingData, var object = try? JSONSerialization.jsonObject(with: listingData) as? [String: Any] else { return nil }
+    object["id"] = workID
+    guard let data = try? JSONSerialization.data(withJSONObject: object),
+          var item = try? JSONDecoder().decode(SiteWork.self, from: data) else { return nil }
+    item.listingSource = source
+    item.listingData = data
+    return item
+  }
+
   func listingField(_ name: String) -> Any? {
     guard let listingData, let row = try? JSONSerialization.jsonObject(with: listingData) as? [String: Any] else { return nil }
     return row[name]
@@ -1369,6 +1381,20 @@ extension ProgressSession {
       hasNext: result.hasNext == true && (result.cursor == nil || result.cursor?.value != cursor),
       cursor: result.cursor?.value, receivedCount: source.count,
       total: totalCount, sections: sections)
+  }
+
+  public func playbackRows(source: String, works: [LibraryWork]) async throws -> [SiteWork] {
+    try await run { store, _ in
+      try works.filter { $0.source == source }.compactMap { work in
+        guard let raw = try store.storedWork(source: source, work: work.workId) else { return nil }
+        let data = Data(raw.utf8)
+        guard var item = try? JSONDecoder().decode(SiteWork.self, from: data), item.id == work.workId else { return nil }
+        item.listingSource = source
+        item.listingData = data
+        item.summary = data
+        return item
+      }
+    }
   }
 
   public func siteDetail(

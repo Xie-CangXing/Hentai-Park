@@ -460,6 +460,13 @@ export function buildApp(db = new AppDatabase(), media = new MediaProxy(), optio
           const result = await catalog.reader(source, workId, chapterId, sessions.id(request), signal(request), query.preferOffline === 'true');
           const liveChatAvailable = !('offlineCandidate' in result) && catalog.manifest(source).capabilities?.liveChat === true;
           const danmakuAvailable = !('offlineCandidate' in result) && catalog.manifest(source).capabilities?.danmaku === true;
+          if (result.category === 'shortvideo' || result.category === 'aiDrama') {
+            const work = catalog.work(source, workId);
+            const commentsAvailable = !('offlineCandidate' in result) &&
+              catalog.manifest(source).capabilities?.comments === true && work.commentsAvailable !== false;
+            return {...result, liveChatAvailable, danmakuAvailable, commentsAvailable,
+              workSummary: work.summary || work.subtitle, requestId: request.id};
+          }
           return {...result, liveChatAvailable, danmakuAvailable, requestId: request.id};
         };
         router.get('/articles/:source/:workId/media/:mediaId',async request=>{if(!catalog)throw unavailable('source host unavailable');const p=request.params as Query;const source=sourceKey(p.source),workId=stringValue(p.workId,'workId',512);await catalog.detail(source,workId,signal(request));if(isBlocked(catalog.work(source,workId))&&queryObject(request).showBlocked!=='true')throw new HttpError(403,'BLOCKED','Content blocked','validation');return {...await catalog.articleMedia(source,workId,stringValue(p.mediaId,'mediaId',512),sessions.id(request),signal(request)),requestId:request.id};});

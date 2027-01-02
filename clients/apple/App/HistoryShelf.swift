@@ -510,8 +510,10 @@ private enum SiteFavoriteState: Equatable {
         .onChange(of: origin.refresh) { _ in request() }
         .onChange(of: origin.query) { _ in cancelPosition() }
         .parkSheet(item: $selected) { work in
-            SiteDetails(session: session, library: library, site: site, workId: work.id, preview: work,
-                        locale: locale, incognito: incognito, tr: tr, close: { selected = nil })
+            SitePlaybackEntry(session: session, library: library, site: site, workId: work.id, preview: work,
+                        locale: locale, incognito: incognito, tr: tr, siblings: visible, homePage: page,
+                        favorites: true, folder: folder, search: origin.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                        cursor: cursor, more: next, close: { selected = nil })
         }
         .parkSheet(isPresented: $login) {
             SiteSettingsPage(session: session, library: library, site: site, locale: locale,
@@ -751,6 +753,7 @@ enum HistoryVisible {
     let locale: String
     let incognito: Bool
     let tr: (String) -> String
+    let close: (() -> Void)?
     let resume: (LibraryWork, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.sizeCategory) private var textSize
@@ -777,13 +780,14 @@ enum HistoryVisible {
     @State private var revision = 0
 
     init(session: ProgressSession, model: LibraryModel, locale: String, incognito: Bool, tr: @escaping (String) -> String,
-         scope: Scope = .all, resume: @escaping (LibraryWork, String) -> Void) {
+         scope: Scope = .all, close: (() -> Void)? = nil, resume: @escaping (LibraryWork, String) -> Void) {
         self.session = session
         self.model = model
         self.locale = locale
         self.incognito = incognito
         self.tr = tr
         self._scope = State(initialValue: scope)
+        self.close = close
         self.resume = resume
     }
 
@@ -837,10 +841,14 @@ enum HistoryVisible {
         Group {
             if let work = target {
                 StoredSiteDetails(session: session, source: work.source, workId: work.workId, title: work.title,
-                                  locale: locale, incognito: incognito, tr: tr, back: { target = nil })
+                                  locale: locale, incognito: incognito, tr: tr, siblings: visible, back: { target = nil })
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    ParkSubpageHeader(title: tr("浏览历史"), backLabel: tr("返回"), back: { if selecting { clearSelection() } else { dismiss() } }) {
+                    ParkSubpageHeader(title: tr("浏览历史"), backLabel: tr("返回"), back: {
+                        if selecting { clearSelection() }
+                        else if let close { close() }
+                        else { dismiss() }
+                    }) {
                         if selecting {
                             let ids = Set(visible.map(\.libraryID))
                             let complete = HistoryVisible.all(ids, selected: selected)

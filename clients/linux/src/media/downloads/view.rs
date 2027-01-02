@@ -237,6 +237,7 @@ impl DownloadView {
 
     fn card(&self, window: &gtk::ApplicationWindow, row: LibraryWork, shape: Version) -> Card {
         let group = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        group.add_css_class("park-download-card");
         let name = gtk::Label::new(Some(&row.title));
         name.set_xalign(0.0);
         name.set_wrap(true);
@@ -322,26 +323,29 @@ impl DownloadView {
         if pending {
             group.append(&remove);
         } else {
-            remove.add_css_class("destructive-action");
-            secondary.append(&remove);
+            remove.add_css_class("park-danger");
+            if secondary.first_child().is_some() {
+                let row_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                row_actions.append(&remove);
+                let popover = gtk::Popover::new();
+                popover.set_child(Some(&secondary));
+                let more = gtk::MenuButton::builder()
+                    .label(self.app.tr("更多"))
+                    .halign(gtk::Align::Start)
+                    .popover(&popover)
+                    .build();
+                row_actions.append(&more);
+                group.append(&row_actions);
+            } else {
+                group.append(&remove);
+            }
         }
         if !row.chapters.is_empty() && matches!(row.media.as_str(), "comic" | "novel" | "video" | "bundle") {
             chapter_list(
                 &group, window, &self.app, row.source, row.work_id, row.media,
-                row.chapters, row.history_chapter.as_deref(), row.content_domain.as_deref() == Some("aiDrama"),
+                row.chapters, row.history_chapter.as_deref(), row.content_domain.as_deref(),
             );
         }
-        if secondary.first_child().is_some() {
-            let popover = gtk::Popover::new();
-            popover.set_child(Some(&secondary));
-            let more = gtk::MenuButton::builder()
-                .label(self.app.tr("更多"))
-                .halign(gtk::Align::Start)
-                .popover(&popover)
-                .build();
-            group.append(&more);
-        }
-        group.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         Card {
             shape,
             widget: group,
@@ -373,20 +377,7 @@ fn chapter_action(
     actions.append(&button);
     if media == "video" {
         let export = actions::export_button(window, app, actions::Export::Video(key.clone()));
-        let popover = gtk::Popover::new();
-        popover.set_child(Some(&export));
-        let label = format!("{} · {title}", app.tr("更多"));
-        let menu = gtk::MenuButton::builder()
-            .icon_name("view-more-symbolic")
-            .tooltip_text(&label)
-            .popover(&popover)
-            .build();
-        menu.update_property(&[gtk::accessible::Property::Label(&label)]);
-        let weak = popover.downgrade();
-        export.connect_clicked(move |_| {
-            if let Some(menu) = weak.upgrade() { menu.popdown(); }
-        });
-        actions.append(&menu);
+        actions.append(&export);
     }
     let (parent, app, media) = (window.downgrade(), app.clone(), media.to_owned());
     button.connect_clicked(move |_| {
@@ -413,11 +404,12 @@ fn chapter_list(
     media: String,
     chapters: Vec<OfflineChapter>,
     history: Option<&str>,
-    drama: bool,
+    domain: Option<&str>,
 ) {
     let directory = Rc::new(chapters.iter().map(|c| (c.id.clone(), c.title.clone())).collect::<Vec<_>>());
-    let drama = (media == "video" && chapters.len() > 1).then(||
-        crate::media::sequence::offline_drama(&source, &work_id, &chapters, drama, app.clone()));
+    let vertical = matches!(domain, Some("aiDrama" | "shortvideo"));
+    let drama = (media == "video" && (chapters.len() > 1 || vertical)).then(||
+        crate::media::sequence::offline_drama(&source, &work_id, &chapters, vertical, app.clone()));
     const BATCH: usize = 30;
     let resume = history.filter(|_| !app.incognito() && matches!(media.as_str(), "comic" | "novel"))
         .and_then(|id| chapters.iter().position(|c| c.id == id));

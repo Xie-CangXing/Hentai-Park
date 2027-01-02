@@ -24,9 +24,13 @@ internal static class VerticalSwipe
         }
         frame.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
-            if (pointer != null) { Cancel(); frame.ReleasePointerCaptures(); return; }
+            if (pointer != null) { Cancel(); picture.ReleasePointerCaptures(); return; }
             var point = e.GetCurrentPoint(frame);
-            if (!point.Properties.IsLeftButtonPressed || !allowed(e.OriginalSource)) return;
+            // Capture on the picture so a fast mouse drag can leave its bounds,
+            // while normal clicks still reach its tap and double-tap handlers.
+            if (e.KeyModifiers != Windows.System.VirtualKeyModifiers.None ||
+                !point.Properties.IsLeftButtonPressed || point.Properties.IsRightButtonPressed ||
+                !allowed(e.OriginalSource) || !picture.CapturePointer(e.Pointer)) return;
             pointer = e.Pointer.PointerId;
             start = point.Position;
         }), true);
@@ -39,7 +43,12 @@ internal static class VerticalSwipe
             if (!vertical)
             {
                 if (Math.Max(dx, Math.Abs(dy)) < 12) return;
-                if (Math.Abs(dy) < dx * 1.35 || !frame.CapturePointer(e.Pointer)) { Cancel(); return; }
+                if (Math.Abs(dy) < dx * 1.35)
+                {
+                    Cancel();
+                    picture.ReleasePointerCapture(e.Pointer);
+                    return;
+                }
                 vertical = true;
             }
             offset.Y = Math.Clamp(dy * .35, -80, 80);
@@ -48,20 +57,21 @@ internal static class VerticalSwipe
         frame.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) =>
         {
             if (pointer != e.Pointer.PointerId) return;
-            var dy = e.GetCurrentPoint(frame).Position.Y - start.Y;
-            var commit = vertical && Math.Abs(dy) >= Math.Clamp(frame.ActualHeight * .15, 48, 120);
-            e.Handled |= vertical;
+            var end = e.GetCurrentPoint(frame).Position;
+            var dy = end.Y - start.Y;
+            var commit = Math.Abs(dy) >= Math.Clamp(frame.ActualHeight * .12, 40, 96)
+                && Math.Abs(dy) >= Math.Abs(end.X - start.X) * 1.35;
+            e.Handled |= vertical || commit;
             Cancel();
-            frame.ReleasePointerCapture(e.Pointer);
+            picture.ReleasePointerCapture(e.Pointer);
             if (commit) move(-Math.Sign(dy));
         }), true);
         void Lost(object sender, PointerRoutedEventArgs e)
         {
             if (pointer == e.Pointer.PointerId) Cancel();
         }
-        frame.PointerCanceled += Lost;
-        frame.PointerCaptureLost += Lost;
-        frame.PointerExited += (_, e) => { if (!vertical) Lost(frame, e); };
-        frame.Unloaded += (_, _) => Cancel();
+        picture.PointerCanceled += Lost;
+        picture.PointerCaptureLost += Lost;
+        picture.Unloaded += (_, _) => Cancel();
     }
 }

@@ -606,47 +606,27 @@ private fun ComicChapterContent(
                             tint = ParkScrims.onScrim,
                         )
                     }
-                    DropdownMenu(
+                    ParkDropdownMenu(
                         expanded = choosingMode,
                         onDismissRequest = { choosingMode = false },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         comicModes.forEachIndexed { value, label ->
-                            val selected = value == mode
-                            val colors = MaterialTheme.colorScheme
-                            DropdownMenuItem(
-                                modifier = Modifier
-                                    .padding(horizontal = ParkGap.xs)
-                                    .clip(RoundedCornerShape(ParkRadii.small))
-                                    .background(if (selected) colors.secondaryContainer else Color.Transparent),
-                                leadingIcon = {
-                                    Icon(
-                                        painterResource(comicModeIcon(value)),
-                                        null,
-                                        Modifier.size(20.dp),
-                                        tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                                    )
-                                },
-                                text = {
-                                    Text(
-                                        prefs.tr(label),
-                                        color = if (selected) colors.onSecondaryContainer else colors.onSurface,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                },
-                                onClick = {
-                                    choosingMode = false
-                                    scope.launch {
-                                        try {
-                                            selectMode(value)
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Exception) {
-                                            showParkToast(context, prefs.tr("保存失败，请重试"))
-                                        }
+                            ParkChoiceMenuItem(
+                                label = prefs.tr(label),
+                                selected = value == mode,
+                                icon = comicModeIcon(value),
+                            ) {
+                                choosingMode = false
+                                scope.launch {
+                                    try {
+                                        selectMode(value)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        showParkToast(context, prefs.tr("保存失败，请重试"))
                                     }
-                                },
-                            )
+                                }
+                            }
                         }
                     }
                 }

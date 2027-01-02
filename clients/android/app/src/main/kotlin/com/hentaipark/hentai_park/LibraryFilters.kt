@@ -90,11 +90,11 @@ internal class LibraryFilters {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun DownloadFilters(filters: LibraryFilters, prefs: ReaderPreferences) {
-    ModalBottomSheet(
-        onDismissRequest = { filters.advanced = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    AdaptiveSheet(
+        onDismiss = { filters.advanced = false },
+        prefs = prefs,
     ) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
             val media = listOf("" to "全部", "comic" to "漫画", "video" to "视频", "voice" to "音声",
                 "novel" to "小说", "tavern" to "酒馆", "game" to "游戏", "article" to "吃瓜", "mixed" to "混合", "unknown" to "未知")
             val states = listOf("" to "全部", "0" to "等待中", "1" to "正在下载", "2" to "已暂停", "3" to "已完成", "4" to "下载失败")
@@ -150,36 +150,59 @@ internal fun LibrarySelectionHeader(
     }
 }
 
+internal data class LibraryMenuAction(
+    val key: String,
+    val icon: Int,
+    val onClick: () -> Unit,
+    val sectionBefore: String? = null,
+)
+
 @Composable
 internal fun FavoriteSelectionActions(
     prefs: ReaderPreferences, enabled: Boolean, wide: Boolean, categorize: () -> Unit, markRead: () -> Unit,
     migrate: () -> Unit, remove: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    ParkTool(prefs.tr("分类"), R.drawable.folder_action, enabled, categorize)
-    ParkTool(prefs.tr("标为已读"), R.drawable.read_action, enabled && !prefs.incognito, markRead)
+    ParkTool(prefs.tr("分类"), R.drawable.category_action, enabled, categorize)
     if (wide) {
+        ParkTool(prefs.tr("标为已读"), R.drawable.read_action, enabled && !prefs.incognito, markRead)
         ParkTool(prefs.tr("迁移到其他站点"), R.drawable.migrate_action, enabled, migrate)
         ParkTool(prefs.tr("取消收藏"), R.drawable.unfavorite_action, enabled, remove)
-    } else Box {
-        ParkTool(prefs.tr("更多"), R.drawable.more_action, enabled) { menu = true }
-        DropdownMenu(expanded = menu && enabled, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text(prefs.tr("迁移到其他站点")) },
-                leadingIcon = { Icon(painterResource(R.drawable.migrate_action), null) },
-                onClick = { menu = false; migrate() })
-            DropdownMenuItem(text = { Text(prefs.tr("取消收藏"), color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(painterResource(R.drawable.unfavorite_action), null) },
-                onClick = { menu = false; remove() })
+    } else {
+        ParkTool(prefs.tr("取消收藏"), R.drawable.unfavorite_action, enabled, remove)
+        Box {
+            ParkTool(prefs.tr("更多"), R.drawable.more_action, enabled) { menu = true }
+            ParkDropdownMenu(expanded = menu && enabled, onDismissRequest = { menu = false }) {
+                ParkMenuItem(
+                    label = prefs.tr("标为已读"),
+                    icon = R.drawable.read_action,
+                    enabled = !prefs.incognito,
+                ) { menu = false; markRead() }
+                ParkMenuItem(
+                    label = prefs.tr("迁移到其他站点"),
+                    icon = R.drawable.migrate_action,
+                ) { menu = false; migrate() }
+            }
         }
     }
-    if (prefs.incognito) Text(prefs.tr("无痕模式下无法更改已读状态"),
+    if (prefs.incognito && wide) Text(prefs.tr("无痕模式下无法更改已读状态"),
         Modifier.fillMaxWidth().padding(bottom = ParkGap.s), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
-internal fun LibraryHeader(title: String, prefs: ReaderPreferences, filters: LibraryFilters, grid: Boolean, enabled: Boolean,
-                          toggleGrid: () -> Unit, actions: List<Pair<String, () -> Unit>>, onUpdates: (() -> Unit)? = null,
-                          select: (() -> Unit)? = null, showTools: Boolean = true) {
+internal fun LibraryHeader(
+    title: String,
+    prefs: ReaderPreferences,
+    filters: LibraryFilters,
+    grid: Boolean,
+    enabled: Boolean,
+    toggleGrid: () -> Unit,
+    actions: List<LibraryMenuAction>,
+    onUpdates: (() -> Unit)? = null,
+    select: (() -> Unit)? = null,
+    showTools: Boolean = true,
+    activeFilter: Boolean = filters.advanced || filters.media.isNotEmpty() || filters.status.isNotEmpty(),
+) {
     var menu by remember { mutableStateOf(false) }
     var translating by remember { mutableStateOf(false) }
     if (translating) PageTranslationSheet(prefs, filters.translation, { translating = false }) { filters.translation = it }
@@ -192,16 +215,33 @@ internal fun LibraryHeader(title: String, prefs: ReaderPreferences, filters: Lib
                     Icon(painterResource(if (grid) R.drawable.list_action else R.drawable.grid_action), prefs.tr(if (grid) "切换为列表" else "切换为网格"))
                 }
                 IconToggleButton(checked=filters.advanced, enabled=enabled, onCheckedChange={ filters.advanced=it }) {
-                    Icon(painterResource(R.drawable.tune), prefs.tr(if (onUpdates != null) "筛选与排序" else "筛选"))
+                    Icon(
+                        painterResource(R.drawable.tune),
+                        prefs.tr(if (onUpdates != null) "筛选与排序" else "筛选"),
+                        tint = if (activeFilter) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    )
                 }
             }
             Box {
                 IconButton(enabled=enabled, onClick={ menu=true }) { Icon(painterResource(R.drawable.more_action), prefs.tr("更多")) }
-                DropdownMenu(expanded=menu, onDismissRequest={menu=false}) {
-                    if (showTools) DropdownMenuItem(text = { Text(prefs.tr("内容翻译")) },
-                        leadingIcon = { Icon(painterResource(R.drawable.translate_action), null) },
-                        onClick = { menu = false; translating = true })
-                    for ((key, action) in actions) DropdownMenuItem(text={Text(prefs.tr(key))},onClick={menu=false;action()})
+                ParkDropdownMenu(expanded=menu, onDismissRequest={menu=false}) {
+                    var hasSection = false
+                    if (showTools) {
+                        ParkMenuSection(prefs.tr("显示"))
+                        hasSection = true
+                        ParkMenuItem(prefs.tr("内容翻译"), R.drawable.translate_action) {
+                            menu = false; translating = true
+                        }
+                    }
+                    actions.forEachIndexed { index, item ->
+                        if (item.sectionBefore != null) {
+                            ParkMenuSection(prefs.tr(item.sectionBefore), showDivider = hasSection || index > 0)
+                            hasSection = true
+                        } else if (index == 0 && hasSection) {
+                            ParkMenuSection(showDivider = true)
+                        }
+                        ParkMenuItem(prefs.tr(item.key), item.icon) { menu = false; item.onClick() }
+                    }
                 }
             }
         }
@@ -288,12 +328,17 @@ private fun LibraryChoice(all: String, selected: String, options: Map<String, St
     var expanded by remember { mutableStateOf(false) }
     Box {
         ParkMenuChip(options[selected] ?: all, selected.isNotEmpty(), { expanded = true })
-        DropdownMenu(expanded, { expanded = false }) {
-            for ((id, text) in mapOf("" to all) + options) DropdownMenuItem(
-                text = { Text(text) },
-                onClick = { change(id); expanded = false },
-            )
-            footer?.let { (label,action) -> DropdownMenuItem(text={Text(label)},onClick={expanded=false;action()}) }
+        ParkDropdownMenu(expanded, { expanded = false }) {
+            for ((id, text) in mapOf("" to all) + options) {
+                ParkChoiceMenuItem(
+                    label = text,
+                    selected = id == selected,
+                ) { change(id); expanded = false }
+            }
+            footer?.let { (label, action) ->
+                ParkMenuSection(showDivider = true)
+                ParkMenuItem(label, R.drawable.add_action) { expanded = false; action() }
+            }
         }
     }
 }

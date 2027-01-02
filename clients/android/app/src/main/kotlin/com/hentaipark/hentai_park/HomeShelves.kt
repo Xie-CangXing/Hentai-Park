@@ -135,7 +135,7 @@ internal fun LoadHomeSites(home: HomeShelves, prefs: ReaderPreferences, active: 
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.homeShelves(home: HomeShelves, store: ProgressStore, prefs: ReaderPreferences,
                                       domain: String, active: Boolean, progress: WorkCardProgress, changed: () -> Unit,
-                                      enter: (String) -> Unit, open: (String,JSONObject?) -> Unit,
+                                      enter: (String) -> Unit, open: (String,JSONObject?,PlaybackSeed?) -> Unit,
                                       viewport: LazyListState, retryScope: kotlinx.coroutines.CoroutineScope,
                                       openDownloads: () -> Unit, inlineDomains: Boolean = false, directory: () -> Unit) {
     val catalog = home.catalog
@@ -232,7 +232,7 @@ internal fun LazyListScope.homeShelves(home: HomeShelves, store: ProgressStore, 
                     }
                     val choices = configurable[category].orEmpty()
                     if (sites.size > 1 || choices.size > 1) {
-                        CategoryMenu(home, prefs, category, title, choices, sites.size > 1, expanded)
+                        CategoryActions(home, prefs, category, title, choices, sites.size > 1, expanded)
                     }
                 }
                 if (!inlineDomains) HorizontalDivider(
@@ -263,7 +263,7 @@ internal fun LazyListScope.homeShelves(home: HomeShelves, store: ProgressStore, 
 }
 
 @Composable
-private fun CategoryMenu(
+private fun CategoryActions(
     home: HomeShelves, prefs: ReaderPreferences, category: String, title: String,
     sites: List<JSONObject>, expandable: Boolean, expanded: Boolean,
 ) {
@@ -272,16 +272,13 @@ private fun CategoryMenu(
     var failed by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var menu by remember { mutableStateOf(false) }
-    val toggle = prefs.tr(if (expanded) "收起为仅显示首个站点" else "展开域内全部站点")
-    Box {
-        IconButton(onClick = { if (!saving) menu = true }) {
-            Icon(painterResource(R.drawable.more_action), "$title · " + prefs.tr("更多"),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (expandable) DropdownMenuItem(text = { Text(toggle) }, onClick = {
-                menu = false
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (expandable) {
+            ParkTool(
+                label = prefs.tr(if (expanded) "收起" else "展开"),
+                icon = if (expanded) R.drawable.expand_less else R.drawable.expand_more,
+                enabled = !saving,
+            ) {
                 saving = true
                 scope.launch {
                     try { prefs.toggleHomeSection(category, true) }
@@ -289,12 +286,17 @@ private fun CategoryMenu(
                         android.widget.Toast.makeText(context, prefs.tr("保存失败，请重试"), android.widget.Toast.LENGTH_SHORT).show()
                     } finally { saving = false }
                 }
-            })
-            if (sites.size > 1) DropdownMenuItem(
-                text = { Text(prefs.tr("选择展示站点")) },
-                leadingIcon = { Icon(painterResource(R.drawable.tune), null) },
-                onClick = { menu = false; failed = false; choosing = true },
-            )
+            }
+        }
+        if (sites.size > 1) {
+            IconButton(enabled = !saving, onClick = { failed = false; choosing = true }) {
+                Icon(
+                    painterResource(R.drawable.tune),
+                    "$title · " + prefs.tr("选择展示站点"),
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
     if (!choosing) return
@@ -343,48 +345,36 @@ private fun CategoryMenu(
 private fun ShelfToggle(prefs: ReaderPreferences, id: String, selected: Boolean, siteName: String) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var failed by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val action = if (selected) "隐藏该站点的作品并停止自动加载" else "显示该站点的作品并自动加载"
-    val run = {
-        saving = true
-        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            try {
-                prefs.toggleHomeSection(id, false)
-                failed = false
-                android.widget.Toast.makeText(context, prefs.tr(action), android.widget.Toast.LENGTH_SHORT).show()
-            } catch (_: StorageException) {
-                failed = true
-            } finally {
-                saving = false
+    IconButton(
+        enabled = !saving,
+        onClick = {
+            saving = true
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                try {
+                    prefs.toggleHomeSection(id, false)
+                    android.widget.Toast.makeText(context, prefs.tr(action), android.widget.Toast.LENGTH_SHORT).show()
+                } catch (_: StorageException) {
+                    android.widget.Toast.makeText(context, prefs.tr("保存失败，请重试"), android.widget.Toast.LENGTH_SHORT).show()
+                } finally {
+                    saving = false
+                }
             }
-        }
-        Unit
+        },
+    ) {
+        Icon(
+            painterResource(if (selected) R.drawable.visibility else R.drawable.visibility_off),
+            "$siteName · ${prefs.tr(action)}",
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { if (!saving) menu = true }) {
-            Icon(
-                painterResource(if (selected) R.drawable.more_action else R.drawable.visibility_off),
-                "$siteName · " + prefs.tr("更多"),
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(prefs.tr(action)) },
-                leadingIcon = { Icon(painterResource(if (selected) R.drawable.visibility_off else R.drawable.visibility), null) },
-                onClick = { menu = false; run() },
-            )
-        }
-    }
-    if (failed) Text(prefs.tr("保存失败，请重试"), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
 private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPreferences, site: JSONObject,
-                      active: Boolean, progress: WorkCardProgress, changed: () -> Unit, open: (String,JSONObject?) -> Unit,
+                      active: Boolean, progress: WorkCardProgress, changed: () -> Unit, open: (String,JSONObject?,PlaybackSeed?) -> Unit,
                       repeatedError: Boolean, viewport: LazyListState, domainHeading: (@Composable () -> Unit)?) {
     val id = site.getString("key")
     val name = site.optString("name", id)
@@ -399,7 +389,7 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
         ) {
             Spacer(Modifier.width(ParkGap.page))
             Row(
-                modifier = Modifier.weight(1f).clickable(role = Role.Button) { open(id, null) }.heightIn(min = 48.dp),
+                modifier = Modifier.weight(1f).clickable(role = Role.Button) { open(id, null, null) }.heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -436,7 +426,8 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
     }
     val position = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val siteReader = rememberSiteReader(prefs)
+    val siteReader = key(session) { rememberSiteReader(prefs, retainHomeConfirmation = true) }
+    val retryLabel = if (siteReader.hasHomeConfirmation) "去确认" else "重试"
     suspend fun load(retry: Boolean = false) {
         session.load(context, id, retry, siteReader) {
             // 实时首屏重排后，未滑动过的列表应从新首项开始，不能追随旧首项滚到尾部。
@@ -514,7 +505,7 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = retry) { Text(prefs.tr("重试")) }
+                TextButton(onClick = retry) { Text(prefs.tr(retryLabel)) }
             }
             filtering || session.restoring || session.loading || (session.needsRefresh && !session.automaticPaused) -> WorkShelfSkeleton(site, prefs, viewport)
             else -> Failure("暂时没有内容", prefs::tr, retry)
@@ -523,7 +514,7 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
         SiteWorkShelf(
             viewport = viewport,
             store = store, catalog = home.catalog.orEmpty(), progress = progress, changed = changed,
-            openExisting = { source, work -> open(source, JSONObject().put("id", work)) },
+            openExisting = { source, work -> open(source, JSONObject().put("id", work), null) },
             site = site,
             rows = rows,
             images = images,
@@ -538,13 +529,13 @@ private fun HomeShelf(home: HomeShelves, store: ProgressStore, prefs: ReaderPref
                         else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             session.error?.let { Text(prefs.tr(it), style = MaterialTheme.typography.bodySmall) }
                             ParkSecondaryButton(onClick = retry) {
-                                Text(prefs.tr(if (session.error == null) "继续加载" else "重试"))
+                                Text(prefs.tr(if (session.error == null) "继续加载" else retryLabel))
                             }
                         }
                     }
                 }
             },
-        ) { open(id, it) }
+        ) { open(id, it, session.playback(rows)) }
     }
 }
 

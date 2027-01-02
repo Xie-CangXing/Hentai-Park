@@ -177,13 +177,34 @@ internal static class DiscoveryFeed
         };
         var tailHost = new Grid
         {
-            Width = 112,
+            MinWidth = 112,
             VerticalAlignment = VerticalAlignment.Center,
             Padding = new Thickness(8, 12, 8, 12),
         };
         scroller.ShelfContent = cardRow;
 
+        WorkPage? shelfPreview = null;
+        ShortVideoQueue? ShelfQueue(WorkItem item)
+        {
+            if (item.MediaKind != "video") return null;
+            var rows = (shelfPreview?.Items ?? session.Items).Where(ShortVideoQueue.Visible)
+                .DistinctBy(row => row.Uid).ToList();
+            if (!rows.Any(row => row.Uid == item.Uid)) return null;
+            var feed = session.FeedKey;
+            // The first batch can be clicked before the completed page supplies its cursor.
+            // Re-read that page on demand and let the queue discard duplicate IDs.
+            return new ShortVideoQueue(rows, shelfPreview == null ? session.NextPage - 1 : 0,
+                shelfPreview == null ? session.Cursor : null, shelfPreview != null || session.HasNext,
+                shelfPreview == null ? session.SeenCursors : [], ShortVideoQueue.Visible,
+                (number, cursor, ct) => AppHost.Instance.Sources.FetchFeedAsync(source, feed, page: number, cursor: cursor, ct: ct),
+                drama: manifest?.Category == "aiDrama");
+        }
+        var cardActions = manifest?.Category is "shortvideo" or "aiDrama"
+            ? ShortVideoNavigation.WithQueue(shelf, actions, ShelfQueue) : actions;
+
         var renderedUids = new HashSet<string>(StringComparer.Ordinal);
+        long renderedRevision = -1;
+        Park.Core.Filtering.BlockRuleEngine? renderedBlock = null;
         CancellationTokenSource? pending = null;
         bool visible = false;
         bool restorePending = true;
@@ -207,7 +228,7 @@ internal static class DiscoveryFeed
             var cw = CurrentCardWidth();
             foreach (var child in cardRow.Children)
             {
-                if (child is Button btn && !ReferenceEquals(btn, tailHost))
+                if (child is Button btn && !ReferenceEquals(btn, tailHost) && Math.Abs(btn.Width - cw) > 0.5)
                     btn.Width = cw;
             }
             // Text covers and compact audio rows measure their own height once populated.
@@ -272,6 +293,7 @@ internal static class DiscoveryFeed
         (double Width, double CardWidth, double Aspect)? skeleton = null;
         void RenderFromSession(bool resetRow = false, WorkPage? preview = null)
         {
+            shelfPreview = preview;
             if (resetRow)
             {
                 cardRow.Children.Clear();
@@ -297,36 +319,40 @@ internal static class DiscoveryFeed
                 }
                 else if (session.LastError is not null)
                 {
+                    shelf.MinHeight = 0;
                     var verify = VerificationView.Action(session.LastError, RetryAsync);
                     var errRow = new FlowWrapPanel
                     {
                         VerticalSpacing = 8,
                         HorizontalSpacing = 12,
                         VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(4, 12, 4, 12),
+                        Margin = new Thickness(4, 10, 4, 10),
                     };
                     errRow.Children.Add(new TextBlock
                     {
                         Text = verify is null ? L.Tr("加载失败") : L.Tr("站点验证暂未完成"),
+                        FontFamily = ParkTheme.SansFont,
                         TextWrapping = TextWrapping.Wrap,
                         Foreground = ParkTheme.Current.OnSurfaceVariant,
                         VerticalAlignment = VerticalAlignment.Center,
                     });
-                    errRow.Children.Add(verify ?? ParkKit.TonalButton(L.Tr("重试"), onClick: () => _ = RetryAsync(null)));
+                    errRow.Children.Add(verify ?? ParkKit.TonalButton(L.Tr("重试"), "\uE72C", onClick: () => _ = RetryAsync(null)));
                     shelf.Children.Add(errRow);
                 }
                 else
                 {
+                    shelf.MinHeight = 0;
                     var emptyRow = new FlowWrapPanel
                     {
                         VerticalSpacing = 8,
                         HorizontalSpacing = 10,
                         VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(4, 10, 4, 10),
+                        Margin = new Thickness(4, 8, 4, 8),
                     };
                     emptyRow.Children.Add(new TextBlock
                     {
                         Text = L.Tr("没有结果"),
+                        FontFamily = ParkTheme.SansFont,
                         TextWrapping = TextWrapping.Wrap,
                         Foreground = ParkTheme.Current.OnSurfaceVariant,
                         VerticalAlignment = VerticalAlignment.Center,
@@ -360,7 +386,7 @@ internal static class DiscoveryFeed
                 if (!renderedUids.Add(work.Uid)) continue;
                 var card = WorkCardBuilder.CreateCard(
                     work,
-                    actions,
+                    cardActions,
                     width: cw,
                     showSource: false,
                     bindTitle: titles.Bind,
@@ -370,6 +396,8 @@ internal static class DiscoveryFeed
 
             ResizeCards();
             cardRow.Children.Add(tailHost);
+            renderedRevision = session.Revision;
+            renderedBlock = block;
             UpdateTail();
             scroller.QueueNearEndCheck();
         }
@@ -554,7 +582,11 @@ internal static class DiscoveryFeed
             if (restorePending)
             {
                 restorePending = false;
-                if (session.Initialized || session.LastError is not null)
+                var upToDate = renderedUids.Count > 0 &&
+                               renderedRevision == session.Revision &&
+                               ReferenceEquals(renderedBlock, AppHost.Instance.CurrentBlockEngine) &&
+                               session.LastError is null;
+                if (!upToDate && (session.Initialized || session.LastError is not null))
                     RenderFromSession(resetRow: true);
             }
             if (!session.Initialized && session.LastError is null) _ = LoadPageAsync(append: false);

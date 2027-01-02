@@ -375,6 +375,8 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
                 }
             }
             "短视频" -> SettingsGroup {
+                VerticalModeSetting(prefs, writes)
+                SettingsDivider()
                 SettingChoice(prefs.tr("预加载视频数"), prefs.shortPreload, (0..20).associateWith(Int::toString)) { save { prefs.shortVideoCount(true, it) } }
                 SettingsDivider()
                 SettingChoice(prefs.tr("保留已看视频数"), prefs.shortRetain, (0..5).associateWith(Int::toString)) { save { prefs.shortVideoCount(false, it) } }
@@ -666,13 +668,11 @@ private fun AppLicenses(prefs: ReaderPreferences, dismiss: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DownloadLimitSheet(prefs: ReaderPreferences, dismiss: () -> Unit) {
     val writes = rememberPreferenceWrites()
-    val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
-    ModalBottomSheet(onDismissRequest={ writes.leave(dismiss) },sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-        Column(Modifier.fillMaxWidth().heightIn(max=height*.85f).verticalScroll(rememberScrollState())
+    AdaptiveSheet(onDismiss = { writes.leave(dismiss) }, prefs = prefs, maxHeightFraction = 0.85f) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal=16.dp,vertical=12.dp)) {
             DownloadLimits(prefs, writes)
             if (writes.failed) Failure("保存失败，请重试", prefs::tr) { writes.retry() }
@@ -733,8 +733,11 @@ private fun AccentChoices(prefs: ReaderPreferences, choose: (Long) -> Unit) {
                         val scheme = remember(seed, dark) { parkColors(context, dark, seed) }
                         val label = prefs.tr(name)
                         Box(Modifier.size(48.dp).selectable(active, role = Role.RadioButton) { choose(seed) }
-                            .semantics { contentDescription = label }.padding(6.dp).background(scheme.primary, CircleShape)
-                            .then(if (active) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier),
+                            .semantics { contentDescription = label }
+                            .padding(2.dp)
+                            .then(if (active) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                            .padding(4.dp)
+                            .background(scheme.primary, CircleShape),
                             contentAlignment = Alignment.Center) {
                             if (active) {
                                 Icon(painterResource(R.drawable.check_action), null, Modifier.size(20.dp), tint = scheme.onPrimary)
@@ -752,7 +755,6 @@ private fun AccentChoices(prefs: ReaderPreferences, choose: (Long) -> Unit) {
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InterestSetting(prefs: ReaderPreferences, writes: PreferenceWrites) {
     val domains = remember(prefs.domainOrder) { uniffi.park_ffi.discoveryDomains(prefs.domainOrder, "all", "all") }
@@ -760,8 +762,7 @@ private fun InterestSetting(prefs: ReaderPreferences, writes: PreferenceWrites) 
     val summary = if (prefs.homeCategories.isEmpty()) prefs.tr("全部分类") else
         domains.filter { it in prefs.homeCategories }.joinToString(" · ") { prefs.tr(domainNames.getValue(it)) }
     SettingAction(prefs.tr("发现页的分类"), summary) { open = true }
-    if (open) ModalBottomSheet(onDismissRequest = { open = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    if (open) AdaptiveSheet(onDismiss = { open = false }, prefs = prefs) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(prefs.tr("发现页的分类"), style = MaterialTheme.typography.titleLarge)
@@ -779,14 +780,11 @@ private fun InterestSetting(prefs: ReaderPreferences, writes: PreferenceWrites) 
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 internal fun <T> SettingChoice(title: String, value: T, options: Map<T,String>, enabled: Boolean = true, summary: String? = null, change: (T) -> Unit) {
     var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     SettingAction(title, summary ?: options[value] ?: value.toString(), enabled) { expanded = true }
-    if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
-        Column(Modifier.fillMaxWidth().heightIn(max = height * .7f).verticalScroll(rememberScrollState()).selectableGroup()) {
+    if (expanded) AdaptiveSheet(onDismiss = { expanded = false }, maxHeightFraction = 0.7f) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup()) {
             Text(title, Modifier.padding(horizontal = ParkGap.page, vertical = ParkGap.s).semantics { heading() },
                 style = MaterialTheme.typography.titleMedium)
             options.forEach { (id, label) ->

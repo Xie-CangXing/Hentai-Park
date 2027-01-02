@@ -102,12 +102,13 @@ public sealed class HorizontalShelfScroller : Grid
         var c = ParkTheme.Current;
         var btn = new Button
         {
+            Style = ParkTheme.SharedStyle("ParkTonalButtonStyle"),
             Content = new FontIcon { Glyph = glyph, FontSize = 13, Foreground = c.OnSurface },
             Width = _compact ? 34 : 44,
             Height = _compact ? 34 : 44,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(_compact ? 17 : 15),
-            Background = _compact ? c.ContainerHigh : ParkKit.AcrylicSurfaceBrush(),
+            Background = c.ContainerHigh,
             BorderBrush = c.OutlineVariant,
             BorderThickness = new Thickness(_compact ? 0 : 1),
             HorizontalAlignment = alignment,
@@ -116,14 +117,7 @@ public sealed class HorizontalShelfScroller : Grid
             Visibility = Visibility.Collapsed,
         };
         if (_compact)
-        {
-            btn.Resources["ButtonBackgroundDisabled"] = btn.Background;
             ((FontIcon)btn.Content).MirroredWhenRightToLeft = true;
-        }
-        btn.Resources["ButtonBackgroundPointerOver"] = c.ContainerHighestPointerOver;
-        btn.Resources["ButtonBackgroundPressed"] = c.ContainerHighestPressed;
-        btn.Resources["ButtonForegroundPointerOver"] = c.OnSurface;
-        btn.Resources["ButtonForegroundPressed"] = c.OnSurface;
         var label = L.Tr(alignment == HorizontalAlignment.Left ? "上一页" : "下一页");
         if (!string.IsNullOrWhiteSpace(_shelfName)) label += " · " + _shelfName;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, label);

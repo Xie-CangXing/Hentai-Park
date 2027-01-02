@@ -188,8 +188,7 @@ internal fun DictionaryManager(prefs: ReaderPreferences, initial: String? = null
             catch (_: Exception) { message = prefs.tr("加载失败") }
         }
     }
-    ModalBottomSheet(onDismissRequest = { if (!busy) close() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    AdaptiveSheet(onDismiss = { if (!busy) close() }, prefs = prefs) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(prefs.tr("翻译包管理"), style = MaterialTheme.typography.titleLarge,

@@ -109,33 +109,41 @@ private struct TurnTarget:Identifiable{
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            Text(tr(action)).font(.headline)
-            if let pending, let live = turn, job == nil {
-                // Keep the actions reachable even for large type and long replies.
-                ScrollView { recovery(live, pending) }
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(tr("接口地址") + ": " + endpoint)
-                        Text(tr("模型名称") + ": " + model)
-                        Text(tr("消息和角色设定会发送到你配置的 AI 服务。")).font(.caption)
-                        if target.mode == .reply { Text(target.snapshot.inputDraft ?? "").lineLimit(4) }
-                        if let live = turn {
-                            DisclosureGroup(tr("本轮提示词")) { Text(live.plan).textSelection(.enabled) }
-                            Text(preview).textSelection(.enabled)
-                        }
-                        if let errorKey, !saving { Text(tr(errorKey)).foregroundColor(.red) }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if saving { ProgressView(tr("正在保存…")) }
-                else if job != nil { HStack { ProgressView(); Button(tr("停止生成")) { job?.cancel() } } }
-                else {
-                    if !complete { Button(tr(action)) { generate() }.disabled(endpoint.isEmpty || model.isEmpty) }
-                    Button(tr("返回")) { dismiss() }
+        VStack(alignment: .leading, spacing: 0) {
+            ParkSubpageHeader(title: tr(action), backLabel: tr("返回"), back: {
+                if job == nil && pending == nil { dismiss() }
+            })
+            VStack(alignment: .leading, spacing: 12) {
+                if let pending, let live = turn, job == nil {
+                    // Keep the actions reachable even for large type and long replies.
+                    ScrollView { recovery(live, pending) }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(tr("接口地址") + ": " + endpoint)
+                            Text(tr("模型名称") + ": " + model)
+                            Text(tr("消息和角色设定会发送到你配置的 AI 服务。")).font(.caption)
+                            if target.mode == .reply { Text(target.snapshot.inputDraft ?? "").lineLimit(4) }
+                            if let live = turn {
+                                DisclosureGroup(tr("本轮提示词")) { Text(live.plan).textSelection(.enabled) }
+                                Text(preview).textSelection(.enabled)
+                            }
+                            if let errorKey, !saving { Text(tr(errorKey)).foregroundColor(.red) }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if saving { ProgressView(tr("正在保存…")) }
+                    else if job != nil { HStack { ProgressView(); Button(tr("停止生成")) { job?.cancel() }.buttonStyle(ParkGlassPillButtonStyle()) } }
+                    else if !complete {
+                        Button(tr(action)) { generate() }
+                            .buttonStyle(ParkPrimaryPillButtonStyle())
+                            .disabled(endpoint.isEmpty || model.isEmpty)
+                    }
                 }
             }
-        }.padding().interactiveDismissDisabled(job != nil || pending != nil)
+            .padding()
+        }
+        .parkPageSurface()
+        .interactiveDismissDisabled(job != nil || pending != nil)
         .alert(tr("放弃未保存的更改？"), isPresented: $confirmDiscard) {
             Button(tr("取消"), role: .cancel) {}
             Button(tr("放弃更改"), role: .destructive) {
@@ -170,7 +178,7 @@ private struct TurnTarget:Identifiable{
         }
         .onDisappear{job?.cancel()}
         #if os(macOS)
-        .frame(minWidth:440,minHeight:360)
+        .frame(minWidth: 600, idealWidth: 720, minHeight: 480, idealHeight: 620)
         #endif
     }
 }
@@ -279,7 +287,12 @@ private struct SummaryTarget:Identifiable {let id=UUID(),handle:LocalTavernSessi
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button(tr("返回")) { requestAction(regenerate: false) }.disabled(job != nil)
+            if job == nil {
+                HStack {
+                    ParkBackButton(label: tr("返回")) { requestAction(regenerate: false) }
+                    Spacer()
+                }
+            }
         }
         .padding()
         .interactiveDismissDisabled(job != nil || hasDraft)
@@ -478,25 +491,31 @@ private struct ConversationBounds: PreferenceKey {
         apply(model)
     }
     var body: some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Button(tr("返回")) {
-                    if selected == nil { close() }
-                    else { perform { try await save();if initialSessionID != nil{close();return};try await reload();selected=nil;doc=nil } }
-                }
-                Spacer()
-                if selected != nil { Button(tr("保存")) { perform { try await save() } }.disabled(!dirty) }
-                else {
+        VStack(alignment: .leading, spacing: 0) {
+            ParkSubpageHeader(title: doc?.title ?? tr("会话"), backLabel: tr("返回"), back: {
+                if selected == nil { close() }
+                else { perform { try await save(); if initialSessionID != nil { close(); return }; try await reload(); selected = nil; doc = nil } }
+            }) {
+                if selected != nil {
+                    Button(tr("保存")) { perform { try await save() } }
+                        .buttonStyle(ParkPrimaryPillButtonStyle())
+                        .disabled(!dirty)
+                } else {
                     if !incognito {
                         Button(tr("导入")) { perform {
-                            let token=try await session.authorPlaylistPermission()
+                            let token = try await session.authorPlaylistPermission()
                             guard try await session.permitsAuthorPlaylistWrite(token) else { throw CocoaError(.userCancelled) }
-                            importPermission=token;importing=true
+                            importPermission = token; importing = true
                         } }
+                        .buttonStyle(ParkGlassPillButtonStyle())
                     }
-                    Button(tr("刷新")) { perform { try await reload() } }
+                    Button { perform { try await reload() } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(ParkCircleGlassButtonStyle())
+                    .accessibilityLabel(Text(tr("刷新")))
                 }
-            }.padding(.horizontal)
+            }
             if let failure { Text(tr(failure)).foregroundColor(.red).accessibilityIdentifier("tavern-session-error") }
             if let model=doc, let handle=selected {
                 ScrollViewReader { proxy in
@@ -698,7 +717,7 @@ private struct ConversationBounds: PreferenceKey {
             } }
         }
         #if os(macOS)
-        .frame(minWidth:460,minHeight:400)
+        .frame(minWidth: 680, idealWidth: 860, minHeight: 520, idealHeight: 680)
         #endif
     }
 }

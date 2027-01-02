@@ -548,9 +548,10 @@ internal fun ReaderSelectionChip(
 @Composable
 internal fun AdaptiveSheet(
     onDismiss: () -> Unit,
-    prefs: ReaderPreferences,
+    prefs: ReaderPreferences? = null,
     darkTheme: Boolean = false,
     maxHeightFraction: Float = 0.78f,
+    containerColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val config = LocalConfiguration.current
@@ -559,6 +560,7 @@ internal fun AdaptiveSheet(
 
     val body: @Composable () -> Unit = {
         val colors = MaterialTheme.colorScheme
+        val fill = containerColor ?: colors.panelFill
         if (wide) {
             Dialog(
                 onDismissRequest = onDismiss,
@@ -571,11 +573,16 @@ internal fun AdaptiveSheet(
                         .fillMaxWidth()
                         .heightIn(max = maxHeight),
                     shape = RoundedCornerShape(ParkRadii.large),
-                    color = colors.surfaceContainerHigh,
+                    color = fill,
                     contentColor = colors.onSurface,
                     tonalElevation = 0.dp,
                 ) {
-                    Column(Modifier.fillMaxWidth(), content = content)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = ParkGap.s),
+                        content = content,
+                    )
                 }
             }
         } else {
@@ -584,7 +591,7 @@ internal fun AdaptiveSheet(
                 onDismissRequest = onDismiss,
                 sheetState = state,
                 shape = RoundedCornerShape(topStart = ParkRadii.large, topEnd = ParkRadii.large),
-                containerColor = colors.surfaceContainerHigh,
+                containerColor = fill,
                 contentColor = colors.onSurface,
                 tonalElevation = 0.dp,
             ) {
@@ -598,7 +605,7 @@ internal fun AdaptiveSheet(
         }
     }
 
-    if (darkTheme) {
+    if (darkTheme && prefs != null) {
         ReaderTheme(prefs, dark = true) { body() }
     } else {
         body()

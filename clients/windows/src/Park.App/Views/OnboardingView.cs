@@ -43,7 +43,7 @@ internal sealed class OnboardingView : Grid
         _interests = (saved.Count == 0 ? _settings.DomainOrder : saved).ToHashSet(StringComparer.Ordinal);
         Visibility = Visibility.Collapsed;
         Background = colors.Surface;
-        Padding = new Thickness(16, 48, 16, 16);
+        Padding = new Thickness(16, 24, 16, 24);
         ApplyAccent(colors);
 
         // Only the content scrolls. Keep navigation and save errors within reach at large text sizes.
@@ -148,9 +148,7 @@ internal sealed class OnboardingView : Grid
     private Button AddAction(string label, Action click, bool primary = false)
     {
         var button = primary ? ParkKit.PrimaryButton(label) : ParkKit.TonalButton(label);
-        button.Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, FontFamily = ParkTheme.SansFont };
-        button.FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal;
-        button.MinHeight = 40;
+        button.MinHeight = 36;
         button.MinWidth = 96;
         button.Click += (_, _) => { if (_navigation.IsEnabled) click(); };
         _actions.Children.Add(button);
@@ -235,7 +233,7 @@ internal sealed class OnboardingView : Grid
         var finish = AddAction(L.Tr("开始使用"), async () => await CompleteAsync(false), primary: true);
         var domains = _settings.DomainOrder;
         _interests.IntersectWith(domains);
-        var all = new CheckBox { Content = L.Tr("全选"), MinWidth = 0 };
+        var all = new CheckBox { Content = L.Tr("全选"), MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
         var count = Text("");
         count.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);

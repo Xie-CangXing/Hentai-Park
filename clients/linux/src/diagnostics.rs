@@ -350,6 +350,7 @@ pub fn controls(body: &gtk::Box, win: &gtk::Window, app: &App, status: &gtk::Lab
     });
     body.append(&journal);
     let clear = gtk::Button::with_label(&format!("{} · {}", app.tr("清空"), app.tr("运行日志")));
+    clear.add_css_class("park-danger");
     let confirm = gtk::AlertDialog::builder()
         .message(clear.label().unwrap_or_default())
         .buttons([app.tr("取消"), app.tr("清空")])

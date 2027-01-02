@@ -10,11 +10,19 @@ import uniffi.park_ffi.SourceFailure
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class PlaybackSeed(
+    val rows: List<JSONObject>, val page: Int = 0, val cursor: String? = null,
+    val more: Boolean = false, val arguments: String? = null, val offset: Int = 0,
+    val search: SearchFirstPage? = null, val favoriteFolder: String? = null, val query: String = ""
+)
+
 internal class HomeFeed(
     val defaults: String, private val store: ProgressStore?, private val refreshAfter: Long,
     private val feed: JSONObject, val preset: String?,
 ) {
     private var resolved: String? = null
+    fun playback(rows: List<JSONObject>) =
+        PlaybackSeed(rows.toList(), page - 1, cursor, more, resolved ?: defaults, offset)
 
     // Validate the default channel's saved choices before reading its snapshot.
     // Background previews must never open a verification dialog.

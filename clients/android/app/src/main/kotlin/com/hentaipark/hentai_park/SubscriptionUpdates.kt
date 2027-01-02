@@ -30,9 +30,14 @@ internal fun UpdateInterval(prefs:ReaderPreferences,label:String,current:Int,cho
     Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
         Text(prefs.tr(label), Modifier.weight(1f))
         Box {
-            TextButton(onClick={menu=true}){ Text(format(current)) }
-            DropdownMenu(menu,{menu=false}){
-                choices.forEach { hours->DropdownMenuItem(text={Text(format(hours))},onClick={menu=false;change(hours)}) }
+            ParkMenuChip(format(current), current > 0, onClick = { menu = true })
+            ParkDropdownMenu(menu, { menu = false }) {
+                choices.forEach { hours ->
+                    ParkChoiceMenuItem(
+                        label = format(hours),
+                        selected = hours == current,
+                    ) { menu = false; change(hours) }
+                }
             }
         }
     }
@@ -151,23 +156,34 @@ internal fun SubscriptionUpdates(store:ProgressStore,prefs:ReaderPreferences,eve
                 }, trailingContent = {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.more_action),prefs.tr("管理")) }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text(prefs.tr("编辑订阅")) }, onClick = { menu = false; editor = id })
-                            DropdownMenuItem(text = { Text(prefs.tr("订阅状态")) }, onClick = { menu=false; revision++; status=id })
-                            DropdownMenuItem(text = { Text(prefs.tr("账号与站点设置")) }, onClick = {
-                                menu=false; settingsSource=row.getString("source")
-                            })
+                        ParkDropdownMenu(menu, { menu = false }) {
+                            ParkMenuSection(prefs.tr("管理"))
+                            ParkMenuItem(prefs.tr("编辑订阅"), R.drawable.edit_action) { menu = false; editor = id }
+                            ParkMenuItem(prefs.tr("订阅状态"), R.drawable.settings_info) { menu = false; revision++; status = id }
+                            ParkMenuItem(prefs.tr("账号与站点设置"), R.drawable.tune) {
+                                menu = false; settingsSource = row.getString("source")
+                            }
                             val enabled = row.getBoolean("enabled")
                             val notify = row.getBoolean("notify")
-                            DropdownMenuItem(text = { Text(prefs.tr(if (enabled) "暂停检查" else "恢复检查")) }, onClick = {
+                            ParkMenuSection(showDivider = true)
+                            ParkMenuItem(
+                                prefs.tr(if (enabled) "暂停检查" else "恢复检查"),
+                                if (enabled) R.drawable.pause_action else R.drawable.play_action,
+                            ) {
                                 menu = false
                                 act { withContext(Dispatchers.IO) { store.setSubscriptionOption(id, !enabled, null) }; revision++ }
-                            })
-                            DropdownMenuItem(text = { Text(prefs.tr(if (notify) "关闭此订阅通知" else "开启此订阅通知")) }, onClick = {
+                            }
+                            ParkMenuItem(
+                                prefs.tr(if (notify) "关闭此订阅通知" else "开启此订阅通知"),
+                                R.drawable.settings_notice,
+                            ) {
                                 menu = false
                                 act { withContext(Dispatchers.IO) { store.setSubscriptionOption(id, null, !notify) }; revision++ }
-                            })
-                            DropdownMenuItem(text = { Text(prefs.tr("移除订阅")) }, onClick = { menu = false; removing = id })
+                            }
+                            ParkMenuSection(showDivider = true)
+                            ParkMenuItem(prefs.tr("移除订阅"), R.drawable.delete_action, destructive = true) {
+                                menu = false; removing = id
+                            }
                         }
                     }
                 })
@@ -196,7 +212,7 @@ internal fun SubscriptionUpdates(store:ProgressStore,prefs:ReaderPreferences,eve
                 confirmButton = { TextButton(onClick = {
                     removing = null
                     act { withContext(Dispatchers.IO) { store.removeSubscription(selected.getString("id")) }; revision++ }
-                }) { Text(prefs.tr("移除")) } },
+                }) { Text(prefs.tr("移除"), color = MaterialTheme.colorScheme.error) } },
                 dismissButton = { TextButton(onClick = { removing = null }) { Text(prefs.tr("取消")) } })
         }
     }

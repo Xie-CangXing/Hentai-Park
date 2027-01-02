@@ -914,6 +914,10 @@ pub(super) fn mount(
     let clock = gtk::Label::new(None);
     clock.set_direction(gtk::TextDirection::Ltr);
     let volume = gtk::VolumeButton::new();
+    let guard = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+    guard.set_propagation_phase(gtk::PropagationPhase::Capture);
+    guard.connect_scroll(|_, _, _| glib::Propagation::Stop);
+    volume.add_controller(guard);
     let level = album.as_ref().map(|a| a.volume.get()).or_else(|| next.as_ref().map(|n| n.playback.volume.get())).unwrap_or(1.);
     volume.set_value(level);
     pipeline.set_property("volume", level);
@@ -1337,7 +1341,7 @@ pub(super) fn mount(
         }
         if matches!(
             key,
-            gdk::Key::k | gdk::Key::space | gdk::Key::f | gdk::Key::m | gdk::Key::Escape
+            gdk::Key::k | gdk::Key::space | gdk::Key::f | gdk::Key::F11 | gdk::Key::m | gdk::Key::Escape
         ) && !pressed.borrow_mut().insert(key)
         {
             return glib::Propagation::Stop;
@@ -1347,7 +1351,7 @@ pub(super) fn mount(
         };
         match key {
             gdk::Key::space | gdk::Key::k => p.toggle(),
-            gdk::Key::f if !p.audio_only.get() => fullscreen(&w),
+            gdk::Key::f | gdk::Key::F11 if !p.audio_only.get() => fullscreen(&w),
             gdk::Key::Escape if w.is_fullscreen() => w.unfullscreen(),
             gdk::Key::Escape => w.close(),
             gdk::Key::Left => p.skip(-10),
@@ -1401,13 +1405,25 @@ pub(super) fn mount(
     });
     if matches!(player.origin, Origin::Online) {
         let weak = Rc::downgrade(&player);
-        seek.set_visible(false);
-        rate.set_visible(false);
+        // Reserve stable toolbar height so async live/danmaku controls never jump the stage.
+        seek.set_sensitive(false);
+        seek.set_focusable(false);
+        seek.set_can_target(false);
+        seek.set_opacity(0.0);
+        rate.set_sensitive(false);
+        rate.set_focusable(false);
+        rate.set_can_target(false);
+        rate.set_opacity(0.0);
+        let aux_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        aux_bar.add_css_class("park-media-toolbar");
+        aux_bar.set_size_request(-1, 38);
+        aux_bar.set_valign(gtk::Align::Center);
+        panel.append(&aux_bar);
         let timed_stage = stage.clone();
-        let timed_controls = controls.clone();
+        let timed_controls = aux_bar.clone();
         live::install(
             window,
-            &panel,
+            &aux_bar,
             &player.app,
             &player.key,
             &player.title,
@@ -1419,8 +1435,14 @@ pub(super) fn mount(
                     install_messages(&p, &timed_stage, &timed_controls);
                 }
                 p.live.set(live);
-                p.seek.set_visible(!live);
-                rate.set_visible(!live);
+                p.seek.set_sensitive(!live);
+                p.seek.set_focusable(!live);
+                p.seek.set_can_target(!live);
+                p.seek.set_opacity(if live { 0.0 } else { 1.0 });
+                rate.set_sensitive(!live);
+                rate.set_focusable(!live);
+                rate.set_can_target(!live);
+                rate.set_opacity(if live { 0.0 } else { 1.0 });
                 if live {
                     p.clock.set_text(&p.app.tr("直播"));
                 }

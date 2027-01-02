@@ -138,7 +138,7 @@ internal class DetailPageState {
 @Composable
 internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:JSONObject?,metadata:Boolean,site:JSONObject,images:SourceImages?,prefs:ReaderPreferences,catalog:List<JSONObject>,initialEpisode:String?=null,metadataContext:JSONObject?=null,
                           state: OnlineDetailState = remember(source, id) { OnlineDetailState() },
-                          openSite:()->Unit,openRelated:(JSONObject)->Unit) {
+                          openSite:()->Unit, startVertical:Boolean=false, moveWork:((Int)->Unit)?=null, openGroup:((JSONObject,List<JSONObject>)->Unit)?=null, openRelated:(JSONObject)->Unit) {
     if (!metadata && site.optString("type") == "tavern" && site.optJSONObject("capabilities")?.optBoolean("tavernAsset") == true) {
         key(source, id) { TavernSourceDetail(store, source, id, preview, images, prefs) }
         return
@@ -266,7 +266,7 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
     }
     if (phoneArticle) {
         FeedArticle(store, prefs, source, id, site, catalog, preview, detail, summary, favorite,
-            { favorite=it }, images, error, if (blockedReason != null) visibilityAction else null) { attempt++ }
+            { favorite=it }, images, error, if (blockedReason != null) (revealed to { reveal(!revealed) }) else null) { attempt++ }
         return
     }
     error?.let {SourceReadFailure(source,it,prefs){attempt++};return}
@@ -288,8 +288,8 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
         capabilities?.optBoolean("gameResources") == true && capabilities.optBoolean("resolveGameResource")
     var viewingResources by rememberSaveable(source, id) { mutableStateOf(false) }
     if (hasResources && viewingResources) {
-        ModalBottomSheet(onDismissRequest={viewingResources=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-            Column(Modifier.fillMaxWidth().fillMaxHeight(.85f).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        AdaptiveSheet(onDismiss = { viewingResources = false }, prefs = prefs, maxHeightFraction = 0.85f) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 GameResources(store,source,site.optString("name",source),id,title,prefs,site=site)
             }
         }
@@ -334,6 +334,10 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
         FavoriteMigration(store,prefs,listOf(work),onMigrated={attempt++}) { migrating=false }
         return
     }
+    var openVertical by rememberSaveable(source,id) { mutableStateOf(startVertical) }
+    LaunchedEffect(episodes, openVertical) {
+        if (openVertical && episodes.isNotEmpty()) watching = episodes.first().id
+    }
     val activeEpisode=episodes.find{it.id==watching}
     if(activeEpisode!=null) {
         UseReaderToolbar()
@@ -343,7 +347,8 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                 else ChapterReader(store, work, activeEpisode, prefs, { watching = null; previewPage = null },
                     previewPage, { previewPage = null }) { watching = it }
             }
-        } else VideoReader(store,work,activeEpisode,prefs,{watching=it},{watching=null},item.optString("description"),summary ?: item)
+        } else VideoReader(store,work,activeEpisode,prefs,{watching=it},{watching=null;openVertical=false},item.optString("description"),summary ?: item,
+            moveWork = moveWork, startVertical = openVertical, videoSite = site)
         return
     }
     val blocks=remember(item) {
@@ -518,18 +523,26 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                     }
                     else -> null
                 }
-                DetailActions(siteAction = siteFavorite, primary = primaryAction) { showSiteAction ->
-                    if (live) CaptureButton(source,id,title,prefs)
-                    if(!metadata){
+                var editingCategories by rememberSaveable(source, id) { mutableStateOf(false) }
+                if (editingCategories && favorite && summary != null) {
+                    FavoriteCategories(store, prefs, source, id, { editingCategories = false }, "设置分类") { categories ->
+                        withContext(Dispatchers.IO) { store.favoriteWithCategories(source, summary.toString(), categories) }
+                        editingCategories = false
+                    }
+                }
+                DetailActions(primary = primaryAction) {
+                    if (live) CaptureButton(source, id, title, prefs, filled = true)
+                    if (isVoice && voiceResume != null) {
+                        DetailIconButton(onClick = { voiceTrack = null; voice = true }) {
+                            Icon(
+                                painterResource(if (voiceFolder) R.drawable.folder_action else R.drawable.play_action),
+                                prefs.tr(if (voiceFolder) "打开目录" else "播放"),
+                            )
+                        }
+                    }
+                    if (!metadata) {
                         summary?.let { snapshot ->
-                            var editingCategories by rememberSaveable(source,id) { mutableStateOf(false) }
-                            if (editingCategories && favorite) {
-                                FavoriteCategories(store,prefs,source,id,{ editingCategories=false },"设置分类") { categories ->
-                                    withContext(Dispatchers.IO) { store.favoriteWithCategories(source,snapshot.toString(),categories) }
-                                    editingCategories=false
-                                }
-                            }
-                            WorkFavoriteAction(store,prefs,source,id,snapshot,favorite,catalog,{favorite=it},navigate) { enabled,toggle ->
+                            WorkFavoriteAction(store, prefs, source, id, snapshot, favorite, catalog, { favorite = it }, navigate) { enabled, toggle ->
                                 if (favorite) {
                                     Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
                                         Box(Modifier.size(48.dp).combinedClickable(
@@ -537,28 +550,39 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                                             onLongClickLabel = prefs.tr("设置分类"), onLongClick = { editingCategories = true },
                                             onClick = toggle,
                                         ), contentAlignment = Alignment.Center) {
-                                            Icon(painterResource(R.drawable.favorites_selected), prefs.tr("取消应用内收藏"))
+                                            Icon(
+                                                painterResource(R.drawable.favorites_selected),
+                                                prefs.tr("取消应用内收藏"),
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
                                         }
                                     }
-                                } else DetailIconButton(enabled=enabled,onClick=toggle) {
-                                    Icon(androidx.compose.ui.res.painterResource(R.drawable.nav_favorites),prefs.tr("应用内收藏"))
+                                } else DetailIconButton(enabled = enabled, onClick = toggle) {
+                                    Icon(painterResource(R.drawable.nav_favorites), prefs.tr("应用内收藏"))
                                 }
                             }
                         }
-                        if (isVoice || site.optString("type")=="article" || preview?.optString("presentation")=="post" || item.optString("presentation")=="post") {
-                            BundleDownload(store,prefs,book,scope=preview?.optJSONObject("downloadScope") ?: item.optJSONObject("downloadScope"))
+                        if (isVoice || site.optString("type") == "article" || preview?.optString("presentation") == "post" || item.optString("presentation") == "post") {
+                            BundleDownload(
+                                store, prefs, book,
+                                scope = preview?.optJSONObject("downloadScope") ?: item.optJSONObject("downloadScope"),
+                                filled = true,
+                            )
                         } else if (episodes.isNotEmpty() && canDownloadChapters) {
-                            DetailDownload(store,book,episodes,prefs)
+                            DetailDownload(store, book, episodes, prefs)
                         }
-                        if (showSiteAction && siteFavorite != null) {
-                            var original by remember(source,id) { mutableStateOf(false) }
-                            ParkSecondaryButton(onClick = { original = true }) { Text(siteFavorite) }
-                            if (original) SiteInteractionDialog(source,id,prefs,item.optString("title",id)) { original = false }
-                        }
-                        val interactionLabel = if (!showSiteAction && capabilities?.optBoolean("interaction") == true)
+                        val interactionLabel = if (capabilities?.optBoolean("interaction") == true)
                             siteFavorite ?: prefs.tr("原站互动") else null
-                        DetailMoreActions(source,id,item,prefs,interactionLabel,
-                            search={keyword->navigate(JSONObject().put("type","allSites").put("keyword",keyword))}, migrate = if (favorite) ({ migrating = true }) else null)
+                        DetailMoreActions(
+                            source = source,
+                            id = id,
+                            item = item,
+                            prefs = prefs,
+                            interactionLabel = interactionLabel,
+                            search = { keyword -> navigate(JSONObject().put("type", "allSites").put("keyword", keyword)) },
+                            migrate = if (favorite) ({ migrating = true }) else null,
+                            editCategories = if (favorite && summary != null) ({ editingCategories = true }) else null,
+                        )
                     }
                 }
                 // Keep arbitrary chapter titles out of the primary button.
@@ -566,18 +590,23 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                     Text(prefs.tr("上次看到这里") + " · " + resume.title, style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if(lastChapter?.isFailure==true)Failure("加载失败",prefs::tr){historyAttempt++}
-                if (isVoice && voiceResume != null) {
-                    ParkTool(prefs.tr(if (voiceFolder) "打开目录" else "播放"),
-                        if (voiceFolder) R.drawable.folder_action else R.drawable.play_action) { voiceTrack = null; voice = true }
-                }
-                if(canReadComments) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                        commentsPage = true
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                        Text(prefs.tr("评论"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        Icon(painterResource(R.drawable.settings_next), null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (lastChapter?.isFailure == true) Failure("加载失败", prefs::tr) { historyAttempt++ }
+                if (canReadComments) {
+                    Surface(
+                        onClick = { commentsPage = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = ParkGap.m, vertical = ParkGap.s),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
+                        ) {
+                            Icon(painterResource(R.drawable.comment_action), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(prefs.tr("评论"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Icon(painterResource(R.drawable.settings_next), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
                 if(metadata) MetadataActions(source,item,site,catalog,prefs,navigate)
@@ -605,17 +634,61 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
             }
             val translated = item.optString("translatedTitle").ifBlank { item.optString("translation") }
             if (translated.isNotBlank()) item {
-                ParkTool(prefs.tr(if (showExtras) "收起扩展信息" else "显示扩展信息"),
-                    R.drawable.settings_info) { showExtras = !showExtras }
-                if (showExtras) Text(translated)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                showExtras = !showExtras
+                            }.padding(horizontal = ParkGap.m, vertical = ParkGap.s),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
+                        ) {
+                            Icon(painterResource(R.drawable.settings_info), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(prefs.tr(if (showExtras) "收起扩展信息" else "显示扩展信息"), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                            Icon(painterResource(if (showExtras) R.drawable.expand_less else R.drawable.expand_more), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (showExtras) {
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(translated, Modifier.padding(start = ParkGap.m, end = ParkGap.m, bottom = ParkGap.m), style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
             }
             if (!metadata && item.optJSONArray("blockedBlocks")?.length()?.let { it > 0 } == true) item {
-                ParkTool(prefs.tr(if (showFilteredBlocks) "隐藏被过滤内容" else "显示被过滤内容"),
-                    if (showFilteredBlocks) R.drawable.visibility_off else R.drawable.visibility) { showFilteredBlocks = !showFilteredBlocks }
-                if (showFilteredBlocks) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
                     Column {
-                        item.optJSONArray("blockedBlocks")!!.objects().forEach { block ->
-                            Text(block.optString("text").ifBlank { block.optString("title") })
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                showFilteredBlocks = !showFilteredBlocks
+                            }.padding(horizontal = ParkGap.m, vertical = ParkGap.s),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
+                        ) {
+                            Icon(
+                                painterResource(if (showFilteredBlocks) R.drawable.visibility_off else R.drawable.visibility),
+                                null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(prefs.tr(if (showFilteredBlocks) "隐藏被过滤内容" else "显示被过滤内容"), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                            Icon(painterResource(if (showFilteredBlocks) R.drawable.expand_less else R.drawable.expand_more), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (showFilteredBlocks) {
+                            Column(
+                                Modifier.padding(start = ParkGap.m, end = ParkGap.m, bottom = ParkGap.m),
+                                verticalArrangement = Arrangement.spacedBy(ParkGap.xs),
+                            ) {
+                                item.optJSONArray("blockedBlocks")!!.objects().forEach { block ->
+                                    Text(block.optString("text").ifBlank { block.optString("title") }, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
                         }
                     }
                 }
@@ -630,13 +703,21 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                     val unread = episodes.count { it.id !in ids }
                     val suffix = if (unread > 0 && readIds?.isSuccess == true)
                         prefs.tr("（未读 {count}）", mapOf("count" to unread.toString())) else ""
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
-                        itemVerticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isVideo) prefs.tr("选集 · {count}", mapOf("count" to episodes.size.toString()))
-                             else prefs.tr("章节 · {count}{unread}", mapOf("count" to episodes.size.toString(), "unread" to suffix)),
-                            style = MaterialTheme.typography.titleMedium)
-                        ParkTool(prefs.tr(if (reversed) "倒序" else "正序"), R.drawable.swap_vertical) { reversed = !reversed }
-                        if (canDownloadChapters && !selecting) ParkTool(prefs.tr("管理章节"), R.drawable.select_action) { selecting = true }
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(ParkGap.xs),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (isVideo) prefs.tr("选集 · {count}", mapOf("count" to episodes.size.toString()))
+                            else prefs.tr("章节 · {count}{unread}", mapOf("count" to episodes.size.toString(), "unread" to suffix)),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(ParkGap.xs), verticalAlignment = Alignment.CenterVertically) {
+                            ParkTool(prefs.tr(if (reversed) "倒序" else "正序"), R.drawable.swap_vertical) { reversed = !reversed }
+                            if (canDownloadChapters && !selecting) ParkTool(prefs.tr("管理章节"), R.drawable.select_action) { selecting = true }
+                        }
                     }
                     if(readIds?.isFailure==true) Failure("加载失败",prefs::tr){readAttempt++}
                 }
@@ -706,11 +787,22 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                 }
             }
             if (articleTags.isNotEmpty()) item(key = "article-tags") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.xs), verticalArrangement = Arrangement.spacedBy(ParkGap.xs)) {
                     for ((name, url) in articleTags) {
-                        AssistChip(onClick = { navigate(JSONObject().put("type", "searchLink").put("source", source).put("url", url)) },
-                            label = { Text(translatedTagName(source, name, "", true, translationOverride.pageOverride, prefs),
-                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) })
+                        Surface(
+                            onClick = { navigate(JSONObject().put("type", "searchLink").put("source", source).put("url", url)) },
+                            shape = MaterialTheme.shapes.extraSmall,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ) {
+                            Text(
+                                text = translatedTagName(source, name, "", true, translationOverride.pageOverride, prefs),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -734,7 +826,9 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                         val columns = adaptiveGridColumns(available, config.fontScale, prefs.gridColumns, aspect > 1f)
                         val grid = !phoneLayout && available >= 720 && kind != "novel"
                         relatedWorks(rows, columns, grid) { row ->
-                            RelatedWorkCard(source, kind, row, images, prefs, aspect, translating, openRelated)
+                            RelatedWorkCard(source, kind, row, images, prefs, aspect, translating) {
+                                if (openGroup != null) openGroup(it,rows) else openRelated(it)
+                            }
                         }
                     }
                     if (remote && (pending || related.more || related.failure != null)) {
@@ -760,19 +854,22 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                         selection = if (all) arrayListOf() else ArrayList(episodes.map { it.id })
                     }
                     if (chosen.isNotEmpty() && !updating) {
-                        WorkDownload(store, book, chosen, prefs, selectedOnly = true, onQueued = ::clearSelection)
-                    } else ParkTool(prefs.tr("下载"), enabled = false) {}
+                        WorkDownload(store, book, chosen, prefs, selectedOnly = true, triggerStyle = WorkDownloadTrigger.Tool, onQueued = ::clearSelection)
+                    } else ParkTool(prefs.tr("下载"), R.drawable.nav_downloads, enabled = false) {}
                     if (!isVideo) Box {
-                        ParkTool(prefs.tr("管理"), enabled = !updating && !prefs.incognito && chosen.isNotEmpty()) { manage = true }
-                        DropdownMenu(expanded = manage && !prefs.incognito, onDismissRequest = { manage = false }) {
-                            for (read in listOf(true, false)) {
-                                DropdownMenuItem(text = { Text(prefs.tr(if (read) "标为已读" else "标为未读")) },
-                                    onClick = { manage = false; mark(chosen, read) })
+                        ParkTool(prefs.tr("管理"), R.drawable.more_action, enabled = !updating && !prefs.incognito && chosen.isNotEmpty()) { manage = true }
+                        ParkDropdownMenu(expanded = manage && !prefs.incognito, onDismissRequest = { manage = false }) {
+                            ParkMenuItem(prefs.tr("标为已读"), R.drawable.read_action) {
+                                manage = false; mark(chosen, true)
+                            }
+                            ParkMenuItem(prefs.tr("标为未读"), R.drawable.bookmark_outline) {
+                                manage = false; mark(chosen, false)
                             }
                             chosen.singleOrNull()?.let { target ->
                                 val earlier = episodes.takeWhile { it.id != target.id }
-                                DropdownMenuItem(text = { Text(prefs.tr("之前的章节标为已读")) },
-                                    enabled = earlier.isNotEmpty(), onClick = { manage = false; mark(earlier, true) })
+                                ParkMenuItem(prefs.tr("之前的章节标为已读"), R.drawable.check_circle, enabled = earlier.isNotEmpty()) {
+                                    manage = false; mark(earlier, true)
+                                }
                             }
                         }
                     }

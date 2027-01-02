@@ -1,3 +1,4 @@
+import {PlaybackList, PlaybackOrigin, openFromList} from '../playback-list.js';
 import { memo, useContext, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { AdaptiveSheet } from '@hentai-park/design-system';
 import { workIdentityKey } from '@hentai-park/domain-model';
@@ -28,6 +29,7 @@ function formatCompactMeta(work: ApiWork): string {
 export const WorkCard = memo(function WorkCard({
   work,
   navigate,
+  siblings,
   manageCollections = false,
   cacheScope = 'transient',
   selection,
@@ -42,6 +44,7 @@ export const WorkCard = memo(function WorkCard({
 }: {
   heading?: 'h2' | 'h3';
   work: ApiWork;
+  siblings?: readonly ApiWork[];
   navigate: (to: string) => void;
   manageCollections?: boolean;
   cacheScope?: 'cards' | 'transient';
@@ -78,7 +81,11 @@ export const WorkCard = memo(function WorkCard({
   useBackDismissable(sheetOpen, closeMenu);
 
   const frameAspect = layout === 'list' ? workCoverAspect(work) : coverAspect ?? workCoverAspect(work);
-  const actionHref = openHref ?? href;
+  const shelf = useContext(PlaybackList);
+  const origin = useContext(PlaybackOrigin);
+  const actionHref = work.category === 'shortvideo' && openHref?.startsWith('/watch/') ? href : openHref ?? href;
+  const openCard = (to: string) => openFromList(work, siblings ?? shelf, to, navigate,
+    typeof origin === 'function' ? origin(work.source) : origin);
   const remote = isRemoteSource(work.source);
   const blur = useSharedSelector((state) => state.coverBlur);
   const book = layout === 'grid' && work.mediaKind === 'novel' && !work.coverAuthorization && !work.coverBlurred && !blur;
@@ -162,7 +169,7 @@ export const WorkCard = memo(function WorkCard({
           tabIndex={0}
           aria-label={t('打开作品 ') + work.title + (progressLabel ? ' · ' + progressLabel : '')}
           title={book ? work.title : undefined}
-          onClick={(event) => navigateClick(event, navigate, actionHref)}
+          onClick={(event) => navigateClick(event, openCard, actionHref)}
         >
           {hasTopBadges ? (
             <div className="browse-cover-top-badges">
@@ -211,7 +218,7 @@ export const WorkCard = memo(function WorkCard({
       <div className="browse-card-body work-meta">
         {!book && (
           <Heading className="browse-card-title">
-            <a title={work.title} href={actionHref} onClick={(event) => navigateClick(event, navigate, actionHref)}>
+            <a title={work.title} href={actionHref} onClick={(event) => navigateClick(event, openCard, actionHref)}>
               <span>{remote ? <DiscoveryTitle text={work.title} /> : work.title}</span>
             </a>
           </Heading>
@@ -347,6 +354,7 @@ export const WorkCard = memo(function WorkCard({
 });
 
 export function WorkGrid({
+  siblings,
   firstAspect,
   items,
   view,
@@ -359,6 +367,7 @@ export function WorkGrid({
   heading,
 }: {
   heading?: 'h2' | 'h3';
+  siblings?: readonly ApiWork[];
   firstAspect?: number;
   items: ApiWork[];
   openHref?: (work: ApiWork) => string | undefined;
@@ -409,6 +418,7 @@ export function WorkGrid({
             <WorkCard
               key={key}
               work={work}
+              siblings={siblings ?? visible}
               openHref={openHref?.(work)}
               navigate={navigate}
               heading={heading}

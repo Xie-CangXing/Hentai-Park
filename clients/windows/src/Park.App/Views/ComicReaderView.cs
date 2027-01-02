@@ -117,26 +117,71 @@ internal static class ComicReaderView
             chromeBar.Margin = narrow ? new Thickness(8, 0, 8, 14) : new Thickness(24, 0, 24, 22);
             chromeBar.Padding = narrow ? new Thickness(8) : new Thickness(18, 10, 18, 10);
         };
-        var prevBtn = ParkKit.TonalButton("←");
-        var nextBtn = ParkKit.TonalButton("→");
-        var pagePrompt = new Grid { ColumnSpacing = 4 };
+        var prevBtn = ParkKit.CompactIconButton("\uE76B", L.Tr("上一页"));
+        var nextBtn = ParkKit.CompactIconButton("\uE76C", L.Tr("下一页"));
+        var pagePrompt = new Grid { ColumnSpacing = 6 };
         pagePrompt.ColumnDefinitions.Add(new ColumnDefinition());
         pagePrompt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var pageArrow = new FontIcon { Glyph = "\uE70D", FontSize = 10 };
+        var pageArrow = new FontIcon { Glyph = "\uE70D", FontSize = 10, Foreground = c.OnSurfaceVariant };
         Grid.SetColumn(pageArrow, 1);
         pagePrompt.Children.Add(pageBadge);
         pagePrompt.Children.Add(pageArrow);
-        var progressButton = new Button { Content = pagePrompt, IsEnabled = false, Padding = new Thickness(6, 5, 6, 5) };
+        var progressButton = new Button
+        {
+            Style = ParkTheme.SharedStyle("ParkTonalButtonStyle"),
+            Content = pagePrompt, IsEnabled = false,
+            Padding = new Thickness(12, 6, 10, 6), MinHeight = 34,
+        };
         var zoom = new ComicZoom();
         var dualBtn = ParkKit.TonalButton(L.Tr("双页并排"), selected: UseDualPages());
         var displayBtn = ParkKit.TonalButton(L.Tr("阅读设置"), "\uE713");
-        var fullBtn = ParkKit.TonalButton(L.Tr("全屏"), "\uE740",
-            onClick: () => NativeWindowHelper.ToggleFullScreen(hostWindow));
-        var labelFullScreen = ReaderSurface.BindFullScreenButton(hostWindow, fullBtn);
+        var windowButton = ParkKit.TonalButton(L.Tr("窗口内全屏"), "\uE922");
+        var fullButton = ParkKit.TonalButton(L.Tr("全屏"), "\uE740");
+        var topBackButton = ParkKit.TonalButton(L.Tr("返回"), "\uE72B", onClick: hostWindow.GoBack);
+        topBackButton.Visibility = Visibility.Collapsed;
+        var titleBlock = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(chapterTitle) || chapterTitle == item.Title ? item.Title : $"{item.Title} · {chapterTitle}",
+            FontFamily = ParkTheme.SansFont,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 14,
+            Foreground = c.OnSurface,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (item.Source != "local" && item.MediaKind != "bundle") DiscoveryTitles.Shared.BindText(titleBlock);
+        ToolTipService.SetToolTip(titleBlock, titleBlock.Text);
+        var topBarGrid = new Grid { ColumnSpacing = 12 };
+        topBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topBarGrid.Children.Add(topBackButton);
+        Grid.SetColumn(titleBlock, 1);
+        topBarGrid.Children.Add(titleBlock);
+        var topBar = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Top,
+            Padding = new Thickness(16, 10, 16, 10),
+            Background = c.ContainerHigh,
+            BorderBrush = c.OutlineVariant,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = topBarGrid,
+        };
+        void SyncTopBar()
+        {
+            topBar.Visibility = chromeBar.Visibility;
+            topBackButton.Visibility = hostWindow.ContentMode != MainWindow.DisplayMode.Normal && hostWindow.CanGoBack
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+        var labelFullScreen = root.BindDisplayModes(hostWindow, windowButton, fullButton, SyncTopBar);
         void LabelControls()
         {
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(prevBtn, L.Tr("上一页"));
+            ToolTipService.SetToolTip(prevBtn, L.Tr("上一页"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(nextBtn, L.Tr("下一页"));
+            ToolTipService.SetToolTip(nextBtn, L.Tr("下一页"));
+            ParkKit.SetTonalButtonLabel(topBackButton, L.Tr("返回"));
             labelFullScreen();
         }
         LabelControls();
@@ -184,10 +229,10 @@ internal static class ComicReaderView
                 entry.Click += async (_, _) => await OpenChapter(target);
                 chapters.Items.Add(entry);
             }
-            chromeStack.Children.Add(new DropDownButton { Content = L.Tr("章节"), Flyout = chapters });
+            chromeStack.Children.Add(ParkKit.DropDownButton(L.Tr("章节"), chapters, "\uE8FD"));
         }
         ToolTipService.SetToolTip(progressButton, L.Tr("阅读进度"));
-        var navigation = new Grid { ColumnSpacing = 6 };
+        var navigation = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
         navigation.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         navigation.ColumnDefinitions.Add(new ColumnDefinition());
         navigation.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -199,8 +244,9 @@ internal static class ComicReaderView
         chromeStack.Children.Add(navigation);
         chromeStack.Children.Add(zoom);
         chromeStack.Children.Add(dualBtn);
-        chromeStack.Children.Add(ParkKit.ToolGroup(6, displayBtn, fullBtn));
+        chromeStack.Children.Add(ParkKit.ToolGroup(6, displayBtn, root.FullScreenTranslation(hostWindow), windowButton, fullButton));
         chromeBar.Child = new StackPanel { Children = { chromeStack, chapterError } };
+        root.Children.Add(topBar);
         root.Children.Add(chromeBar);
 
         var counter = new TextBlock { Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) };
@@ -237,6 +283,7 @@ internal static class ComicReaderView
             warmLayer.Background = new SolidColorBrush(Windows.UI.Color.FromArgb((byte)Math.Round(prefs.ReaderWarm * 255), 255, 152, 0));
             counterFrame.Visibility = prefs.ReaderShowPageNumber && chromeBar.Visibility == Visibility.Collapsed
                 ? Visibility.Visible : Visibility.Collapsed;
+            SyncTopBar();
         }
         void ApplyMode()
         {
@@ -306,14 +353,16 @@ internal static class ComicReaderView
         var displayFlyout = new Flyout();
         displayFlyout.Opening += (_, _) =>
         {
-            var fields = new StackPanel { Spacing = 10, MinWidth = 220 };
-            var modes = new ComboBox { Header = L.Tr("阅读模式（仅本作）"), IsEnabled = modeReady };
+            var fields = ParkKit.Form(root.XamlRoot, 340);
+            var modes = new ComboBox { Header = L.Tr("阅读模式（仅本作）"), IsEnabled = modeReady, HorizontalAlignment = HorizontalAlignment.Stretch };
             foreach (var label in new[] { "上下滚动（条漫）", "左右翻页（从左到右）", "左右翻页（日漫，从右到左）" })
                 modes.Items.Add(L.Tr(label));
             modes.SelectedIndex = (int)(workMode ?? prefs.ReaderMode);
-            var promote = new Button { Content = L.Tr("设为默认"), IsEnabled = workMode.HasValue && workMode != prefs.ReaderMode };
-            var follow = new Button { Content = L.Tr("跟随默认"), IsEnabled = workMode.HasValue };
-            var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            var promote = ParkKit.TonalButton(L.Tr("设为默认"));
+            promote.IsEnabled = workMode.HasValue && workMode != prefs.ReaderMode;
+            var follow = ParkKit.TonalButton(L.Tr("跟随默认"));
+            follow.IsEnabled = workMode.HasValue;
+            var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = c.Error, Visibility = Visibility.Collapsed };
             var savingMode = false;
             async Task ChangeMode(Func<Task> save)
             {
@@ -323,7 +372,10 @@ internal static class ComicReaderView
                 try
                 {
                     await save();
-                    displayFlyout.Hide();
+                    feedback.Visibility = Visibility.Collapsed;
+                    modes.SelectedIndex = (int)(workMode ?? prefs.ReaderMode);
+                    promote.IsEnabled = workMode.HasValue && workMode != prefs.ReaderMode;
+                    follow.IsEnabled = workMode.HasValue;
                 }
                 catch (Exception)
                 {
@@ -346,7 +398,8 @@ internal static class ComicReaderView
             });
             modes.SelectionChanged += async (_, _) =>
             {
-                if (modes.SelectedIndex >= 0) await SaveMode((ReaderPageMode)modes.SelectedIndex);
+                if (modes.SelectedIndex >= 0 && modes.SelectedIndex != (int)(workMode ?? prefs.ReaderMode))
+                    await SaveMode((ReaderPageMode)modes.SelectedIndex);
             };
             promote.Click += async (_, _) =>
             {
@@ -359,11 +412,11 @@ internal static class ComicReaderView
             };
             follow.Click += async (_, _) => await SaveMode(null);
             fields.Children.Add(modes);
-            fields.Children.Add(promote);
-            fields.Children.Add(follow);
+            fields.Children.Add(new FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 6, Children = { promote, follow } });
             fields.Children.Add(feedback);
+            fields.Children.Add(ParkKit.Divider());
             AddComicPreferences(fields, verticalMode, displayFlyout.Hide);
-            displayFlyout.Content = new ScrollViewer { Content = fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(180, root.ActualHeight - 100) };
+            displayFlyout.Content = new ScrollViewer { Content = fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(220, root.ActualHeight - 100) };
         };
         displayBtn.Flyout = displayFlyout;
 
@@ -660,7 +713,7 @@ internal static class ComicReaderView
                 if (verticalMode) strip?.ScrollViewport(reverse ? -1 : 1);
                 else StepPages(reverse ? -1 : 1);
             }
-            else if (!ReaderSurface.HandleFullScreen(hostWindow, e.Key, e.KeyStatus.WasKeyDown)) return;
+            else return;
             e.Handled = true;
         };
 
@@ -821,13 +874,15 @@ internal static class ComicReaderView
     internal static void AddComicPreferences(StackPanel fields, bool verticalMode, Action close)
     {
         var prefs = AppSettings.Instance;
+        Slider? dimSlider = null, warmSlider = null;
+        CheckBox? grayCheck = null, invertCheck = null;
         if (!verticalMode)
         {
             var policies = new[] { "off", "landscape", "always" };
-            var spreads = new ComboBox { Header = L.Tr("双页显示") };
+            var spreads = new ComboBox { Header = L.Tr("双页显示"), HorizontalAlignment = HorizontalAlignment.Stretch };
             foreach (var label in new[] { "关", "横屏时", "总是" }) spreads.Items.Add(L.Tr(label));
             spreads.SelectedIndex = Array.IndexOf(policies, prefs.ReaderDual);
-            var cover = new CheckBox { Content = L.Tr("首页单独显示"), IsChecked = prefs.ReaderCoverSingle, IsEnabled = prefs.ReaderDual != "off" };
+            var cover = new CheckBox { Content = L.Tr("首页单独显示"), IsChecked = prefs.ReaderCoverSingle, IsEnabled = prefs.ReaderDual != "off", MinWidth = 0 };
             spreads.SelectionChanged += (_, _) =>
             {
                 if (spreads.SelectedIndex < 0) return;
@@ -838,20 +893,21 @@ internal static class ComicReaderView
             fields.Children.Add(spreads);
             fields.Children.Add(cover);
         }
-        var background = new ComboBox { Header = L.Tr("背景颜色") };
+        var background = new ComboBox { Header = L.Tr("背景颜色"), HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var label in new[] { "黑", "灰", "白" }) background.Items.Add(L.Tr(label));
         background.SelectedIndex = prefs.ReaderBackground switch { "gray" => 1, "white" => 2, _ => 0 };
         background.SelectionChanged += (_, _) => prefs.ReaderBackground = background.SelectedIndex switch { 1 => "gray", 2 => "white", _ => "black" };
         fields.Children.Add(background);
-        void AddSlider(string label, double value, double maximum, Action<double> save, double step = 0.05)
+        Slider AddSlider(string label, double value, double maximum, Action<double> save, double step = 0.05)
         {
-            var slider = new Slider { Header = L.Tr(label), Minimum = 0, Maximum = maximum, StepFrequency = step, Value = value };
+            var slider = new Slider { Header = L.Tr(label), Minimum = 0, Maximum = maximum, StepFrequency = step, Value = value, HorizontalAlignment = HorizontalAlignment.Stretch };
             slider.ValueChanged += (_, e) => save(e.NewValue);
             fields.Children.Add(slider);
+            return slider;
         }
         CheckBox AddToggle(string label, bool initial, Action<bool> save)
         {
-            var toggle = new CheckBox { Content = L.Tr(label), IsChecked = initial };
+            var toggle = new CheckBox { Content = L.Tr(label), IsChecked = initial, MinWidth = 0 };
             toggle.Click += (_, _) => save(toggle.IsChecked == true);
             fields.Children.Add(toggle);
             return toggle;
@@ -870,8 +926,9 @@ internal static class ComicReaderView
         AddSlider("页间距", prefs.ReaderGap, 32, value => prefs.ReaderGap = value, 1);
         AddToggle("裁剪白边", prefs.ReaderCrop, value => prefs.ReaderCrop = value);
         AddToggle("拆分宽页", prefs.ReaderSplitWide, value => prefs.ReaderSplitWide = value);
+        fields.Children.Add(ParkKit.Divider());
         var tap = AddToggle("点击翻页", prefs.TapToPage, value => prefs.TapToPage = value);
-        var zones = new ComboBox { Header = L.Tr("点击区域"), IsEnabled = prefs.TapToPage };
+        var zones = new ComboBox { Header = L.Tr("点击区域"), IsEnabled = prefs.TapToPage, HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var label in new[] { "自动（随阅读模式）", "左右分区", "L 形", "Kindle 式", "边缘", "已关闭" })
             zones.Items.Add(L.Tr(label));
         zones.SelectedIndex = prefs.ReaderTapLayout;
@@ -881,24 +938,25 @@ internal static class ComicReaderView
         var invertV = AddToggle("上下反转点击区域", prefs.ReaderTapInvertV, value => prefs.ReaderTapInvertV = value);
         invertH.IsEnabled = invertV.IsEnabled = prefs.TapToPage;
         tap.Click += (_, _) => zones.IsEnabled = invertH.IsEnabled = invertV.IsEnabled = prefs.TapToPage;
-        AddSlider("调暗", prefs.ReaderDim, 0.75, value => prefs.ReaderDim = value);
-        AddSlider("护眼（暖色）", prefs.ReaderWarm, 0.6, value => prefs.ReaderWarm = value);
-        var numbers = new CheckBox { Content = L.Tr("显示页码"), IsChecked = prefs.ReaderShowPageNumber };
+        dimSlider = AddSlider("调暗", prefs.ReaderDim, 0.75, value => prefs.ReaderDim = value);
+        warmSlider = AddSlider("护眼（暖色）", prefs.ReaderWarm, 0.6, value => prefs.ReaderWarm = value);
+        var numbers = new CheckBox { Content = L.Tr("显示页码"), IsChecked = prefs.ReaderShowPageNumber, MinWidth = 0 };
         numbers.Click += (_, _) => prefs.ReaderShowPageNumber = numbers.IsChecked == true;
         fields.Children.Add(numbers);
-        var grayscale = new CheckBox { Content = L.Tr("灰度"), IsChecked = prefs.ReaderGrayscale };
-        grayscale.Click += (_, _) => prefs.ReaderGrayscale = grayscale.IsChecked == true;
-        fields.Children.Add(grayscale);
-        var invert = new CheckBox { Content = L.Tr("反色"), IsChecked = prefs.ReaderInvert };
-        invert.Click += (_, _) => prefs.ReaderInvert = invert.IsChecked == true;
-        fields.Children.Add(invert);
-        var reset = new Button { Content = L.Tr("重置滤镜") };
-        reset.Click += (_, _) =>
+        grayCheck = new CheckBox { Content = L.Tr("灰度"), IsChecked = prefs.ReaderGrayscale, MinWidth = 0 };
+        grayCheck.Click += (_, _) => prefs.ReaderGrayscale = grayCheck.IsChecked == true;
+        fields.Children.Add(ParkKit.Divider());
+        invertCheck = new CheckBox { Content = L.Tr("反色"), IsChecked = prefs.ReaderInvert, MinWidth = 0 };
+        invertCheck.Click += (_, _) => prefs.ReaderInvert = invertCheck.IsChecked == true;
+        fields.Children.Add(ParkKit.CheckFields(grayCheck, invertCheck));
+        var reset = ParkKit.QuietButton(L.Tr("重置滤镜"), () =>
         {
             prefs.ReaderDim = prefs.ReaderWarm = 0;
             prefs.ReaderGrayscale = prefs.ReaderInvert = false;
+            dimSlider.Value = warmSlider.Value = 0;
+            grayCheck.IsChecked = invertCheck.IsChecked = false;
             close();
-        };
+        });
         fields.Children.Add(reset);
     }
 }

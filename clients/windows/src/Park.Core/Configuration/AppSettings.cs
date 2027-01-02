@@ -26,6 +26,13 @@ public enum ReaderPageMode
     RightToLeft = 2,
 }
 
+public enum WindowCloseAction
+{
+    Ask = 0,
+    MinimizeToTray = 1,
+    Exit = 2,
+}
+
 public sealed class AppSettings
 {
     public static AppSettings Instance { get; } = new();
@@ -56,7 +63,7 @@ public sealed class AppSettings
                 "novelMode", "novelTwoColumn", "novelOrientation", "novelParagraphGap",
                 "novelShowStatus", "novelSpeechRate", "novelTapToPage", "novelTheme", "novelVolumeKeys",
             ],
-            [SettingsDomain.ShortVideo] = ["shortVideoPreloadCount", "shortVideoRetainedCount"],
+            [SettingsDomain.ShortVideo] = ["verticalPlaybackMode", "shortVideoPreloadCount", "shortVideoRetainedCount"],
             [SettingsDomain.Video] = ["danmakuArea", "voiceBackgroundPlayback"],
             [SettingsDomain.Network] =
             [
@@ -97,7 +104,7 @@ public sealed class AppSettings
             [
                 "logMode", "autoSourceUpdates", "autoAppUpdates", "ignoredAppUpdate",
                 "ignoredSourceUpdates", "lastSourceUpdate", "autoBackupHours",
-                "autoBackupKeep", "lastAutoBackup", "closeToTray",
+                "autoBackupKeep", "lastAutoBackup", "closeAction", "closeToTray",
             ],
         };
 
@@ -294,7 +301,7 @@ public sealed class AppSettings
 
     public string ThemeMode
     {
-        get => GetString("themeMode", "dark");
+        get => GetString("themeMode", "system");
         set => Set("themeMode", value);
     }
 
@@ -515,6 +522,14 @@ public sealed class AppSettings
         set => Set("siteDnsFallback", value);
     }
 
+    public string VerticalPlaybackMode
+    {
+        get => GetString("verticalPlaybackMode", "ask") switch
+        {
+            "standard" => "standard", "immersive" => "immersive", _ => "ask"
+        };
+        set => Set("verticalPlaybackMode", value);
+    }
     public int ShortVideoAhead => DataSavingMode ? 0 : Math.Clamp(GetInt32("shortVideoPreloadCount", 2), 0, 2);
     public int ShortVideoBehind => ShortVideoAhead == 0 ? 0 : Math.Clamp(GetInt32("shortVideoRetainedCount", 2), 0, 1);
 
@@ -629,10 +644,35 @@ public sealed class AppSettings
         set => Set("onboarded", value);
     }
 
+    public WindowCloseAction CloseAction
+    {
+        get
+        {
+            return GetString("closeAction", "") switch
+            {
+                "ask" => WindowCloseAction.Ask,
+                "tray" => WindowCloseAction.MinimizeToTray,
+                "exit" => WindowCloseAction.Exit,
+                _ => GetBool("closeToTray", false) ? WindowCloseAction.MinimizeToTray : WindowCloseAction.Ask,
+            };
+        }
+        set
+        {
+            var raw = value switch
+            {
+                WindowCloseAction.MinimizeToTray => "tray",
+                WindowCloseAction.Exit => "exit",
+                _ => "ask",
+            };
+            Set("closeAction", raw);
+            Set("closeToTray", value == WindowCloseAction.MinimizeToTray);
+        }
+    }
+
     public bool CloseToTray
     {
-        get => GetBool("closeToTray", false);
-        set => Set("closeToTray", value);
+        get => CloseAction == WindowCloseAction.MinimizeToTray;
+        set => CloseAction = value ? WindowCloseAction.MinimizeToTray : WindowCloseAction.Exit;
     }
 
     public int AutoBackupHours

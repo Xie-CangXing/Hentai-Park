@@ -19,25 +19,14 @@ import SwiftUI
   @State private var keysVisible = false
 
   var body: some View {
-    VStack {
-      #if os(iOS)
-      HStack(spacing: 8) {
-        ParkBackButton(label: tr("返回"), action: back)
-        Spacer(minLength: 0)
+    VStack(spacing: 0) {
+      ParkSubpageHeader(title: tr("在线游戏"), backLabel: tr("返回"), back: back) {
         if problem == nil, let target { gameActions(target) }
       }
-      .parkGlassGroup()
-      .padding(.horizontal)
-      #else
-      Button(tr("返回"), action: back)
-      #endif
       if let problem {
-        Text(tr(problem))
+        ParkEmptyStateView(icon: "exclamationmark.triangle", title: tr(problem))
         if problem == "游戏加载失败" { Button(tr("重试"), action: reload).parkSecondaryAction() }
       } else if let target {
-        #if !os(iOS)
-        HStack { gameActions(target) }
-        #endif
         IsolatedSitePage(
           policy: .game(target), controls: controls, suspended: obscured || phase != .active,
           ready: $ready, failed: $failed
@@ -99,6 +88,7 @@ import SwiftUI
       .accessibilityAddTraits(keysVisible ? .isSelected : [])
       #else
       .labelStyle(.titleOnly)
+      .buttonStyle(ParkGlassPillButtonStyle())
       #endif
     }.disabled(!ready || failed || obscured || phase != .active)
   }

@@ -9,6 +9,7 @@ import { ContentImage } from './content-controls.js';
 import { RecoveryPage } from './page-ui.js';
 import { FilePicker } from './file-picker.js';
 import { t } from './i18n.js';
+import { requestTavernLeave } from './tavern-leave.js';
 import { TavernAssetEditor } from './tavern-editor.js';
 import { useMediaGrant } from './media-grant.js';
 import { TavernChat } from './tavern-chat.js';
@@ -1362,7 +1363,7 @@ function TavernAsset({ asset, onDeleted, onSaved }: { asset: Row; onDeleted?: ()
     if (!editing) return;
     const close = (event: Event) => {
       event.preventDefault();
-      setEditing(false);
+      requestTavernLeave(() => setEditing(false), true);
     };
     window.addEventListener('hp:close-asset-editor', close);
     return () => window.removeEventListener('hp:close-asset-editor', close);
@@ -1419,9 +1420,9 @@ function TavernAsset({ asset, onDeleted, onSaved }: { asset: Row; onDeleted?: ()
           <button className="chip" onClick={exportAsset}>
             {t('导出原格式文件')}
           </button>
-          {asset.assetId ? <button className="chip" onClick={() => { if (!editing || canLeaveEditor()) setEditing(!editing); }}>{editing ? t('关闭编辑') : t('编辑')}</button> : null}
+          {asset.assetId ? <button className="chip" onClick={() => { if (!editing) setEditing(true); else requestTavernLeave(() => setEditing(false), true); }}>{editing ? t('关闭编辑') : t('编辑')}</button> : null}
           {asset.assetId ? (
-            <button type="button" className="chip danger-action" onClick={() => { if (canLeaveEditor()) void removeAsset(); }}>
+            <button type="button" className="chip danger-action" onClick={() => { requestTavernLeave(() => void removeAsset()); }}>
               {t('删除资源')}
             </button>
           ) : null}
@@ -1463,20 +1464,26 @@ function TavernAsset({ asset, onDeleted, onSaved }: { asset: Row; onDeleted?: ()
   );
 }
 
-function canLeaveEditor() {
-  return window.dispatchEvent(new Event('hp:leave-asset-editor', { cancelable: true }));
-}
-
 export function TavernLibraryPage() {
   const result = usePage<{ items: Row[] }>('/api/v1/tavern/assets');
   const [selected, setSelected] = useState<Row>();
   const [error, setError] = useState('');
   const [creating,setCreating]=useState<Row>();
+  const [desktopWorkspace, setDesktopWorkspace] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 960px)').matches : false,
+  );
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 960px)');
+    const update = () => setDesktopWorkspace(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   useBackDismissable(!!creating || !!selected, () => {
-    if (!canLeaveEditor()) return;
     if (!window.dispatchEvent(new Event('hp:close-asset-editor', { cancelable: true }))) return;
-    setCreating(undefined);
-    setSelected(undefined);
+    requestTavernLeave(() => {
+      setCreating(undefined);
+      setSelected(undefined);
+    });
   }, true);
   const [query,setQuery]=useState('');
   const [pins,setPins]=useState<string[]>(()=>{try{const value=JSON.parse(localStorage.getItem('hp:tavern-pins')??'[]');return Array.isArray(value)?value.filter(id=>typeof id==='string'):[];}catch{return [];}});
@@ -1494,10 +1501,22 @@ export function TavernLibraryPage() {
     setSelected(undefined);
     setCreating({kind,data});
   }
-  const open = (id: string) =>
-    void request<Row>('/api/v1/tavern/assets/' + enc(id))
-      .then(setSelected)
-      .catch((err) => setError(errorText(err)));
+  const opening = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => opening.current?.abort(), [selected, creating]);
+  const open = (id: string) => {
+    opening.current?.abort();
+    if (id === selected?.assetId) return;
+    const controller = new AbortController();
+    opening.current = controller;
+    void request<Row>('/api/v1/tavern/assets/' + enc(id), { signal: controller.signal })
+      .then(asset => {
+        if (controller.signal.aborted) return;
+        requestTavernLeave(() => {
+          if (!controller.signal.aborted) setSelected(asset);
+        });
+      })
+      .catch(err => { if (!controller.signal.aborted) setError(errorText(err)); });
+  };
 
   const importFile = async (file: File) => {
     try {
@@ -1547,6 +1566,33 @@ export function TavernLibraryPage() {
       />
     </>
   );
+  const assetListBody = (
+    <>
+      <label className="form-row">{t('搜索')}<input type="search" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <label className="form-row">{t('排序')}<select value={sort} onChange={e=>setSort(e.target.value)}><option value="updated">{t('最近更新')}</option><option value="name">{t('名称')}</option></select></label>
+      {query && !assets.length && <p role="status">{t('没有匹配结果，可修改关键词或筛选条件后重试。')}</p>}
+      <ul className="chapter-list tavern-asset-list">
+        {assets.map((item) => {
+          const isCurrent = selected && String(selected.assetId) === String(item.assetId);
+          return (
+            <li key={String(item.assetId)} data-selected={isCurrent ? 'true' : undefined}>
+              <button
+                className="chapter-row-button"
+                aria-current={isCurrent ? 'true' : undefined}
+                onClick={() => open(String(item.assetId))}
+              >
+                <strong>{String(item.name)}</strong>
+                <span className="chapter-state">{item.kind === 'lorebook' ? t('世界书') : t('角色卡')}</span>
+              </button>
+              <button className="chip" aria-label={(pins.includes(String(item.assetId)) ? t('取消置顶') : t('置顶')) + ' · ' + item.name} aria-pressed={pins.includes(String(item.assetId))} onClick={()=>togglePin(String(item.assetId))}>{pins.includes(String(item.assetId))?t('取消置顶'):t('置顶')}</button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+  const hasAssets = Boolean(result.data?.items.length);
+  const showDesktopSidebar = Boolean(desktopWorkspace && selected && hasAssets);
   return (
     <>
       <header className="page-header">
@@ -1555,7 +1601,7 @@ export function TavernLibraryPage() {
         </div>
         <div className="action-row" style={{ margin: 0 }}>
           {selected ? (
-            <button type="button" className="chip" onClick={() => { if (canLeaveEditor()) setSelected(undefined); }}>
+            <button type="button" className="chip" onClick={() => requestTavernLeave(() => setSelected(undefined))}>
               {t('返回资源列表')}
             </button>
           ) : null}
@@ -1572,34 +1618,33 @@ export function TavernLibraryPage() {
         </p>
       ) : null}
       {error ? <p role="alert">{error}</p> : null}
-      {selected ? (
-        <TavernAsset
-          key={String(selected.assetId)}
-          asset={selected}
-          onSaved={value=>{setSelected(value);result.retry();}}
-          onDeleted={() => {
-            setSelected(undefined);
-            result.retry();
-          }}
-        />
-      ) : null}
-      {result.data?.items.length ? <details className="detail-secondary tavern-library-list" open={!selected}>
-        <summary>{t('酒馆资源库')}</summary>
-        <label className="form-row">{t('搜索')}<input type="search" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-        <label className="form-row">{t('排序')}<select value={sort} onChange={e=>setSort(e.target.value)}><option value="updated">{t('最近更新')}</option><option value="name">{t('名称')}</option></select></label>
-        {query && !assets.length && <p role="status">{t('没有匹配结果，可修改关键词或筛选条件后重试。')}</p>}
-        <ul className="chapter-list tavern-asset-list">
-          {assets.map((item) => (
-            <li key={String(item.assetId)}>
-              <button className="chapter-row-button" onClick={() => { if (canLeaveEditor()) open(String(item.assetId)); }}>
-                <strong>{String(item.name)}</strong>
-                <span className="chapter-state">{item.kind === 'lorebook' ? t('世界书') : t('角色卡')}</span>
-              </button>
-              <button className="chip" aria-label={(pins.includes(String(item.assetId)) ? t('取消置顶') : t('置顶')) + ' · ' + item.name} aria-pressed={pins.includes(String(item.assetId))} onClick={()=>togglePin(String(item.assetId))}>{pins.includes(String(item.assetId))?t('取消置顶'):t('置顶')}</button>
-            </li>
-          ))}
-        </ul>
-      </details> : null}
+      <div className={'tavern-workspace' + (showDesktopSidebar ? ' has-sidebar' : '')}>
+        {showDesktopSidebar ? (
+          <aside className="tavern-library-list tavern-library-sidebar" aria-label={t('酒馆资源库')}>
+            <h2 className="tavern-sidebar-heading">{t('酒馆资源库')}</h2>
+            {assetListBody}
+          </aside>
+        ) : null}
+        {selected ? (
+          <div className="tavern-workspace-main">
+            <TavernAsset
+              key={String(selected.assetId)}
+              asset={selected}
+              onSaved={value=>{setSelected(value);result.retry();}}
+              onDeleted={() => {
+                setSelected(undefined);
+                result.retry();
+              }}
+            />
+          </div>
+        ) : null}
+        {hasAssets && !showDesktopSidebar ? (
+          <details className="detail-secondary tavern-library-list" open={!selected}>
+            <summary>{t('酒馆资源库')}</summary>
+            {assetListBody}
+          </details>
+        ) : null}
+      </div>
       {empty ? (
         <section className="tavern-library-empty">
           <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--control-accent)" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">

@@ -4,6 +4,8 @@ pub(super) fn detail(shell: Rc<Shell>, page: &Page, manifest: Rc<Value>, item: R
     let bar = row(8);
     let status = label("");
     status.set_selectable(true);
+    status.set_visible(false);
+    status.connect_label_notify(|lbl| lbl.set_visible(!lbl.text().is_empty()));
     let (s, p, out) = (shell.clone(), page.clone(), status.clone());
     let title = string(&item, "title");
     crate::media::attachments(

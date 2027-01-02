@@ -11,7 +11,7 @@ import { languageNames, t } from './i18n.js';
 import { LanguageTools } from './language-tools.js';
 import { SoftwareUpdates } from './software-updates.js';
 import { MaintenanceStatus } from './maintenance-status.js';
-import { resolveThemePreference, setThemeMode } from './native.js';
+import { setThemePreference } from './native.js';
 import { PageHeader, StateView, errorMessage, useAsync } from './page-ui.js';
 import { PreferenceFields, comicKeys, novelKeys } from './preference-fields.js';
 import { TavernConnectionEditor } from './tavern-connections.js';
@@ -24,12 +24,14 @@ import { ActiveRoot, settingsSectionTitles } from './app/app-context.js';
 export { settingsSectionTitles };
 
 const SEED_PRESETS = ['#c96442', '#b8862f', '#5f8a62', '#4f6fb8', '#8a5c9e', '#c25878'];
+const supportsColorInput = typeof document !== 'undefined'
+  && Object.assign(document.createElement('input'), { type: 'color' }).type === 'color';
 
 const settingsKeyGroups: Record<string, string[]> = {
   appearance: ['theme', 'seedColor', 'language', 'gridColumns', 'previewColumns', 'homePreferLatest', 'albumColumns', 'albumCollapsed', 'homeSourceOrder', 'homeHiddenSources'],
   reading: [...comicKeys, ...novelKeys, 'novelSpeechRate'],
   playback: ['playbackRate', 'danmakuArea', 'voiceBackgroundPlayback'],
-  shortVideo: ['shortVideoPreloadCount', 'shortVideoRetainedCount'],
+  shortVideo: ['verticalPlaybackMode','shortVideoPreloadCount', 'shortVideoRetainedCount'],
   shelf: ['pdfPagesPerFile', 'askCategoryOnFavorite', 'librarySort', 'librarySortAsc', 'libraryDisplay', 'historyDisplay', 'downloadDisplay', 'libraryFilterKind', 'libraryFilterDownloaded', 'libraryFilterUnread', 'badgeUnread', 'badgeDownloaded', 'badgeSource', 'libraryUpdateHours', 'updateOnlyMultiChapter', 'updateSkipUnread', 'updateSkipNotStarted', 'autoDownloadNew', 'deleteAfterRead', 'siteConcurrency', 'taskConcurrency', 'pageConcurrency'],
   search: ['autoTranslateContent', 'autoTranslateSearch', 'tagDownloadReminders', 'contentTranslationEnabled', 'translateTargets', 'aggregateExcluded', 'tagDownloadIgnoredSources'],
   network: ['dataSavingMode', 'imageConcurrency', 'autoSourceUpdates'],
@@ -283,8 +285,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
   const immediateSetting = async (key: string, value: unknown, label = immediateLabels[key] ?? key) => {
     if (writing || external || version === undefined) return;
     if (key === 'appLockEnabled' && value === true && savePinFirst) return;
-    const previousTheme = resolveThemePreference(settings.theme);
-    if (key === 'theme') setThemeMode(resolveThemePreference(value));
+    if (key === 'theme') setThemePreference(value);
     // The shared preferences provider applies the committed palette, including
     // browser chrome. A rejected PATCH must leave the previous palette intact.
     setSavingPreference(true);
@@ -293,12 +294,12 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
       currentVersion.current = result.version;
       setVersion(result.version);
       mergeSaved(result.settings, { [key]: value });
-      if (key === 'theme') setThemeMode(resolveThemePreference(result.settings.theme));
+      if (key === 'theme') setThemePreference(result.settings.theme);
       setExternal(false);
       setSaveMessage('');
       showToast(t('已保存 {section}', { section: t(label) }), 'success');
     } catch (error) {
-      if (key === 'theme') setThemeMode(previousTheme);
+      if (key === 'theme') setThemePreference(settings.theme);
       setSaveMessage(errorMessage(error));
     } finally {
       setSavingPreference(false);
@@ -353,9 +354,9 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
     // Native pickers can emit many input events during one drag. Only the
     // committed change should write settings, and a cancellation writes nothing.
     const commit = () => {
-      const value = input.value;
+      const value = seedColorToHex(input.value.trim());
       input.value = accentHex;
-      if (value !== accentHex) void immediateSetting('seedColor', hexToSeedColor(value));
+      if (value && value !== accentHex) void immediateSetting('seedColor', hexToSeedColor(value));
     };
     input.addEventListener('change', commit);
     return () => input.removeEventListener('change', commit);
@@ -382,7 +383,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
                 <button
                   key={value}
                   className="chip"
-                  aria-pressed={(settings.theme ?? 'dark') === value}
+                  aria-pressed={(settings.theme ?? 'system') === value}
                   aria-disabled={writing || external}
                   onClick={() => void immediateSetting('theme', value)}
                 >
@@ -418,14 +419,15 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
                   <path d="m14 6 3-3a3 3 0 0 1 4 4l-3 3M10 6l8 8M12 8 3 17v4h4l9-9" />
                 </svg>
                 <input
-                  type="color"
+                  type={supportsColorInput ? 'color' : 'text'}
+                  dir="ltr"
                   aria-label={t('自定义强调色')}
                   title={t('自定义强调色')}
                   ref={customColor}
                   defaultValue={accentHex}
                   {...immediateControl()}
                 />
-                <span className="accent-name">{t('自定义强调色')} <bdi dir="ltr">{accentHex}</bdi></span>
+                <span className="accent-name">{t('自定义强调色')} {supportsColorInput && <bdi dir="ltr">{accentHex}</bdi>}</span>
               </label>
             </div>
           </fieldset>
@@ -522,7 +524,7 @@ export function SettingsPage({ navigate }: { navigate: (url: string) => void }) 
         <section className="settings-panel">
           <PreferenceFields
             keys={active === 'shortVideo'
-              ? ['shortVideoPreloadCount', 'shortVideoRetainedCount']
+              ? ['verticalPlaybackMode','shortVideoPreloadCount', 'shortVideoRetainedCount']
               : ['playbackRate', 'danmakuArea', 'voiceBackgroundPlayback']}
             settings={settings}
             onChange={(patch) => setSettings({ ...settings, ...patch })}

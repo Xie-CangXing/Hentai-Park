@@ -90,9 +90,17 @@ internal abstract class RecentChanges<T> where T : class
                 var text = Label(change, entry.Title);
                 var button = new Button
                 {
-                    HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 44,
+                    Style = Park.App.Theme.ParkTheme.SharedStyle("ParkTonalButtonStyle"),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    MinHeight = 34,
                     HorizontalContentAlignment = L.IsRtl ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-                    Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+                    Content = new TextBlock
+                    {
+                        Text = text,
+                        FontFamily = Park.App.Theme.ParkTheme.SansFont,
+                        Foreground = Park.App.Theme.ParkTheme.Current.OnSurface,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
                 };
                 AutomationProperties.SetName(button, text);
                 button.Click += async (_, _) =>

@@ -292,16 +292,19 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
             if (filtering) Text("${visibleSites.size} / ${sites.size}", style = MaterialTheme.typography.labelMedium)
             Box {
                 ParkMenuChip(prefs.tr(availabilityLabels.getValue(status)), status.isNotEmpty(), { statusMenu = true })
-                DropdownMenu(statusMenu, onDismissRequest = { statusMenu = false }) {
+                ParkDropdownMenu(statusMenu, onDismissRequest = { statusMenu = false }) {
                     availabilityLabels.forEach { (key, label) ->
-                        DropdownMenuItem(text = { Text(prefs.tr(label) + " (" + candidates.count { it.matchesStatus(key) } + ")") },
-                            enabled = !batchBusy, onClick = {
-                                statusMenu = false
-                                status = key
-                                picked = emptyList()
-                                batchFailures = emptyList()
-                                scope.launch { list.scrollToItem(0) }
-                            })
+                        ParkChoiceMenuItem(
+                            label = prefs.tr(label) + " (" + candidates.count { it.matchesStatus(key) } + ")",
+                            selected = key == status,
+                            enabled = !batchBusy,
+                        ) {
+                            statusMenu = false
+                            status = key
+                            picked = emptyList()
+                            batchFailures = emptyList()
+                            scope.launch { list.scrollToItem(0) }
+                        }
                     }
                 }
             }
@@ -320,7 +323,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
             } else if (ordering) {
                 ParkTool(prefs.tr("完成")) { if (!saving) ordering = false }
             } else {
-                ParkTool(prefs.tr("排序"), enabled = canEdit && visibleSites.size > 1) {
+                ParkTool(prefs.tr("排序"), R.drawable.swap_vertical, enabled = canEdit && visibleSites.size > 1) {
                     if (!list.canScrollBackward) list.requestScrollToItem(0)
                     toggles.leave { ordering = true }
                 }

@@ -26,27 +26,43 @@ internal static class AuthorDirectoryView
     /// <summary>作者候选与主页共用身份行，图片不可用时仍保留昵称与 UID。</summary>
     internal static Grid Identity(SourceManifest manifest, SourceAuthor author)
     {
-        var row = new Grid { ColumnSpacing = 12 };
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        var hasAvatar = author.Avatar is not null;
+        var row = new Grid { ColumnSpacing = hasAvatar ? 12 : 0 };
+        if (hasAvatar) row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new());
         if (author.Avatar is { } address)
         {
             var image = new Image { Width = 44, Height = 44, Stretch = Stretch.UniformToFill };
             WorkCardBuilder.BindCover(manifest, address, image, decodePixelWidth: 88);
-            row.Children.Add(new Border { CornerRadius = new CornerRadius(22), Child = image });
+            row.Children.Add(new Border
+            {
+                Width = 44,
+                Height = 44,
+                CornerRadius = new CornerRadius(22),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = image,
+            });
         }
         var caption = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         caption.Children.Add(new TextBlock
         {
-            Text = author.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2,
+            Text = author.Name,
+            FontFamily = ParkTheme.SansFont,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = ParkTheme.Current.OnSurface,
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 2,
         });
         caption.Children.Add(new TextBlock
         {
-            Text = $"UID {author.Id}", FlowDirection = FlowDirection.LeftToRight,
-            Foreground = ParkTheme.Current.OnSurfaceVariant, FontSize = 12,
+            Text = $"UID {author.Id}",
+            FontFamily = ParkTheme.MonoFont,
+            FlowDirection = FlowDirection.LeftToRight,
+            Foreground = ParkTheme.Current.OnSurfaceVariant,
+            FontSize = 12,
         });
-        Grid.SetColumn(caption, 1);
+        if (hasAvatar) Grid.SetColumn(caption, 1);
         row.Children.Add(caption);
         return row;
     }
@@ -54,37 +70,42 @@ internal static class AuthorDirectoryView
     /// <summary>作者搜索独立于作品搜索，数字在本页交给插件按 UID 解释。</summary>
     internal static FrameworkElement Create(InstalledSourceRecord source, MainWindow window)
     {
-        var root = new WorkspacePage { Padding = new Thickness(24, 18, 24, 18), RowSpacing = 12 };
-        root.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new());
-        var heading = new StackPanel { Spacing = 12 };
-        heading.Children.Add(root.WithHistory(ParkKit.SerifHeader($"{source.Manifest.Name} · {L.Tr("作者")}")));
+        var root = new WorkspacePage();
         var input = new AutoSuggestBox
         {
             PlaceholderText = L.Tr("作者昵称、UID 或主页链接"),
             QueryIcon = new SymbolIcon(Symbol.Find),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         root.Tag = new MainWindow.LocalSearchPage(() => input.Focus(FocusState.Keyboard));
         AutomationProperties.SetName(input, input.PlaceholderText);
-        heading.Children.Add(input);
-        root.Children.Add(heading);
+        var inputWrap = new Grid();
+        inputWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 640 });
+        inputWrap.Children.Add(input);
 
-        var candidates = new StackPanel { Spacing = 6 };
-        var actions = new StackPanel { Spacing = 8 };
+        var candidates = new FlowWrapPanel { HorizontalSpacing = 10, VerticalSpacing = 10 };
+        var actions = new FlowWrapPanel { BalanceActions = true, HorizontalSpacing = 8, VerticalSpacing = 8 };
+        var bodyStack = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 0, 36), Children = { inputWrap, candidates, actions } };
         var results = new ScrollViewer
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Content = new StackPanel { Spacing = 12, Children = { candidates, actions } },
+            Content = bodyStack,
         };
-        Grid.SetRow(results, 1);
-        root.Children.Add(results);
+        root.SetScrollingBody(ParkKit.SerifHeader($"{source.Manifest.Name} · {L.Tr("作者")}", 26), null, results);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var stalledPages = 0;
         var sources = AppHost.Instance.Sources;
         CancellationTokenSource? pending = null;
         Task<bool> Review(SiteVerification page, CancellationToken token) =>
             SiteReview.ShowAsync(root, window, page, token);
-        void Notice(string text) => actions.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+        void Notice(string text) => actions.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontFamily = ParkTheme.SansFont,
+            Foreground = ParkTheme.Current.OnSurfaceVariant,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
 
         void Reset()
         {
@@ -136,8 +157,11 @@ internal static class AuthorDirectoryView
                     if (!ids.Add(author.Id)) continue;
                     var button = new Button
                     {
-                        Content = Identity(source.Manifest, author), Padding = new Thickness(12, 8, 12, 8),
-                        HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        Style = ParkTheme.SharedStyle("ParkListRowButtonStyle"),
+                        Content = Identity(source.Manifest, author),
+                        Padding = new Thickness(12, 10, 12, 10),
+                        Width = 280,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     };
                     AutomationProperties.SetName(button, $"{author.Name} · UID {author.Id}");
                     button.Click += (_, _) => window.OpenSource(source.Key, link: author.Url, returnView: root);
@@ -163,7 +187,7 @@ internal static class AuthorDirectoryView
                 if (error is SourceError { Code: "LOGIN_REQUIRED" })
                 {
                     Notice(L.Tr("昵称搜索需要登录，仍可输入 UID 或主页链接。"));
-                    var login = ParkKit.TonalButton(L.Tr("登录"));
+                    var login = ParkKit.PrimaryButton(L.Tr("登录"));
                     login.Click += async (_, _) =>
                     {
                         if (root.XamlRoot is { } xaml) await SiteAccountDialog.ShowAsync(xaml, source);

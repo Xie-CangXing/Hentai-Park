@@ -26,14 +26,23 @@ extension EnvironmentValues {
     let tr: (String) -> String
     @Environment(\.autoTranslateContent) private var automatic
     var body: some View {
-        Menu {
-            Button(tr((page.override ?? automatic) ? "显示原文（仅当前页面）" : "翻译当前页面")) { page.toggle(automatic: automatic) }
-            if page.failed { Button(tr("翻译失败，请重试")) { page.retry() } }
-        } label: {
-            Image(systemName: (page.override ?? automatic) ? "character.bubble.fill" : "character.bubble")
+        let translated = page.override ?? automatic
+        if page.failed {
+            Menu {
+                Button(tr(translated ? "显示原文（仅当前页面）" : "翻译当前页面")) { page.toggle(automatic: automatic) }
+                Button(tr("翻译失败，请重试")) { page.retry() }
+            } label: {
+                Image(systemName: translated ? "character.bubble.fill" : "character.bubble")
+            }
+            .buttonStyle(ParkCircleGlassButtonStyle())
+            .accessibilityLabel(Text(tr("内容翻译")))
+        } else {
+            Button { page.toggle(automatic: automatic) } label: {
+                Image(systemName: translated ? "character.bubble.fill" : "character.bubble")
+            }
+            .buttonStyle(ParkCircleGlassButtonStyle())
+            .accessibilityLabel(Text(tr(translated ? "显示原文（仅当前页面）" : "翻译当前页面")))
         }
-        .buttonStyle(ParkCircleGlassButtonStyle())
-        .accessibilityLabel(Text(tr("内容翻译")))
     }
 }
 

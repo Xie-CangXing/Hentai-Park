@@ -36,34 +36,33 @@ internal fun SiteBrowseActions(
             IconButton(onClick = { open = true }) {
                 Icon(painterResource(R.drawable.more_action), prefs.tr("更多"))
             }
-            DropdownMenu(open, { open = false }) {
-                if (settings != null) DropdownMenuItem(
-                    text = { Text(prefs.tr("站点设置")) },
-                    onClick = { open = false; settings() },
-                )
-                DropdownMenuItem(
-                    text = { Text(prefs.tr(if (showBlocked) "隐藏已屏蔽内容" else "显示已屏蔽内容")) },
-                    onClick = { toggleBlocked(); open = false },
-                )
-                if (supportsPreviews) {
-                    DropdownMenuItem(
-                        text = { Text(prefs.tr(if (hidePreviews) "显示仅供预览的作品" else "隐藏仅供预览的作品")) },
-                        onClick = { togglePreviews(); open = false },
-                    )
+            ParkDropdownMenu(open, { open = false }) {
+                ParkMenuSection(prefs.tr("显示"))
+                ParkMenuItem(prefs.tr("内容翻译"), R.drawable.translate_action) {
+                    open = false; translate()
                 }
-                DropdownMenuItem(
-                    text = { Text(prefs.tr("内容翻译")) },
-                    onClick = { open = false; translate() },
-                )
-                DropdownMenuItem(
-                    text = { Text(prefs.tr("跳转指定页")) },
-                    enabled = !busy,
-                    onClick = { choosePage(); open = false },
-                )
-                DropdownMenuItem(
-                    text = { Text(prefs.tr("回到顶部")) },
-                    onClick = { open = false; scrollUp() },
-                )
+                ParkMenuItem(
+                    prefs.tr(if (showBlocked) "隐藏已屏蔽内容" else "显示已屏蔽内容"),
+                    if (showBlocked) R.drawable.visibility_off else R.drawable.visibility,
+                ) { toggleBlocked(); open = false }
+                if (supportsPreviews) {
+                    ParkMenuItem(
+                        prefs.tr(if (hidePreviews) "显示仅供预览的作品" else "隐藏仅供预览的作品"),
+                        R.drawable.locked_media,
+                    ) { togglePreviews(); open = false }
+                }
+                ParkMenuSection(prefs.tr("管理"), showDivider = true)
+                ParkMenuItem(prefs.tr("跳转指定页"), R.drawable.swap_vertical, enabled = !busy) {
+                    choosePage(); open = false
+                }
+                ParkMenuItem(prefs.tr("回到顶部"), R.drawable.arrow_up) {
+                    open = false; scrollUp()
+                }
+                if (settings != null) {
+                    ParkMenuItem(prefs.tr("站点设置"), R.drawable.tune) {
+                        open = false; settings()
+                    }
+                }
             }
         }
     }

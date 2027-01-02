@@ -2,7 +2,8 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { EmptyState, SegmentedTabs, StatusMessage, confirmAction } from '@hentai-park/design-system';
 import { workIdentityKey } from '@hentai-park/domain-model';
 import { ApiError, type Source, allPages, api, historyScopeKey, request, type ApiWork, type LibraryEntry, type LibraryUpdateItem } from '../api.js';
-import { ActiveRoot, CategoryCatalog, CollectionCatalog, SourceCatalog, SourceNames, navigateClick } from '../app/app-context.js';
+import {openFromList} from '../playback-list.js';
+import { ActiveRoot, hrefFor, CategoryCatalog, CollectionCatalog, SourceCatalog, SourceNames, navigateClick } from '../app/app-context.js';
 import { categoryLabels, domainOrder, NavigationIcon } from '../browse-ui.js';
 import { CategoryEditor } from '../collection-controls.js';
 import { CoverImage } from '../cover-image.js';
@@ -349,6 +350,13 @@ export function LibraryPage({
         .filter((item): item is ApiWork => Boolean(item)),
     [rows, byKey],
   );
+  const shelfQueue = useMemo(() => allRows.flatMap(item => {
+    const work = byKey.get(workIdentityKey({source:item.source, id:item.workId}));
+    return work ? [work] : [];
+  }), [allRows, byKey]);
+  const historyQueue = useMemo(() => history.map(entry =>
+    byKey.get(workIdentityKey({source:entry.source, id:entry.workId})) ??
+    {source:entry.source, workId:entry.workId, category:entry.category ?? ''}), [history, byKey]);
   const unavailable = useMemo(
     () => rows.filter((item) => !byKey.has(workIdentityKey({ source: item.source, id: item.workId }))),
     [rows, byKey],
@@ -764,7 +772,9 @@ export function LibraryPage({
                 const play = entry.nodeType
                   ? ['audio', 'video'].includes(entry.nodeType)
                   : (entry.mediaKind ?? work?.mediaKind) === 'video' || (entry.mediaKind ?? work?.mediaKind) === 'voice';
-                const href = entry.chapterId
+                const row = work ?? {source:entry.source, workId:entry.workId, category:entry.category ?? ''};
+                const open = (url:string) => openFromList(row, historyQueue, url, navigate);
+                const href = row.category === 'shortvideo' ? hrefFor(row) : entry.chapterId
                   ? (play ? '/watch/' : '/read/') + [entry.source, entry.workId, entry.chapterId].map(encodeURIComponent).join('/')
                   : workHref;
                 const rowKey = historyScopeKey(entry);
@@ -773,7 +783,7 @@ export function LibraryPage({
                     <label>
                       <input type="checkbox" disabled={selectionBusy} checked={selected.includes(rowKey)} onChange={() => toggleSelected(rowKey)} />
                       <span>
-                        <a href={workHref} onClick={(event) => navigateClick(event, navigate, workHref)}>
+                        <a href={workHref} onClick={(event) => navigateClick(event, open, workHref)}>
                           {entry.workTitle ?? work?.title ?? entry.workId}
                         </a>
                         <small className="chapter-state">
@@ -783,7 +793,7 @@ export function LibraryPage({
                         </small>
                       </span>
                     </label>
-                    <a className="chip" href={href} onClick={(event) => navigateClick(event, navigate, href)}>
+                    <a className="chip" href={href} onClick={(event) => navigateClick(event, open, href)}>
                       {play ? t('继续播放') : t('继续阅读')}
                     </a>
                   </li>
@@ -804,7 +814,8 @@ export function LibraryPage({
               <ul className="chapter-list library-updates" ref={updatesList} aria-busy={updatesFeed.refreshing}>
                 {updates.map(item => {
                   const play = item.mediaKind === 'video' || item.mediaKind === 'voice';
-                  const chapterHref = (play ? '/watch/' : '/read/') +
+                  const open = (url:string) => openFromList(item, updates, url, navigate);
+                  const chapterHref = item.category === 'shortvideo' ? hrefFor(item) : (play ? '/watch/' : '/read/') +
                     [item.source, item.workId, item.chapterId].map(encodeURIComponent).join('/');
                   const workHref = '/work/' + [item.source, item.workId].map(encodeURIComponent).join('/');
                   return (
@@ -815,7 +826,7 @@ export function LibraryPage({
                         </div>
                       )}
                       <span>
-                        <a href={workHref} onClick={e => navigateClick(e, navigate, workHref)}>
+                        <a href={workHref} onClick={e => navigateClick(e, open, workHref)}>
                           <strong dir="auto">{item.workTitle}</strong>
                         </a>
                         <small className="chapter-state">
@@ -824,7 +835,7 @@ export function LibraryPage({
                         </small>
                       </span>
                       <a className="primary-link" href={chapterHref}
-                        onClick={e => navigateClick(e, navigate, chapterHref)}>
+                        onClick={e => navigateClick(e, open, chapterHref)}>
                         {play ? t('开始播放') : t('开始阅读')}
                       </a>
                     </li>
@@ -865,6 +876,7 @@ export function LibraryPage({
                 heading="h2"
                 selection={selecting ? { keys: selected, toggle: toggleSelected, disabled: selectionBusy, showBlocked, setShowBlocked } : undefined}
                 items={works}
+                siblings={shelfQueue}
                 view={display === 'list' ? 'list' : 'grid'}
                 navigate={navigate}
               />

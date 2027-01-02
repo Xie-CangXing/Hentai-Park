@@ -1,3 +1,4 @@
+import {VerticalComments, VerticalModePrompt} from '../vertical-mode.js';
 import { OfflineCaptions } from '../offline-captions.js';
 import { PlaybackSession, usePlaybackSession, useSessionSound } from '../playback-session.js';
 import { CueTimeline, VoiceTimeline, consumeJump } from '../voice-timeline.js';
@@ -19,6 +20,9 @@ import { TimedMessages } from '../timed-messages.js';
 import { LiveChat } from '../live-chat.js';
 import { loadHls, playerModuleError } from '../load-hls.js';
 import { useMediaGrant } from '../media-grant.js';
+import { isWorkBlocked } from '@hentai-park/domain-model';
+import { playbackList } from '../playback-list.js';
+import { useReaderFullscreen } from '../reader-orientation.js';
 import { useVerticalPlayback } from '../vertical-playback.js';
 import { MediaSurface } from '../media-surface.js';
 import { onScrollIntent, useMediaLifecycle, useSharedState, type ProgressState } from '../native.js';
@@ -614,6 +618,7 @@ export function ReaderContent({
   const [tracks, setTracks] = useState<{ previous?: string; next?: string }>({});
   const playback = mediaKind === 'voice' || mediaKind === 'video';
   const [controlError, setControlError] = useState('');
+  const {enter} = useReaderFullscreen();
   const canFullscreen = document.fullscreenEnabled !== false && typeof document.documentElement.requestFullscreen === 'function';
   const displayControl = (name: string, action: () => Promise<unknown>) => {
     setControlError('');
@@ -812,12 +817,12 @@ export function ReaderContent({
 
   const onMediaError = () => setMediaError(t('媒体加载失败，请重试播放。'));
   const fullscreen = () => {
-    const target = mediaRef.current?.requestFullscreen ? mediaRef.current : document.documentElement;
+    const target = document.documentElement;
     if (typeof target.requestFullscreen !== 'function') {
       setControlError(t('浏览器未提供全屏，当前内容仍可正常使用。'));
       return;
     }
-    displayControl(t('全屏'), () => target.requestFullscreen());
+    displayControl(t('全屏'), enter);
   };
 
   if (playback) {
@@ -1238,8 +1243,8 @@ function ReaderChapter({
   useMediaLifecycle(active && !state.data?.offlineContent ? media : null, progressKey, persist);
   const voiceBackground = !shared.incognito && prefs.settings.voiceBackgroundPlayback === true;
   useEffect(() => {
-    if (!media || state.data?.mediaKind !== 'voice' || voiceBackground) return;
-    const hidden = () => { if (document.hidden) media.pause(); };
+    if (!media || (state.data?.mediaKind !== 'video' && (state.data?.mediaKind !== 'voice' || voiceBackground))) return;
+    const hidden = () => { if (document.hidden && document.pictureInPictureElement !== media) media.pause(); };
     hidden();
     document.addEventListener('visibilitychange', hidden);
     media.addEventListener('play', hidden);
@@ -1383,12 +1388,41 @@ function ReaderChapter({
     else void preview();
     return () => controller.abort();
   }, [previewNext, media, source, workId, adjacent.next, prepared]);
-  const stage = useVerticalPlayback(drama && (!!media || !!reader?.offlineContent), (direction, video, ended) => {
+  const fromList = !embedded && !direct && mode === 'watch' && !reader?.offlineContent;
+  const shortList = fromList ? playbackList(source, workId, 'shortvideo')?.rows : undefined;
+  const works = fromList ? playbackList(source, workId, 'aiDrama')?.rows ?? shortList : undefined;
+  const switching = useRef<AbortController | null>(null);
+  useEffect(() => () => switching.current?.abort(), []);
+  const vertical = drama || (!embedded && reader?.category === 'shortvideo' && reader.mediaKind === 'video');
+  const chooseMode = vertical && prefs.settings.verticalPlaybackMode === 'ask';
+  const immersive = vertical && prefs.settings.verticalPlaybackMode === 'immersive';
+  const stage = useVerticalPlayback(!chooseMode && (drama || (!!works && (!!state.error || !!shortList && !!reader))), (direction, video, ended) => {
+    if (!ended && works && works.length > 1) {
+      switching.current?.abort();
+      const controller = switching.current = new AbortController();
+      const index = works.findIndex(row => row.workId === workId);
+      void (async () => {
+        for (let i = index + direction; works[i]; i += direction) {
+          const work = works[i]!;
+          if (isWorkBlocked(work, prefs.settings)) continue;
+          const id = work.workId;
+          const first = shortList ? {chapterId:'_'} : (await api.chapters(source, id, {}, controller.signal)).items[0];
+          if (controller.signal.aborted) return;
+          if (!first) continue;
+          const href = '/watch/' + [source, id, first.chapterId].map(encodeURIComponent).join('/');
+          if (resume) resume.current = video && !video.paused ? href : undefined;
+          navigate(href, true);
+          return;
+        }
+      })().catch(error => { if (!controller.signal.aborted) setPlaybackNotice(errorMessage(error)); });
+      return;
+    }
+    if (shortList) return;
     const destination = direction > 0 ? adjacent.next : adjacent.previous;
     if (!destination || (ended && !session?.auto)) return;
-    if (resume) resume.current = ended ? 'start:' + destination : !video.paused ? destination : undefined;
+    if (resume) resume.current = ended ? 'start:' + destination : video && !video.paused ? destination : undefined;
     navigate(destination, true);
-  });
+  }, false, !!state.error);
   useEffect(() => {
     if (drama && media && (document.fullscreenElement || document.activeElement === document.body)) {
       stage.current?.querySelector<HTMLElement>('.media-surface')?.focus({preventScroll: true});
@@ -1399,9 +1433,10 @@ function ReaderChapter({
     ? '/offline/' + encodeURIComponent(offlineTask) + (reader?.offlineTaskId ? '' : '?incomplete=1')
     : undefined;
 
+  if (chooseMode) return <VerticalModePrompt cancel={() => navigate(offlineHref ?? workHref)} />;
   return (
     <ReadingChrome active={!embedded && Boolean(reader && ['comic', 'novel'].includes(reader.mediaKind))}>
-      {!embedded && !direct ? (
+      {!embedded && !direct && !immersive ? (
         <div className="reader-top" hidden={drama && session?.clean}>
           <a className="navigation-link" href={workHref} onClick={(event) => navigateClick(event, navigate, workHref)}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -1485,7 +1520,9 @@ function ReaderChapter({
         </button>
       ) : null}
 
-      <StateView loading={state.loading} error={state.error} empty={false}>
+      {state.error && works ? <section ref={stage} className="reader-canvas" data-vertical-playback>
+        <StateView loading={false} error={state.error} empty={false}>{null}</StateView>
+      </section> : <StateView loading={state.loading} error={state.error} empty={false}>
         {reader && !reader.webPlayer && !['video', 'voice', 'article'].includes(reader.mediaKind) && !(reader.blocks || reader.offlineContent?.blocks) && !embedded ? (
           <ReaderNavigation offline={reader.localNavigation} source={source} workId={workId} chapterId={chapterId}
             onAdjacent={reader.mediaKind==='novel' ? setAdjacent : undefined} />
@@ -1493,15 +1530,38 @@ function ReaderChapter({
         {session && !embedded && reader?.mediaKind === 'video' && !reader.webPlayer && reader.category !== 'live' &&
           (adjacent.next || adjacent.previous) && <div className="action-row episode-options">
             <label><input type="checkbox" checked={session.auto} onChange={e=>session.setAuto(e.currentTarget.checked)} />{t('自动连播')}</label>
-            {drama && <button className="chip" onClick={()=>session.setClean(!session.clean)}>{t(session.clean?'带信息':'仅视频')}</button>}
+            {drama && !immersive && <button className="chip" onClick={()=>session.setClean(!session.clean)}>{t(session.clean?'带信息':'仅视频')}</button>}
           </div>}
-        <section ref={stage} data-clean={drama && session?.clean || undefined} onEndedCapture={event => {
+        <section ref={stage} data-immersive={immersive} data-clean={vertical && session?.clean || undefined} onEndedCapture={event => {
           if (!session?.auto || drama || embedded || !active || !media || event.target !== media || !adjacent.next ||
               reader?.mediaKind !== 'video' || reader.category === 'live' || document.hidden ||
               media.closest('[hidden],[inert]') || document.querySelector('dialog[open]')) return;
           if (resume) resume.current = 'start:' + adjacent.next;
           navigate(adjacent.next, true);
-        }} data-vertical-playback={drama || undefined} className={'reader-canvas reader-kind-' + (reader?.mediaKind ?? 'loading')}>
+        }} data-vertical-playback={vertical || !!shortList || undefined} className={'reader-canvas reader-kind-' + (reader?.mediaKind ?? 'loading')}>
+          {immersive && session && <button className="chip vertical-clean" aria-pressed={session.clean}
+            onClick={() => session.setClean(!session.clean)}>{t(session.clean ? '带信息' : '仅视频')}</button>}
+          {immersive && reader && !session?.clean && <>
+            {mediaPage && <details className="vertical-more">
+              <summary>{t('更多')}</summary>
+              {drama && !reader.offlineContent && <a className="chip" href={workHref}
+                onClick={event => navigateClick(event,navigate,workHref)}>{t('作品详情')}</a>}
+              <MediaDownloadButton source={source} workId={workId} chapterId={chapterId}
+                mediaKind="video" navigate={navigate} />
+            </details>}
+            <div className="vertical-social">
+              <FavoriteButton work={{source,workId,title:reader.workTitle || reader.title || workId}} navigate={navigate} className="chip" />
+              {!reader.offlineContent && reader.commentsAvailable &&
+                <VerticalComments key={workId} source={source} workId={workId} />}
+            </div>
+          </>}
+          {immersive && reader &&
+            <div className="vertical-caption" hidden={session?.clean}>
+              <strong dir="auto">{reader.workTitle || reader.title}</strong>
+              {reader.workSummary && <p dir="auto">{reader.workSummary}</p>}
+              {drama && <ReaderNavigation directoryOnly video offline={reader.localNavigation} onAdjacent={setAdjacent}
+                source={source} workId={workId} chapterId={chapterId} />}
+            </div>}
           {playbackNotice ? <p role="status">{playbackNotice}</p> : null}
           {reader?.webPlayer ? (
             <ControlledWebPlayer live={reader.category === 'live'} key={reader.webPlayer.playerId} player={reader.webPlayer} onRetry={() => setAttempt((value) => value + 1)} />
@@ -1535,7 +1595,7 @@ function ReaderChapter({
               reader={reader}
               mediaKind={reader.mediaKind}
               formatHint={selectedMedia?.format ?? reader.format}
-              episodes={!embedded && reader.mediaKind === 'video' && reader.category !== 'live' && !mediaError
+              episodes={!embedded && !immersive && reader.mediaKind === 'video' && reader.category !== 'live' && !mediaError
                 ? <div hidden={drama && session?.clean}><ReaderNavigation source={source} workId={workId} chapterId={chapterId} video onAdjacent={setAdjacent} /></div> : undefined}
               playbackOptions={
                 reader.mediaAuthorization &&
@@ -1582,7 +1642,7 @@ function ReaderChapter({
             />
           ) : null}
         </section>
-        {reader && reader.category !== 'live' && !embedded && ((reader.mediaKind === 'voice' && (!mediaPage || reader.nodeType === 'video')) ||
+        {reader && reader.category !== 'live' && !embedded && !immersive && ((reader.mediaKind === 'voice' && (!mediaPage || reader.nodeType === 'video')) ||
           (reader.mediaKind === 'video' && (reader.webPlayer || reader.offlineContent || mediaError || !reader.mediaAuthorization)) ||
           (reader.offlineContent && reader.mediaKind === 'comic')) ? (
           <div className="chapter-footer" hidden={drama && session?.clean}>
@@ -1595,7 +1655,7 @@ function ReaderChapter({
             {reader.liveChatAvailable ? <LiveChat source={source} workId={workId} /> : null}
           </div>
         ) : null}
-      </StateView>
+      </StateView>}
     </ReadingChrome>
   );
 }

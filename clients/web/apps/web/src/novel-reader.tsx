@@ -15,6 +15,7 @@ import { usePreferences, useWakeLock } from './preferences.js';
 import { ReaderOrientation } from './reader-orientation.js';
 import { ReaderTools } from './reader-tools.js';
 import { NovelNoteEditor } from './novel-note-editor.js';
+import { useThemeMode } from './native.js';
 import { useReadingChrome } from './reading-chrome.js';
 
 interface NovelReaderProps {
@@ -270,6 +271,7 @@ function ChapterReader({ reader, initialOffset, onOffsetChange, adjacent, naviga
   });
   const size = fontSeek.preview ?? savedSize;
   const [theme, setTheme] = useState('paper');
+  const appTheme = useThemeMode();
   const [notes, setNotes] = useState<Note[]>([]);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -859,7 +861,7 @@ function ChapterReader({ reader, initialOffset, onOffsetChange, adjacent, naviga
   };
 
   const colors =
-    theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+    theme === 'dark' || (theme === 'system' && appTheme === 'dark')
       ? { background: '#10151f', color: '#f3f6fb' }
       : theme === 'paper'
         ? { background: '#f3e9d4', color: '#342c20' }
@@ -1093,6 +1095,125 @@ function ChapterReader({ reader, initialOffset, onOffsetChange, adjacent, naviga
     </>
   );
 
+  const [searchOpen, setSearchOpen] = useState(false);
+  const adjustFontSize = (delta: number) => {
+    const next = Math.max(12, Math.min(42, size + delta));
+    if (next === size) return;
+    setSize(next);
+    void prefs.save({ novelFontSize: next });
+  };
+  const desktopToolbar = (
+    <div className="novel-desktop-toolbar-wrap">
+      <div className="novel-desktop-toolbar" role="toolbar" aria-label={t('小说阅读设置')}>
+        <a className="chip" href={workHref}>{t('目录')}</a>
+        <button
+          type="button"
+          className={`chip ${searchOpen ? 'active' : ''}`}
+          aria-pressed={searchOpen}
+          onClick={() => setSearchOpen((value) => !value)}
+        >
+          {t('本章搜索')}
+        </button>
+        <div className="novel-font-stepper" role="group" aria-label={t('字号')}>
+          <button
+            type="button"
+            className="chip"
+            aria-label={t('字号') + ' -'}
+            disabled={size <= 12}
+            onClick={() => adjustFontSize(-2)}
+          >
+            A−
+          </button>
+          <span className="novel-font-value" aria-live="polite">{size}px</span>
+          <button
+            type="button"
+            className="chip"
+            aria-label={t('字号') + ' +'}
+            disabled={size >= 42}
+            onClick={() => adjustFontSize(2)}
+          >
+            A+
+          </button>
+        </div>
+        <select
+          className="novel-theme-select"
+          aria-label={t('阅读主题')}
+          value={theme}
+          onChange={(e) => {
+            setTheme(e.target.value);
+            void prefs.save({ novelTheme: e.target.value });
+          }}
+        >
+          <option value="white">{t('纸白')}</option>
+          <option value="paper">{t('暖纸')}</option>
+          <option value="dark">{t('夜间')}</option>
+          <option value="green">{t('护眼绿')}</option>
+          <option value="system">{t('跟随系统')}</option>
+        </select>
+        {automatic && !bilingualAll ? (
+          <button type="button" className="chip" onClick={() => { stopSpeech(); setShowOriginal((value) => !value); }}>
+            {showOriginal ? t('显示译文') : t('显示原文')}
+          </button>
+        ) : null}
+        {p.contentTranslationEnabled ? (
+          <button
+            type="button"
+            className={`chip ${bilingualAll ? 'active' : ''}`}
+            aria-pressed={bilingualAll}
+            onClick={() => { stopSpeech(); setBilingualAll((v) => !v); }}
+          >
+            {t('全章双语对照')}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className={`chip ${speaking ? 'active' : ''}`}
+          aria-pressed={speaking}
+          onClick={speak}
+        >
+          {speaking ? t('停止朗读') : t('朗读')}
+        </button>
+        <button type="button" className="chip" disabled={busy} onClick={() => void add(true)}>
+          {t('添加书签')}
+        </button>
+        {settingTools}
+      </div>
+      {searchOpen ? (
+        <div className="novel-desktop-search" role="search">
+          <input
+            type="search"
+            autoFocus
+            aria-label={t('本章搜索')}
+            value={query}
+            maxLength={256}
+            placeholder={t('搜索正文')}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setSearchOpen(false);
+            }}
+          />
+          {query.trim() ? (
+            <div className="action-row">
+              {matches.length ? matches.map((offset) => (
+                <button
+                  key={offset}
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    locate(offset);
+                    save.current(offset);
+                  }}
+                >
+                  {body.slice(Math.max(0, offset - 8), offset + query.trim().length + 12)}
+                </button>
+              )) : <span role="status" className="muted">{t('没有结果')}</span>}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+
   return (
     <section
       className={'novel-reader' + (chrome.mobile ? ' novel-reader-mobile' : '')}
@@ -1109,7 +1230,7 @@ function ChapterReader({ reader, initialOffset, onOffsetChange, adjacent, naviga
     >
       {chrome.mobile ? null : (
         <>
-          {settingTools}
+          {desktopToolbar}
           {p.novelShowStatus && !paged ? (
             <p className="novel-reading-status" role="status">
               {percent + '%'}

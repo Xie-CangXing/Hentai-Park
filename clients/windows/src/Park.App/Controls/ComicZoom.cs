@@ -14,7 +14,14 @@ internal sealed class ComicZoom : StackPanel
     private const float Minimum = 0.5f, Maximum = 4f;
     private readonly Button smaller = ParkKit.CompactIconButton("\uE738", L.Tr("缩小"));
     private readonly Button larger = ParkKit.CompactIconButton("\uE710", L.Tr("放大"));
-    private readonly Button reset = new() { MinWidth = 62, Padding = new Thickness(6, 4, 6, 4) };
+    private readonly Button reset = new()
+    {
+        Style = ParkTheme.SharedStyle("ParkTonalButtonStyle"),
+        MinWidth = 62,
+        MinHeight = 34,
+        Padding = new Thickness(8, 6, 8, 6),
+        FontFamily = ParkTheme.MonoFont,
+    };
     private ScrollViewer? viewport;
     private UIElement? content;
     private float displayed;

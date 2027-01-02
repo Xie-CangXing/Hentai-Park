@@ -248,6 +248,7 @@ fn load_saved(s: Rc<Shell>, page: Page) {
                     }
                 });
                 remove.update_property(&[gtk::accessible::Property::Label(&format!("{} · {caption}", s.tr("移除")))]);
+                remove.add_css_class("park-danger");
                 remove.set_sensitive(!private);
                 line.append(&remove);
                 page.body.append(&line);

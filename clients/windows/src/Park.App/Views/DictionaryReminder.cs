@@ -115,7 +115,9 @@ internal sealed class DictionaryReminder : ContentControl
         }
         Choice("本站不再提醒", () => AppSettings.Instance.IgnoreDictionaryReminder(site));
         Choice("所有站点不再提醒", () => AppSettings.Instance.TagDownloadReminders = false);
-        return new Button { Content = L.Tr("更多"), Flyout = menu };
+        var more = ParkKit.TonalButton(L.Tr("更多"), "\uE712");
+        more.Flyout = menu;
+        return more;
     }
 
     private void Later()
@@ -135,24 +137,18 @@ internal sealed class DictionaryReminder : ContentControl
             return;
         }
         if (!window.IsActiveWindow || prompt != null || installing || Visibility == Visibility.Visible || lifetime is not { } owner) return;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot, RequestedTheme = ParkTheme.DialogTheme,
-            Title = L.Tr("下载标签翻译词库"),
-            Content = new StackPanel
+        var dialog = ParkKit.CreateDialog(XamlRoot, L.Tr("下载标签翻译词库"),
+            new StackPanel
             {
                 Spacing = 12,
                 Children =
                 {
-                    new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap, Foreground = ParkTheme.Current.OnSurfaceVariant },
                     new TextBlock { Text = L.Tr("仅下载本站当前语言的标签词库；可在“搜索与翻译”的“翻译包管理”中选择站点和语言，下载或删除词包。"), TextWrapping = TextWrapping.Wrap },
                     More(),
                 },
             },
-            PrimaryButtonText = L.Tr("立即下载"),
-            CloseButtonText = L.Tr("稍后"),
-            DefaultButton = ContentDialogButton.Close,
-        };
+            primary: L.Tr("立即下载"), close: L.Tr("稍后"), defaultButton: ContentDialogButton.Close);
         prompt = dialog;
         ContentDialogResult? result;
         try
@@ -201,28 +197,32 @@ internal sealed class DictionaryReminder : ContentControl
 
     private void ShowInline(bool retry)
     {
-        var action = new Button { Content = L.Tr(retry ? "重试" : "立即下载") };
+        var action = retry
+            ? ParkKit.TonalButton(L.Tr("重试"), "\uE72C")
+            : ParkKit.PrimaryButton(L.Tr("立即下载"), "\uE896");
         action.Click += async (_, _) =>
         {
             if (!retry) await InstallAsync();
             else window.NavigatePrimary(() =>
             {
-                var panel = new StackPanel { Spacing = 12, Padding = new Thickness(24) };
-                panel.Children.Add(new TextBlock { Text = L.Tr("翻译包管理"), FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+                var page = new Controls.WorkspacePage();
+                var panel = new StackPanel { Spacing = 12, Padding = new Thickness(0, 4, 0, 24) };
                 panel.Children.Add(new DictionarySettings(site, locale));
-                return new ScrollViewer { Content = panel };
+                page.SetScrollingBody(ParkKit.SerifHeader(L.Tr("翻译包管理"), 26), null,
+                    new ScrollViewer { Content = panel }, maxWidth: 760);
+                return page;
             }, true);
         };
-        var later = new Button { Content = L.Tr("稍后") };
+        var later = ParkKit.TonalButton(L.Tr("稍后"));
         later.Click += (_, _) => Later();
         Content = new StackPanel
         {
-            Spacing = 4,
+            Spacing = 6,
             Children =
             {
-                new TextBlock { Text = L.Tr(retry ? "翻译包安装失败，请重试" : "下载标签翻译词库"), TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap },
-                new Controls.FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 4, Children = { action, later, More() } },
+                new TextBlock { Text = L.Tr(retry ? "翻译包安装失败，请重试" : "下载标签翻译词库"), TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+                new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Foreground = ParkTheme.Current.OnSurfaceVariant },
+                new Controls.FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 6, Children = { action, later, More() } },
             },
         };
         Visibility = Visibility.Visible;

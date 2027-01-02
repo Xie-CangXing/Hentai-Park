@@ -18,19 +18,25 @@ internal static class AuthorPlaylistViews
     private static readonly Func<WorkItem,bool> Blocked=x=>Host.CurrentBlockEngine.IsBlocked(x);
     private static string Caption(AuthorPlaylist list,int seconds)=> L.Tr("第 {current} 条 / 共 {total} 条 · {time}",new Dictionary<string,object?> {
         ["current"]=list.Index+1,["total"]=list.Items.Length,["time"]=TimeSpan.FromSeconds(seconds).ToString(@"h\:mm\:ss")});
-    private static (Grid Root,StackPanel Panel,TextBlock Status) Stage(string title)
+    private static (WorkspacePage Root,StackPanel Panel,TextBlock Status) Stage(string title)
     {
-        var p=new StackPanel{Spacing=12,Padding=new Thickness(24)};var s=new TextBlock{TextWrapping=TextWrapping.Wrap};
-        p.Children.Add(ParkKit.SerifHeader(title,24));p.Children.Add(s);
-        var root=new Grid();root.Children.Add(new ScrollViewer{Content=p});return(root,p,s);
+        var root=new WorkspacePage();
+        var p=new StackPanel{Spacing=12,Padding=new Thickness(0,0,0,36)};
+        var s=new TextBlock{FontFamily=ParkTheme.SansFont,Foreground=ParkTheme.Current.OnSurfaceVariant,TextWrapping=TextWrapping.Wrap,Visibility=Visibility.Collapsed};
+        s.RegisterPropertyChangedCallback(TextBlock.TextProperty,(_, _)=>s.Visibility=string.IsNullOrWhiteSpace(s.Text)?Visibility.Collapsed:Visibility.Visible);
+        p.Children.Add(s);
+        root.SetScrollingBody(ParkKit.SerifHeader(title,26),null,new ScrollViewer{Content=p},maxWidth:960);
+        return(root,p,s);
     }
     public static FrameworkElement Author(MainWindow w,string source,string url,string author)
     {
         var (root,p,status)=Stage(author);
         var reviewHost=new Grid();p.Children.Add(reviewHost);
-        var cancel=ParkKit.TonalButton(L.Tr("取消"));var load=ParkKit.TonalButton(L.Tr("播放全部"));
-        p.Children.Add(load);p.Children.Add(cancel);cancel.Visibility=Visibility.Collapsed;
-        p.Children.Add(ParkKit.TonalButton(L.Tr("在线浏览"),onClick:()=>w.OpenSource(source,link:url,returnView:root)));
+        var cancel=ParkKit.TonalButton(L.Tr("取消"));var load=ParkKit.PrimaryButton(L.Tr("播放全部"),"\uE768");
+        var browse=ParkKit.TonalButton(L.Tr("在线浏览"),"\uE774",onClick:()=>w.OpenSource(source,link:url,returnView:root));
+        cancel.Visibility=Visibility.Collapsed;
+        var actionBar=new FlowWrapPanel{HorizontalSpacing=8,VerticalSpacing=8,Children={load,cancel,browse}};
+        p.Children.Add(actionBar);
         CancellationTokenSource? pending=null;
         root.Unloaded+=(_,_)=>pending?.Cancel();cancel.Click+=(_,_)=>pending?.Cancel();
         load.Click+=async(_,_)=>{
@@ -57,14 +63,32 @@ internal static class AuthorPlaylistViews
             pending?.Cancel();using var current=new CancellationTokenSource();pending=current;var ct=current.Token;
             try{
                 rows.Children.Clear();status.Text="";
+                var listRows = new List<UIElement>();
                 foreach(var row in await Store.LoadAsync(ct)){
                     var list=row.Visible(Blocked);if(list==null)continue;
                     var history=await Host.Library.GetWorkHistoryAsync(WorkItem.FromJson(list.Source,list.Items[list.Index],"video"),ct);
                     ct.ThrowIfCancellationRequested();
-                    rows.Children.Add(ParkKit.TonalButton(list.Author+" · "+Caption(list,history?.Position??0),onClick:()=>
-                        w.NavigatePrimary(()=>Queue(w,list,AppSettings.Instance.BeginPlaybackHistory()),true,root)));
+                    var rowBtn=new Button
+                    {
+                        Style=ParkTheme.SharedStyle("ParkCardButtonStyle"),
+                        HorizontalAlignment=HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment=HorizontalAlignment.Left,
+                        Padding=new Thickness(4,4,4,4),
+                        Content=new StackPanel
+                        {
+                            Spacing=2,
+                            Children=
+                            {
+                                new TextBlock{Text=list.Author,FontFamily=ParkTheme.SansFont,FontSize=15,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,Foreground=ParkTheme.Current.OnSurface,TextWrapping=TextWrapping.Wrap},
+                                new TextBlock{Text=Caption(list,history?.Position??0),FontFamily=ParkTheme.SansFont,FontSize=12.5,Foreground=ParkTheme.Current.OnSurfaceVariant,TextWrapping=TextWrapping.Wrap},
+                            }
+                        }
+                    };
+                    rowBtn.Click+=(_,_)=>w.NavigatePrimary(()=>Queue(w,list,AppSettings.Instance.BeginPlaybackHistory()),true,root);
+                    listRows.Add(rowBtn);
                 }
-                if(!rows.Children.Any())status.Text=L.Tr("没有播放列表");
+                if(listRows.Count>0) rows.Children.Add(ParkKit.RowGroupCard(null,listRows));
+                else rows.Children.Add(ParkKit.EmptyState("\uE768",L.Tr("没有播放列表")));
             }catch(Exception) when(ct.IsCancellationRequested){}catch{status.Text=L.Tr("加载失败");}
             finally{if(ReferenceEquals(pending,current))pending=null;}
         };
@@ -72,21 +96,36 @@ internal static class AuthorPlaylistViews
     }
     private static FrameworkElement Queue(MainWindow w,AuthorPlaylist list,AppSettings.PlaybackHistoryScope scope)
     {
-        var root=new Grid();
+        var root=new ReaderSurface();
         root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         root.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
-        var top=new StackPanel{Spacing=6,Padding=new Thickness(12,6,12,0)};
-        var nav=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6};
-        var prev=ParkKit.TonalButton("‹");var next=ParkKit.TonalButton("›");
-        var pick=new ComboBox{MinWidth=160,MaxWidth=360,DisplayMemberPath=nameof(WorkItem.Title),Header=list.Author};
-        var retry=ParkKit.TonalButton(L.Tr("重试"));retry.Visibility=Visibility.Collapsed;
-        var status=new TextBlock{TextWrapping=TextWrapping.Wrap};
+        var top=new StackPanel{Spacing=6,Padding=new Thickness(12,8,12,4)};
+        var nav=new FlowWrapPanel{HorizontalSpacing=8,VerticalSpacing=6};
+        var authorLabel=new TextBlock
+        {
+            Text=list.Author,
+            FontFamily=ParkTheme.SansFont,
+            FontSize=14,
+            FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground=ParkTheme.Current.OnSurface,
+            VerticalAlignment=VerticalAlignment.Center,
+            MaxLines=1,
+            TextTrimming=TextTrimming.CharacterEllipsis,
+        };
+        var prev=ParkKit.CompactIconButton("\uE76B",L.Tr("上一条"));
+        var next=ParkKit.CompactIconButton("\uE76C",L.Tr("下一条"));
+        var pick=new ComboBox{MinWidth=180,MaxWidth=400,ItemTemplate=TranslatedChoice.Template,VerticalAlignment=VerticalAlignment.Center};
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pick,list.Author);
+        var retry=ParkKit.TonalButton(L.Tr("重试"),"\uE72C");retry.Visibility=Visibility.Collapsed;
+        var status=new TextBlock{FontFamily=ParkTheme.SansFont,Foreground=ParkTheme.Current.OnSurfaceVariant,TextWrapping=TextWrapping.Wrap,Visibility=Visibility.Collapsed};
+        status.RegisterPropertyChangedCallback(TextBlock.TextProperty,(_, _)=>status.Visibility=string.IsNullOrWhiteSpace(status.Text)?Visibility.Collapsed:Visibility.Visible);
         var frame=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
         var reviewHost=new Grid();
-        var navHost=new ContentControl{Content=nav};
-        nav.Children.Add(prev);nav.Children.Add(pick);nav.Children.Add(next);nav.Children.Add(retry);
+        var navHost=new ContentControl{Content=nav,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        nav.Children.Add(authorLabel);nav.Children.Add(prev);nav.Children.Add(pick);nav.Children.Add(next);nav.Children.Add(retry);
         top.Children.Add(navHost);top.Children.Add(status);top.Children.Add(reviewHost);
         Grid.SetRow(frame,1);root.Children.Add(top);root.Children.Add(frame);
+        root.BindEmbeddedChrome(w, top);
         WorkItem[] items=[];bool rebinding=false;int wanted=-1;
         CancellationTokenSource? pending=null;
         void Rebind(int i){
@@ -111,7 +150,7 @@ internal static class AuthorPlaylistViews
                 var updated=list with {Current=item.Id};
                 await Store.SaveAsync(updated,scope,true,ct);ct.ThrowIfCancellationRequested();
                 list=updated;
-                void ReplaceEpisode(FrameworkElement reader){if(root.IsLoaded&&wanted==i)frame.Content=reader;}
+                void ReplaceEpisode(FrameworkElement reader){if(root.IsLoaded&&wanted==i)w.ReplaceEmbeddedPlayer(frame,reader);}
                 ReplaceEpisode(MediaPlayerView.CreateMediaPlayerView(detail,target.ChapterId,target.ChapterTitle,target.PositionSeconds,w,queueScope:scope,replaceEpisode:ReplaceEpisode));
             }catch(Exception)when(ct.IsCancellationRequested){}catch{status.Text=L.Tr("站点加载失败，请重试");retry.Visibility=Visibility.Visible;}
             finally{if(ReferenceEquals(current,pending)){pending=null;navHost.IsEnabled=true;}}

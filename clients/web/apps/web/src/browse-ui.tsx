@@ -1,6 +1,7 @@
+import {PlaybackList} from './playback-list.js';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { t } from './i18n.js';
-import type { ApiWork, DiscoveryShelf } from './api.js';
+import type { ApiWork, DiscoveryShelf, Source } from './api.js';
 import { domainDimension, domainMedia, domainOrder as publicDomainOrder } from '@hentai-park/domain-model';
 
 export const PORTRAIT_COVER_ASPECT = 7 / 10;
@@ -100,6 +101,34 @@ export function categoryInScope(category:string,dimension:string,media:string) {
   const kind=domainMedia.image.includes(category as never)?'image':domainMedia.video.includes(category as never)?'video':domainMedia.voice.includes(category as never)?'voice':'other';
   return dimensionMatches&&(media==='all'||media===kind);
 }
+export function homeDomain(item: Source, grouping?: Record<string, string>) {
+  const group = grouping?.[item.source];
+  return group && domainOrder.includes(group) ? group : String(item.manifest?.category ?? 'other');
+}
+
+export function discoveryScope(settings: Record<string, unknown>, params: URLSearchParams) {
+  const urlDim = params.get('dimension');
+  const urlMedia = params.get('media');
+  const savedDim = typeof settings.homeDimension === 'string' ? settings.homeDimension : 'all';
+  const savedMedia = typeof settings.homeMedia === 'string' ? settings.homeMedia : 'all';
+  const dimension = ['twoD', 'threeD'].includes(urlDim ?? '')
+    ? urlDim!
+    : ['twoD', 'threeD'].includes(savedDim)
+      ? savedDim
+      : 'all';
+  const media = ['image', 'video', 'voice', 'other'].includes(urlMedia ?? '')
+    ? urlMedia!
+    : ['image', 'video', 'voice', 'other'].includes(savedMedia)
+      ? savedMedia
+      : 'all';
+
+  const ordered = Array.isArray(settings.domainOrder) ? settings.domainOrder as string[] : [];
+  const orderedDomains = [...new Set([...ordered, ...domainOrder])].filter(
+    id => domainOrder.includes(id) && categoryInScope(id, dimension, media),
+  );
+  return { dimension, media, orderedDomains };
+}
+
 export const mediaLabels: Record<string, string> = { comic: '漫画', novel: '小说', video: '视频', voice: '音声', article: '文章', game: '游戏', tavern: '角色卡', mixed: '混合', unknown: '未知' };
 export const domainHref = (category: string) => '/domain/' + encodeURIComponent(category);
 export function shelfHref(shelf: DiscoveryShelf) {
@@ -278,11 +307,13 @@ export function ContentShelf({
               }
             }}
           >
+            <PlaybackList.Provider value={items}>
             {items.map((work) => (
               <div className="shelf-item" key={JSON.stringify([work.source, work.workId])}>
                 {renderItem(work, resolvedAspect)}
               </div>
             ))}
+            </PlaybackList.Provider>
             {loadingMore ? (
               <div className="shelf-tail-loading" role="status" aria-label={t('正在加载')}>
                 <span className="inline-spinner" aria-hidden="true" />
@@ -304,6 +335,7 @@ export function ContentShelf({
     </section>
   );
 }
+
 export function Arrow({ previous = false, full = false }: { previous?: boolean; full?: boolean }) { return <svg className={previous ? 'arrow previous' : 'arrow'} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d={full ? "M5 12h14m-7-7 7 7-7 7" : "m9 5 7 7-7 7"} /></svg>; }
 
 export function FeatureIcon({ name }: { name: 'rankings' | 'reverse' }) {
@@ -330,6 +362,8 @@ export function NavigationIcon({ name }: { name: string }) {
     '/sources': 'M3 4h18v16H3Z M3 9h18 M8 9v11',
     '/sites': 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M3 12h18 M12 3a14 14 0 0 1 0 18 M12 3a14 14 0 0 0 0 18',
     '/history': 'M12 7v5l3 2 M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 4v4h4',
+    '/rankings': 'M4 21V11h5v10 M9 21V5h6v16 M15 21v-7h5v7 M2 21h20',
+    '/reverse-search': 'M3 4h14v14H3Z M7.5 8.5h.01 M3 15l4-4 3 3 2-2 M16 16m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M19 19l3 3',
     '/tavern': 'M4 5h16v11H9l-5 4V5Z M8 9h8 M8 13h5',
   };
   return (

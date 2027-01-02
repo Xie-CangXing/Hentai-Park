@@ -1,3 +1,4 @@
+import { useTavernLeaveCheck } from './tavern-leave.js';
 import { FilePicker } from './file-picker.js';
 import { uuid } from './uuid.js';
 import { useState, useRef, useEffect, useMemo } from 'react';
@@ -100,25 +101,21 @@ export function TavernAssetEditor({ asset, onSaved, onExit }: { asset: Row; onSa
     void writeDraft(draftKey, { data: draft, portrait }).catch(() => setMessage(t('草稿保存不可用')));
   }, [draftKey, draft, portrait, incognito]);
   const guard = !!privateSession.current && (draft !== initial.current || !!portrait);
+  useTavernLeaveCheck('editor', () => {
+    if (committed.current) return 'allow';
+    if (saving) return 'block';
+    return guard ? 'confirm' : 'allow';
+  });
   useEffect(() => {
     if (!guard) return;
-    const check = (event: Event) => {
-      if (!committed.current && (saving || !window.confirm(t('丢弃编辑草稿？')))) event.preventDefault();
-    };
     const warn = (event: BeforeUnloadEvent) => {
       if (committed.current) return;
       event.preventDefault();
       event.returnValue = true;
     };
-    window.addEventListener('hp:before-navigate', check);
-    window.addEventListener('hp:leave-asset-editor', check);
     window.addEventListener('beforeunload', warn);
-    return () => {
-      window.removeEventListener('hp:before-navigate', check);
-      window.removeEventListener('hp:leave-asset-editor', check);
-      window.removeEventListener('beforeunload', warn);
-    };
-  }, [guard, saving]);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [guard]);
 
   async function exitCreation() {
     if (!onExit || saving) return;

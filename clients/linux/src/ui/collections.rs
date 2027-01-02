@@ -442,8 +442,16 @@ struct SubscriptionList {
     revision: Rc<Cell<u64>>,
 }
 
+pub(super) fn open_subscriptions(shell: Rc<Shell>) {
+    subscriptions_inner(shell, true);
+}
+
 fn subscriptions(shell: Rc<Shell>) {
-    let page = shell.page(&shell.tr("订阅更新"), false);
+    subscriptions_inner(shell, false);
+}
+
+fn subscriptions_inner(shell: Rc<Shell>, root: bool) {
+    let page = shell.page(&shell.tr("订阅更新"), root);
     let status = label("");
     status.set_accessible_role(gtk::AccessibleRole::Status);
     status.set_wrap_mode(gtk::pango::WrapMode::WordChar);
@@ -769,6 +777,7 @@ fn load_subscriptions(shell: Rc<Shell>, page: Page, out: SubscriptionList) {
                 let id = string(target, "id");
                 let remove = gtk::Button::with_label(&shell.tr("移除订阅"));
                 wrap_chip(&remove);
+                remove.add_css_class("park-danger");
                 remove.set_halign(gtk::Align::Start);
                 for (field, caption) in [("enabled", "自动检查订阅"), ("notify", "订阅通知")]
                 {
@@ -927,20 +936,27 @@ fn load_subscriptions(shell: Rc<Shell>, page: Page, out: SubscriptionList) {
 
 fn updates(s: Rc<Shell>) {
     let p = s.page(&s.tr("书库更新"), false);
-    let groups = gtk::ComboBoxText::new();
+    let group_names = gtk::StringList::new(&[]);
+    let group_ids: Rc<RefCell<Vec<Option<i64>>>> = Rc::default();
+    let groups = gtk::DropDown::builder().model(&group_names).build();
     let list = column(6);
     let status = label("");
     p.body.append(&groups);
-    let (sh, pg, selector, msg, out) = (
+    let (sh, pg, selector, ids_for_check, msg, out) = (
         s.clone(),
         p.clone(),
         groups.clone(),
+        group_ids.clone(),
         status.clone(),
         list.clone(),
     );
     let check = gtk::Button::with_label(&s.tr("检查更新"));
     check.connect_clicked(move |b| {
-        let category = selector.active_id().and_then(|id| id.parse().ok());
+        let category = ids_for_check
+            .borrow()
+            .get(selector.selected() as usize)
+            .copied()
+            .flatten();
         let dir = sh
             .app
             .pref("downloadDirectory")
@@ -995,29 +1011,34 @@ fn updates(s: Rc<Shell>) {
     p.body.append(&check);
     p.body.append(&status);
     p.body.append(&list);
-    let (sh, pg, out) = (s.clone(), p.clone(), list.clone());
-    groups.connect_changed(move |selector| {
-        update_list(
-            sh.clone(),
-            pg.clone(),
-            out.clone(),
-            selector.active_id().and_then(|id| id.parse().ok()),
-        )
+    let (sh, pg, out, ids_for_change) = (s.clone(), p.clone(), list.clone(), group_ids.clone());
+    groups.connect_selected_notify(move |selector| {
+        let category = ids_for_change
+            .borrow()
+            .get(selector.selected() as usize)
+            .copied()
+            .flatten();
+        update_list(sh.clone(), pg.clone(), out.clone(), category)
     });
     let st = s.app.store.clone();
     p.scope.run(
         move |_| st.library_categories(None, None).map_err(|_| "加载失败"),
         move |v| {
-            groups.append(Some("all"), &s.tr("全部分类"));
+            let mut ids = vec![None];
+            let mut labels = vec![s.tr("全部分类")];
             match v {
                 Ok(cs) => {
                     for c in cs {
-                        groups.append(Some(&c.id.to_string()), &c.name)
+                        ids.push(Some(c.id));
+                        labels.push(c.name);
                     }
                 }
                 Err(k) => status.set_text(&s.tr(k)),
             };
-            groups.set_active(Some(0));
+            *group_ids.borrow_mut() = ids;
+            let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            group_names.splice(0, group_names.n_items(), &refs);
+            groups.set_selected(0);
         },
     );
 }

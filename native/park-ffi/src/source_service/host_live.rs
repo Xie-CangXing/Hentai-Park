@@ -48,6 +48,9 @@ pub fn host_live_lines(
 
 #[uniffi::export]
 impl HostLiveGrant {
+    pub fn host_options(&self) -> Vec<HostVideoLine> {
+        self.lines.host_options()
+    }
     pub fn options(&self) -> Vec<VideoLine> {
         self.lines.options()
     }

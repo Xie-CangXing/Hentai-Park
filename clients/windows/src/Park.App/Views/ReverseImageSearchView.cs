@@ -35,7 +35,7 @@ internal sealed class ReverseImageSearchView : WorkspacePage
 {
     private readonly MainWindow _host;
     private readonly Image _preview = new() { Height = 220, Stretch = Stretch.Uniform };
-    private readonly DiscoveryTitles _titles = new();
+    private readonly DiscoveryTitles _titles = DiscoveryTitles.Shared;
     private readonly TextBlock _status = Label("");
     private readonly StackPanel _results = new() { Spacing = 12 };
     private readonly List<(InstalledSourceRecord Source, ToggleButton Choice)> _services = [];
@@ -54,9 +54,11 @@ internal sealed class ReverseImageSearchView : WorkspacePage
     public ReverseImageSearchView(MainWindow host)
     {
         _host = host;
-        var body = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 0, 36) };
         var colors = ParkTheme.Current;
-        body.Children.Add(Label(L.Tr("从截图或插画查找出处，再用作品名或番号搜索资源")));
+        var root = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 0, 36) };
+        var lead = Label(L.Tr("从截图或插画查找出处，再用作品名或番号搜索资源"));
+        lead.Foreground = colors.OnSurfaceVariant;
+        root.Children.Add(lead);
         bool managing = false;
         void Manage()
         {
@@ -64,17 +66,37 @@ internal sealed class ReverseImageSearchView : WorkspacePage
             host.OpenSourceManagement();
         }
         var missing = ParkKit.EmptyState("\uEB9F", L.Tr("没有启用的反搜服务"),
-            action: ParkKit.PrimaryButton(L.Tr("站点管理"), onClick: Manage));
-        body.Children.Add(missing);
-        _placeholder.Children.Add(new FontIcon { Glyph = "\uEB9F", FontSize = 38, Foreground = colors.OnSurfaceVariant });
-        _placeholder.Children.Add(new TextBlock { Text = L.Tr("选择图片"), FontSize = 17, HorizontalAlignment = HorizontalAlignment.Center });
-        _placeholder.Children.Add(Label(L.Tr("拖入图片或使用粘贴快捷键，也可点击选择")));
-        var area = new Grid();
+            action: ParkKit.PrimaryButton(L.Tr("站点管理"), "\uE774", onClick: Manage));
+        root.Children.Add(missing);
+        _placeholder.Children.Add(new FontIcon { Glyph = "\uEB9F", FontSize = 38, Foreground = colors.OnSurfaceVariant, HorizontalAlignment = HorizontalAlignment.Center });
+        _placeholder.Children.Add(new TextBlock
+        {
+            Text = L.Tr("选择图片"),
+            FontFamily = ParkTheme.SansFont,
+            FontSize = 17,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = colors.OnSurface,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+        });
+        var dropHint = Label(L.Tr("拖入图片或使用粘贴快捷键，也可点击选择"));
+        dropHint.Foreground = colors.OnSurfaceVariant;
+        dropHint.TextAlignment = TextAlignment.Center;
+        _placeholder.Children.Add(dropHint);
+        var area = new Grid { Padding = new Thickness(16) };
         area.Children.Add(_placeholder);
         area.Children.Add(_preview);
-        var input = new Button { AllowDrop = true, Content = area, MinHeight = 156, Padding = new Thickness(0),
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Background = colors.Card, CornerRadius = new CornerRadius(16), BorderBrush = colors.OutlineVariant };
+        var input = new Button
+        {
+            Style = ParkTheme.SharedStyle("ParkListRowButtonStyle"),
+            AllowDrop = true,
+            Content = area,
+            MinHeight = 168,
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(14),
+        };
         AutomationProperties.SetName(input, L.Tr("选择图片"));
         input.Click += async (_, _) => await ChooseFileAsync();
         input.DragOver += (_, e) => e.AcceptedOperation = DataPackageOperation.Copy;
@@ -92,24 +114,75 @@ internal sealed class ReverseImageSearchView : WorkspacePage
             catch { _status.Text = L.Tr("图片无法处理"); }
         };
         KeyboardAccelerators.Add(paste);
-        body.Children.Add(input);
-        var tools = new FlowWrapPanel();
-        var pasteImage = ParkKit.CompactIconButton("\uE77F", L.Tr("粘贴图片"), onClick: async () =>
+
+        var tools = new FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
+        var pasteImage = ParkKit.TonalButton(L.Tr("粘贴图片"), "\uE77F", onClick: async () =>
         {
             try { await AcceptDataAsync(Clipboard.GetContent()); }
             catch { _status.Text = L.Tr("剪贴板没有可粘贴的图片"); }
         });
-        _crop = ParkKit.CompactIconButton("\uE7A8", L.Tr("裁剪图片"), onClick: async () => await CropAsync());
-        _remove = ParkKit.CompactIconButton("\uE74D", L.Tr("移除图片"), onClick: ClearImage);
-        var manage = ParkKit.CompactIconButton("\uE713", L.Tr("站点管理"), onClick: Manage);
-        tools.Children.Add(ParkKit.ToolGroup(6, pasteImage, _crop, _remove, manage));
-        tools.Children.Add(_titles.Controls);
-        body.Children.Add(tools);
+        _crop = ParkKit.TonalButton(L.Tr("裁剪图片"), "\uE7A8", onClick: async () => await CropAsync());
+        _remove = ParkKit.DangerButton(L.Tr("移除图片"), ClearImage, "\uE74D");
+        tools.Children.Add(pasteImage);
+        tools.Children.Add(_crop);
+        tools.Children.Add(_remove);
+
+        var manageBtn = ParkKit.TonalButton(L.Tr("站点管理"), "\uE713", onClick: Manage);
+        var history = ParkKit.TonalButton(L.Tr("反搜历史"), "\uE81C", onClick: async () => await HistoryAsync());
+        history.Visibility = AppSettings.Instance.Incognito ? Visibility.Collapsed : Visibility.Visible;
+        var headerTools = new FlowWrapPanel
+        {
+            HorizontalSpacing = 8,
+            VerticalSpacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { history, manageBtn },
+        };
+
         var groups = new StackPanel { Spacing = 12 };
-        body.Children.Add(groups);
         var notice = Label(L.Tr("点击搜索后，图片会上传至所选服务；请勿上传私人或敏感图片"));
-        body.Children.Add(notice);
-        var history = ParkKit.TonalButton(L.Tr("反搜历史"), onClick: async () => await HistoryAsync());
+        notice.FontSize = 12;
+        notice.Foreground = colors.OnSurfaceVariant;
+
+        var leftPane = new StackPanel { Spacing = 14 };
+        leftPane.Children.Add(input);
+        leftPane.Children.Add(tools);
+        leftPane.Children.Add(groups);
+        leftPane.Children.Add(notice);
+        _search = ParkKit.PrimaryButton(L.Tr("开始反搜"), "\uE721", onClick: async () => await SearchAsync());
+        _cancel = ParkKit.TonalButton(L.Tr("取消"), onClick: InvalidateQuery);
+        var submitRow = new FlowWrapPanel { BalanceActions = true, HorizontalSpacing = 8, VerticalSpacing = 8 };
+        submitRow.Children.Add(_search);
+        submitRow.Children.Add(_cancel);
+        leftPane.Children.Add(submitRow);
+
+        var rightPane = new StackPanel { Spacing = 12 };
+        _status.Foreground = colors.OnSurfaceVariant;
+        _status.Visibility = Visibility.Collapsed;
+        _status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
+            _status.Visibility = string.IsNullOrWhiteSpace(_status.Text) ? Visibility.Collapsed : Visibility.Visible);
+        rightPane.Children.Add(_status);
+        rightPane.Children.Add(_results);
+
+        var workspaceGrid = new Grid { ColumnSpacing = 24, RowSpacing = 18 };
+        var leftCol = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) };
+        var rightCol = new ColumnDefinition { Width = new GridLength(0) };
+        workspaceGrid.ColumnDefinitions.Add(leftCol);
+        workspaceGrid.ColumnDefinitions.Add(rightCol);
+        workspaceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        workspaceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        workspaceGrid.Children.Add(leftPane);
+        workspaceGrid.Children.Add(rightPane);
+        void ArrangeWorkspace(double width)
+        {
+            var twoCol = width >= 920;
+            leftCol.Width = twoCol ? new GridLength(440) : new GridLength(1, GridUnitType.Star);
+            rightCol.Width = twoCol ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            Grid.SetRow(rightPane, twoCol ? 0 : 1);
+            Grid.SetColumn(rightPane, twoCol ? 1 : 0);
+        }
+        workspaceGrid.SizeChanged += (_, e) => ArrangeWorkspace(e.NewSize.Width);
+        root.Children.Add(workspaceGrid);
+
         void RefreshServices()
         {
             InvalidateQuery();
@@ -120,18 +193,23 @@ internal sealed class ReverseImageSearchView : WorkspacePage
             var sources = AppHost.Instance.Sources.AllSources.Where(s => s.Enabled && s.Manifest.Capabilities.ReverseSearch).ToArray();
             void Heading(string label, InstalledSourceRecord[] members, bool primary = false)
             {
-                var row = new Grid();
+                var row = new Grid { ColumnSpacing = 8 };
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var title = Label(label);
-                title.FontSize = primary ? 18 : 14;
+                title.FontFamily = ParkTheme.SansFont;
+                title.FontSize = primary ? 16 : 13;
+                title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+                title.Foreground = primary ? colors.OnSurface : colors.OnSurfaceVariant;
                 title.VerticalAlignment = VerticalAlignment.Center;
                 row.Children.Add(title);
-                var all = new Button { BorderThickness = new Thickness(0), Background = colors.Surface };
+                var all = ParkKit.QuietButton(L.Tr("全选"));
+                all.Background = colors.Transparent;
+                all.VerticalAlignment = VerticalAlignment.Center;
                 var keys = members.Select(site => site.Key).ToHashSet();
                 var choices = _services.Where(pair => keys.Contains(pair.Source.Key)).Select(pair => pair.Choice);
                 bool Complete() => choices.All(choice => choice.IsChecked == true);
-                _updateGroups.Add(() => all.Content = L.Tr(Complete() ? "取消全选" : "全选"));
+                _updateGroups.Add(() => ParkKit.SetTonalButtonLabel(all, L.Tr(Complete() ? "取消全选" : "全选")));
                 all.Click += (_, _) =>
                 {
                     var next = !Complete();
@@ -151,14 +229,7 @@ internal sealed class ReverseImageSearchView : WorkspacePage
                 foreach (var source in members)
                 {
                     var manifest = source.Manifest;
-                    var choice = new ToggleButton { IsChecked = selected.Contains(source.Key), Content = new TextBlock
-                        {
-                            Text = manifest.Name, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
-                            TextLineBounds = TextLineBounds.Tight,
-                        },
-                        HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-                        MinHeight = 34, CornerRadius = new CornerRadius(17),
-                        Padding = new Thickness(12, 6, 12, 6), BorderThickness = new Thickness(0) };
+                    var choice = ParkKit.TonalToggleButton(manifest.Name, isChecked: selected.Contains(source.Key), pill: true);
                     AutomationProperties.SetName(choice, manifest.Name);
                     var note = L.TranslatePlugin(manifest.I18n, manifest.Description);
                     if (manifest.VpnHint) note = (note + "\n" + L.Tr("在中国大陆访问可能需要 VPN 或代理")).Trim();
@@ -175,31 +246,38 @@ internal sealed class ReverseImageSearchView : WorkspacePage
                 groups.Children.Add(options);
             }
             var available = _services.Count > 0;
+            manageBtn.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
             missing.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
-            history.HorizontalAlignment = available ? HorizontalAlignment.Left : HorizontalAlignment.Center;
-            groups.Visibility = input.Visibility = tools.Visibility = notice.Visibility =
-                available ? Visibility.Visible : Visibility.Collapsed;
+            workspaceGrid.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
             paste.IsEnabled = available;
             UpdateActions();
         }
-        _search = ParkKit.PrimaryButton(L.Tr("开始反搜"), onClick: async () => await SearchAsync());
-        _cancel = ParkKit.TonalButton(L.Tr("取消"), onClick: InvalidateQuery);
-        history.Visibility = AppSettings.Instance.Incognito ? Visibility.Collapsed : Visibility.Visible;
-        body.Children.Add(history);
-        _search.HorizontalAlignment = _cancel.HorizontalAlignment = HorizontalAlignment.Stretch;
-        body.Children.Add(_search);
-        body.Children.Add(_cancel);
-        body.Children.Add(_status);
-        body.Children.Add(_results);
-        SetScrollingBody(ParkKit.SerifHeader(L.Tr("寻找图片出处"), 26), null, new ScrollViewer { Content = body }, maxWidth: 792);
+        SetScrollingBody(ParkKit.SerifHeader(L.Tr("寻找图片出处"), 26), headerTools, new ScrollViewer { Content = root }, maxWidth: 1240);
         void SourcesChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RefreshServices(); });
+        var privacy = AppSettings.Instance.BeginPlaybackHistory();
+        void SyncPrivacy()
+        {
+            var current = AppSettings.Instance.BeginPlaybackHistory();
+            history.Visibility = current.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (privacy == current) return;
+            privacy = current;
+            ClearImage();
+        }
+        void PrivacyChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) SyncPrivacy(); });
+        SectionLifecycle.OnDeactivated(this, () =>
+        {
+            if (AppSettings.Instance.Incognito) ClearImage();
+        });
         Loaded += (_, _) =>
         {
+            AppSettings.Instance.HistoryPrivacyChanged += PrivacyChanged;
+            SyncPrivacy();
             AppHost.Instance.Sources.SourcesChanged += SourcesChanged;
             RefreshServices();
         };
         Unloaded += (_, _) =>
         {
+            AppSettings.Instance.HistoryPrivacyChanged -= PrivacyChanged;
             AppHost.Instance.Sources.SourcesChanged -= SourcesChanged;
             if (managing && !AppSettings.Instance.Incognito)
             {
@@ -211,7 +289,7 @@ internal sealed class ReverseImageSearchView : WorkspacePage
         };
     }
 
-    private static TextBlock Label(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+    private static TextBlock Label(string text) => new() { Text = text, FontFamily = ParkTheme.SansFont, TextWrapping = TextWrapping.Wrap };
 
     private void UpdateActions()
     {
@@ -359,7 +437,7 @@ internal sealed class ReverseImageSearchView : WorkspacePage
             FlowDirection = FlowDirection.LeftToRight, Background = ParkTheme.Current.Workspace
         };
         canvas.Children.Add(new Image { Source = image, Width = canvas.Width, Height = canvas.Height, Stretch = Stretch.Fill });
-        var scale = Math.Min(1d, Math.Min(440 / canvas.Width, 300 / canvas.Height));
+        var scale = Math.Min(1d, Math.Min(560 / canvas.Width, 380 / canvas.Height));
         // Darken only pixels that will be discarded. A white edge against
         // the shaded area stays distinct even on a light photo.
         var cutout = new RectangleGeometry();
@@ -391,12 +469,9 @@ internal sealed class ReverseImageSearchView : WorkspacePage
         };
         body.Children.Add(preview);
         var viewport = new ScrollViewer { Content = body, HorizontalScrollMode = ScrollMode.Disabled };
-        var dialog = new ContentDialog
-        {
-            FlowDirection = L.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
-            Title = L.Tr("裁剪图片"), PrimaryButtonText = L.Tr("应用"), CloseButtonText = L.Tr("取消"),
-            IsPrimaryButtonEnabled = false, XamlRoot = XamlRoot, Content = viewport
-        };
+        var dialog = ParkKit.CreateDialog(XamlRoot, L.Tr("裁剪图片"), viewport,
+            primary: L.Tr("应用"), close: L.Tr("取消"), defaultButton: ContentDialogButton.Primary);
+        dialog.IsPrimaryButtonEnabled = false;
         var edges = new Grid { ColumnSpacing = 8, RowSpacing = 6 };
         edges.ColumnDefinitions.Add(new());
         edges.ColumnDefinitions.Add(new());
@@ -426,7 +501,7 @@ internal sealed class ReverseImageSearchView : WorkspacePage
         var editors = new Dictionary<NumberBox, TextBox>();
         bool updating = false, saving = false, closed = false;
         BitmapBounds? region = null;
-        var reset = ParkKit.TonalButton(L.Tr("重置"), onClick: () => SetBounds(0, 0, canvas.Width, canvas.Height));
+        var reset = ParkKit.QuietButton(L.Tr("重置"), () => SetBounds(0, 0, canvas.Width, canvas.Height));
         var summary = new Grid { ColumnSpacing = 8 };
         summary.ColumnDefinitions.Add(new ColumnDefinition());
         summary.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -632,39 +707,51 @@ internal sealed class ReverseImageSearchView : WorkspacePage
 
     private async Task HistoryAsync()
     {
-        if (_busy || AppSettings.Instance.Incognito) return;
+        var historyScope = AppSettings.Instance.BeginPlaybackHistory();
+        bool Current() => IsLoaded && SectionLifecycle.IsActive(this) && AppSettings.Instance.MaySavePlayback(historyScope);
+        if (_busy || !Current()) return;
         try
         {
             using var store = ProgressStore.OpenWindowsDatabase(AppPaths.DatabaseFile);
             using var history = await Task.Run(store.ReverseHistory);
             var rows = JsonNode.Parse(history.Entries())!.AsArray().OfType<JsonObject>().ToList();
-            if (!IsLoaded || AppSettings.Instance.Incognito) return;
+            if (!Current()) return;
             var list = new ListView { MaxHeight = 420 };
             foreach (var entry in rows)
             {
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center };
                 var bytes = history.Picture(entry["id"]!.ToString());
                 using var stream = new InMemoryRandomAccessStream();
                 await stream.WriteAsync(bytes.AsBuffer());
                 stream.Seek(0);
                 var image = new BitmapImage { DecodePixelWidth = 88 };
                 await image.SetSourceAsync(stream);
-                row.Children.Add(new Image { Source = image, Width = 88, Height = 72 });
-                row.Children.Add(Label(entry["time"]?.ToString() ?? ""));
+                row.Children.Add(new Border
+                {
+                    Width = 88,
+                    Height = 68,
+                    CornerRadius = new CornerRadius(8),
+                    Background = ParkTheme.Current.ContainerHigh,
+                    Child = new Image { Source = image, Stretch = Stretch.UniformToFill },
+                });
+                var timeLabel = Label(entry["time"]?.ToString() ?? "");
+                timeLabel.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(timeLabel);
                 list.Items.Add(row);
             }
-            if (!IsLoaded || AppSettings.Instance.Incognito) return;
-            var dlg = new ContentDialog { XamlRoot = XamlRoot, Title = L.Tr("反搜历史"), Content = rows.Count > 0 ? list : Label(L.Tr("暂无反搜历史")),
-                PrimaryButtonText = L.Tr("确定"), IsPrimaryButtonEnabled = false, SecondaryButtonText = L.Tr("清空反搜历史"),
-                IsSecondaryButtonEnabled = rows.Count > 0, CloseButtonText = L.Tr("取消") };
+            if (!Current()) return;
+            var dlg = ParkKit.CreateDialog(XamlRoot, L.Tr("反搜历史"), rows.Count > 0 ? list : Label(L.Tr("暂无反搜历史")),
+                primary: L.Tr("确定"), secondary: L.Tr("清空反搜历史"), close: L.Tr("取消"), defaultButton: ContentDialogButton.Primary);
+            dlg.IsPrimaryButtonEnabled = false;
+            dlg.IsSecondaryButtonEnabled = rows.Count > 0;
             list.SelectionChanged += (_,_) => dlg.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
             var action = await dlg.ShowAsync();
-            if (!IsLoaded || AppSettings.Instance.Incognito) return;
+            if (!Current()) return;
             if (action == ContentDialogResult.Secondary)
             {
-                var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = L.Tr("清空反搜历史"),
-                    PrimaryButtonText = L.Tr("清空"), CloseButtonText = L.Tr("取消") };
-                if (await confirm.ShowAsync() == ContentDialogResult.Primary)
+                var confirm = ParkKit.CreateDialog(XamlRoot, L.Tr("清空反搜历史"), L.Tr("清空反搜历史"),
+                    primary: L.Tr("清空"), close: L.Tr("取消"));
+                if (await confirm.ShowAsync() == ContentDialogResult.Primary && Current())
                     await Task.Run(() => store.RemoveReverseImages(rows.Select(row => row["id"]!.ToString()).ToArray()));
             }
             else if (action == ContentDialogResult.Primary && list.SelectedIndex >= 0)
@@ -699,14 +786,17 @@ internal sealed class ReverseImageSearchView : WorkspacePage
         _status.Text = L.Tr("正在识别，服务繁忙时可能需要排队");
         try
         {
-            if (!AppSettings.Instance.Incognito)
+            var historyScope = AppSettings.Instance.BeginPlaybackHistory();
+            if (historyScope.Enabled)
             {
                 try
                 {
                     await Task.Run(() =>
                     {
                         using var store = ProgressStore.OpenWindowsDatabase(AppPaths.DatabaseFile);
-                        if (!AppSettings.Instance.Incognito) store.RememberReverseImage(image,services.Select(s => s.Key).ToArray(),DateTimeOffset.Now.ToString("g"));
+                        token.ThrowIfCancellationRequested();
+                        AppSettings.Instance.CommitPlaybackIfAllowed(historyScope, () =>
+                            store.RememberReverseImage(image, services.Select(s => s.Key).ToArray(), DateTimeOffset.Now.ToString("g")));
                     },token);
                 }
                 catch (Exception) when (!token.IsCancellationRequested) { _status.Text = L.Tr("保存失败，请重试"); }
@@ -714,8 +804,9 @@ internal sealed class ReverseImageSearchView : WorkspacePage
             foreach (var service in services)
             {
                 token.ThrowIfCancellationRequested();
-                var panel = new StackPanel { Spacing = 6 };
-                _results.Children.Add(Label(service.Manifest.Name));
+                var panel = new StackPanel { Spacing = 10 };
+                var serviceHeading = ParkKit.SerifHeader(service.Manifest.Name, 17);
+                _results.Children.Add(serviceHeading);
                 _results.Children.Add(panel);
                 try
                 {
@@ -792,7 +883,15 @@ internal sealed class ReverseImageSearchView : WorkspacePage
 
     private static Border Thumbnail(SourceManifest source, string url, string label, CancellationToken token)
     {
-        var slot = new Border { Width = 128, Height = 112, Background = ParkTheme.Current.Card };
+        var slot = new Border
+        {
+            Width = 128,
+            Height = 112,
+            CornerRadius = new CornerRadius(10),
+            Background = ParkTheme.Current.ContainerHigh,
+            BorderBrush = ParkTheme.Current.SubtleBorder,
+            BorderThickness = new Thickness(0.8),
+        };
         // 只为当前可见的候选创建图片。移出视口后由 PrivatePreview 取消加载并释放订阅。
         slot.EffectiveViewportChanged += (_, args) =>
         {
@@ -828,31 +927,53 @@ internal sealed class ReverseImageSearchView : WorkspacePage
     private void ShowMatches(StackPanel panel, JsonArray rows, SourceManifest source, CancellationToken token)
     {
         panel.Children.Clear();
-        if (rows.Count == 0) panel.Children.Add(Label(L.Tr("服务未返回候选结果")));
+        var colors = ParkTheme.Current;
+        if (rows.Count == 0)
+        {
+            var empty = Label(L.Tr("服务未返回候选结果"));
+            empty.Foreground = colors.OnSurfaceVariant;
+            panel.Children.Add(empty);
+        }
         foreach (var row in rows.OfType<JsonObject>())
         {
+            var cardStack = new StackPanel { Spacing = 8 };
             var title = row["title"]!.GetValue<string>();
             var heading = Label(title);
+            heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
             _titles.BindText(heading);
-            panel.Children.Add(heading);
+            cardStack.Children.Add(heading);
             if (row["images"] is JsonArray { Count: > 0 } images)
             {
-                var strip = new FlowWrapPanel();
+                var strip = new FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
                 foreach (var item in images.OfType<JsonObject>())
                     strip.Children.Add(Thumbnail(source, item["url"]!.GetValue<string>(),
                         item["label"]?.GetValue<string>() is { Length: > 0 } label ? label : title, token));
-                panel.Children.Add(strip);
+                cardStack.Children.Add(strip);
             }
             if (row["description"]?.GetValue<string>() is { Length: > 0 } description)
             {
                 var body = Label(description);
+                body.FontSize = 13;
+                body.Foreground = colors.OnSurfaceVariant;
                 _titles.BindText(body);
-                panel.Children.Add(body);
+                cardStack.Children.Add(body);
             }
+            var actionRow = new FlowWrapPanel { BalanceActions = true, HorizontalSpacing = 8, VerticalSpacing = 8 };
             if (row["keyword"]?.GetValue<string>() is { Length: > 0 } keyword)
-                panel.Children.Add(ParkKit.TonalButton(L.Tr("搜索资源"), onClick: () => _host.SearchAcrossSources(keyword)));
+                actionRow.Children.Add(ParkKit.TonalButton(L.Tr("搜索资源"), "\uE721", onClick: () => _host.SearchAcrossSources(keyword)));
             if (Uri.TryCreate(row["url"]?.GetValue<string>(), UriKind.Absolute, out var address))
-                panel.Children.Add(new HyperlinkButton { Content = L.Tr(row["indirect"]?.GetValue<bool>() == true ? "打开链接" : "打开原站"), NavigateUri = address });
+                actionRow.Children.Add(ParkKit.TonalButton(L.Tr(row["indirect"]?.GetValue<bool>() == true ? "打开链接" : "打开原站"), "\uE8A7",
+                    onClick: async () => await Launcher.LaunchUriAsync(address)));
+            if (actionRow.Children.Count > 0) cardStack.Children.Add(actionRow);
+            panel.Children.Add(new Border
+            {
+                Background = colors.Card,
+                BorderBrush = colors.OutlineVariant,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(14, 12, 14, 12),
+                Child = cardStack,
+            });
         }
     }
 }

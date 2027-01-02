@@ -147,44 +147,32 @@ private fun RankingDropdownField(
                 )
             }
         }
-        DropdownMenu(
+        ParkDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = colors.panelFill,
         ) {
-            if (compact) Text(label, Modifier.padding(horizontal = ParkGap.l, vertical = ParkGap.s),
-                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            if (compact) ParkMenuSection(label)
             choices.forEach { (id, text) ->
                 val isSelected = id == value
-                DropdownMenuItem(
-                    modifier = Modifier.semantics { selected = isSelected },
-                    trailingIcon = if (isSelected) {
-                        { Icon(painterResource(R.drawable.check_action), null, tint = colors.primary) }
-                    } else null,
-                    text = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(ParkRadii.small))
-                                .background(if (isSelected) colors.secondaryContainer else Color.Transparent)
-                                .padding(horizontal = ParkGap.m, vertical = ParkGap.s),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            val render: @Composable (String) -> Unit = { name -> Text(
-                                text = name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            ) }
-                            if (translations == null) render(text) else translations.Label(text, render)
+                ParkChoiceMenuItem(
+                    label = text,
+                    selected = isSelected,
+                    maxLines = 3,
+                    content = if (translations != null) {
+                        {
+                            translations.Label(text) { name ->
+                                Text(
+                                    text = name,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                    },
-                    contentPadding = PaddingValues(horizontal = ParkGap.s, vertical = 2.dp),
-                    onClick = { expanded = false; if (id != value) choose(id) },
-                )
+                    } else null,
+                ) {
+                    expanded = false
+                    if (id != value) choose(id)
+                }
             }
         }
     }

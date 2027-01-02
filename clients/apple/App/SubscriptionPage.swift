@@ -25,8 +25,6 @@ import SwiftUI
   @State private var hours = 6
   #if os(iOS)
     @ObservedObject private var scheduler = SubscriptionScheduler.shared
-    @State private var notifications = false
-    @State private var preview = false
   #endif
   @State private var editor: SubscriptionDraft?
   @State private var removing: SubscriptionUpdates.Target?
@@ -113,28 +111,6 @@ import SwiftUI
                 }.pickerStyle(.menu).accessibilityIdentifier("subscription-interval").disabled(performingAction)
                 #if os(iOS)
                   if scheduler.schedulingFailed { Text(tr("系统未安排后台刷新，仍可手动检查订阅。")) }
-                  Toggle(tr("订阅系统通知"), isOn: Binding(get: { notifications }, set: { value in
-                    run(preference: !value) {
-                      if value {
-                        let allowed = try await SubscriptionNotifications.shared.requestPermission()
-                        guard allowed else {
-                          status = "需要通知权限才能发送更新提醒"
-                          return
-                        }
-                      }
-                      try await session.setSubscriptionNotifications(value, preview: false)
-                      notifications = value
-                      if value { try await SubscriptionNotifications.shared.deliver(session) }
-                    }
-                  })).disabled(performingAction)
-                  if notifications {
-                    Toggle(tr("通知中显示内容标题"), isOn: Binding(get: { preview }, set: { value in
-                      run(preference: true) {
-                        try await session.setSubscriptionNotifications(value, preview: true)
-                        preview = value
-                      }
-                    })).disabled(performingAction)
-                  }
                 #endif
                 if performingAction {
                   Button(tr("取消")) { operation?.cancel() }
@@ -212,10 +188,6 @@ import SwiftUI
       do {
         let settings = try await session.privacySettings()
         hours = settings.subscriptionHours
-        #if os(iOS)
-          notifications = settings.subscriptionNotifications == true
-          preview = settings.subscriptionNotificationPreview == true
-        #endif
         data = try await session.subscriptionUpdates(after: pageStarts.last)
       } catch { if !Task.isCancelled { status = "加载失败" } }
     }.parkSheet(item: $editor) { draft in
@@ -327,23 +299,29 @@ import SwiftUI
       if let target,let selected{
         SubscriptionContentDestination(session:session,library:library,source:selected.id,dimension:"posts",value:target.id,label:target.label ?? target.id,locale:locale,incognito:incognito,tr:tr,close:{self.target=nil})
       }else{
-        List{
-          Button(tr("返回")){if selected==nil{close()}else{selected=nil;reset()}}
-          if let selected{
-            Text(selected.name).font(.headline)
-            if selected.communities{Toggle(tr("已加入频道"),isOn:Binding(get:{communities},set:{communities=$0;reset()}))}
-            TextField(tr("搜索"),text:$input).onSubmit{search()}
-            Button(tr("搜索")){search()}
-            ForEach(rows){r in Button(r.label ?? r.id){target=r}}
-            if let next,!loading,error==nil{Button(tr("加载更多")){cursor=next;revision+=1}}
-            if !loading,error==nil,rows.isEmpty{Text(tr("暂无内容"))}
-          }else if let sources{
-            ForEach(sources){s in Button(s.name){selected=s;communities=false;input="";query="";reset()}}
-            if sources.isEmpty{Text(tr("暂无内容"))}
+        VStack(spacing: 0) {
+          ParkSubpageHeader(title: selected?.name ?? tr("已加入或已关注"), backLabel: tr("返回")) {
+            if selected == nil { close() } else { selected = nil; reset() }
           }
-          if let error{Text(tr(error));Button(tr("重试")){revision+=1}}
-          if loading && !rows.isEmpty { ProgressView().frame(maxWidth: .infinity) }
-        }.parkPageLoading(loading && rows.isEmpty && error == nil)
+          List {
+            if let selected{
+              if selected.communities{Toggle(tr("已加入频道"),isOn:Binding(get:{communities},set:{communities=$0;reset()}))}
+              TextField(tr("搜索"),text:$input).onSubmit{search()}
+              Button(tr("搜索")){search()}
+              ForEach(rows){r in Button(r.label ?? r.id){target=r}}
+              if let next,!loading,error==nil{Button(tr("加载更多")){cursor=next;revision+=1}}
+              if !loading,error==nil,rows.isEmpty{Text(tr("暂无内容"))}
+            }else if let sources{
+              ForEach(sources){s in Button(s.name){selected=s;communities=false;input="";query="";reset()}}
+              if sources.isEmpty{Text(tr("暂无内容"))}
+            }
+            if let error{Text(tr(error));Button(tr("重试")){revision+=1}}
+            if loading && !rows.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+          }
+          .parkPageSurface()
+          .parkPageLoading(loading && rows.isEmpty && error == nil)
+        }
+        .parkPageSurface()
       }
     }.task(id:revision){
       loading=true;error=nil
@@ -384,7 +362,16 @@ import SwiftUI
         AppleSubscriptionPosts(session:session,library:library,site:site,value:value,label:label,locale:locale,incognito:incognito,tr:tr,close:close)
       }else if let site,let query {
         SourceResults(session:session,library:library,site:site,locale:locale,incognito:incognito,tr:tr,startingTag:query,close:close)
-      }else {VStack{Button(tr("返回"),action:close);if let error{Text(tr(error));Button(tr("重试")){retry+=1}}else{ParkPageLoading()}}}
+      }else {
+        VStack(spacing: 0) {
+          ParkSubpageHeader(title: label, backLabel: tr("返回"), back: close)
+          if let error {
+            ParkEmptyStateView(icon: "exclamationmark.triangle", title: tr(error))
+            Button(tr("重试")) { retry += 1 }.buttonStyle(ParkGlassPillButtonStyle())
+          } else { ParkPageLoading() }
+        }
+        .parkPageSurface()
+      }
     }.task(id:retry){
       error=nil
       do {
@@ -436,14 +423,12 @@ import SwiftUI
       if let post{
         SiteDetails(session:session,library:library,site:site,workId:post.id,preview:nil,locale:locale,incognito:incognito,tr:tr,openedDetail:post,close:{self.post=nil})
       }else if shorts{
-        VStack{
-          HStack{
-            Button(tr("返回")){shorts=false}
-            Spacer()
+        VStack(spacing: 0) {
+          ParkSubpageHeader(title: label, backLabel: tr("返回"), back: { shorts = false }) {
             Toggle(tr("自动连播"), isOn: $clipAutoplay).fixedSize()
-            Button(tr("上一页")){clipIndex-=1}.disabled(clipIndex==0)
-            Button(tr("下一页")){clipIndex+=1}.disabled(clipIndex+1>=clips.count)
-          }.padding(.horizontal)
+            Button(tr("上一页")){clipIndex-=1}.buttonStyle(ParkGlassPillButtonStyle()).disabled(clipIndex==0)
+            Button(tr("下一页")){clipIndex+=1}.buttonStyle(ParkGlassPillButtonStyle()).disabled(clipIndex+1>=clips.count)
+          }
           if clips.indices.contains(clipIndex){
             let clip=clips[clipIndex]
             MovieReader(key:ChapterKey(source:site.key,workId:clip.owner,chapterId:clip.id),title:clip.title,incognito:true,showBack:false,tr:tr,back:{shorts=false},library:library,
@@ -461,13 +446,14 @@ import SwiftUI
       }else if let album{
         SiteAlbumPage(session:session,library:library,site:site,scope:album,locale:locale,incognito:incognito,tr:tr){self.album=nil}
       }else{
-        List{
-          Button(tr("返回"),action:close);Text(label).font(.headline)
-          HStack{
-            Button(tr("刷新")){replacement=true;retry+=1}.disabled(loading)
-            if site.album{Button(tr("相册")){album=try? JSONEncoder().encode(["target":value])}}
-            if offersShorts{Button(tr("短视频模式")){clipIndex=0;shorts=true}}
-          }.buttonStyle(.borderless)
+        VStack(spacing: 0) {
+          ParkSubpageHeader(title: label, backLabel: tr("返回"), back: close)
+          List {
+            HStack{
+              Button(tr("刷新")){replacement=true;retry+=1}.disabled(loading)
+              if site.album{Button(tr("相册")){album=try? JSONEncoder().encode(["target":value])}}
+              if offersShorts{Button(tr("短视频模式")){clipIndex=0;shorts=true}}
+            }.buttonStyle(.borderless)
           Picker(tr("筛选"),selection:$filter){ForEach(modes.indices,id:\.self){i in Text(tr(modes[i].1)).tag(modes[i].0)}}
           Button(tr(reveal ? "隐藏被过滤内容":"显示被过滤内容")){if reveal{toggle(false)}else{confirm=true}}
           if site.previewContent {
@@ -486,7 +472,11 @@ import SwiftUI
           }
           else if more{Button(tr("加载更多")){replacement=false;retry+=1}}
           else if visible.isEmpty{Text(tr("暂无内容"))}
-        }.parkPageLoading(loading && visible.isEmpty && error == nil)
+          }
+          .parkPageSurface()
+          .parkPageLoading(loading && visible.isEmpty && error == nil)
+        }
+        .parkPageSurface()
       }
     }.task(id:site.key){
       do{let offered=try await session.hasSubscriptionShorts(library,source:site.key);try Task.checkCancellation();offersShorts=offered}catch{}

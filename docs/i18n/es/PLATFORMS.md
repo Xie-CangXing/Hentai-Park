@@ -1,6 +1,6 @@
 # Plataformas e instalación
 
-HentaiPark nació como una aplicación exclusiva para teléfonos Android. **La versión para teléfonos Android sigue siendo la única que recomiendo para el uso diario.** Es la única cuya interfaz y manejo he probado y afinado en dispositivos reales. La versión para tabletas Android y todos los demás clientes siguen en fase de prototipo.
+**Para el uso diario, recomiendo las versiones de Android y Windows.** En ambas he pulido a fondo la interfaz y los controles. Las demás siguen en pruebas.
 
 <a id="android"></a>
 

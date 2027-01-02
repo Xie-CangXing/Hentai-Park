@@ -115,7 +115,7 @@ pub(super) fn batch(shell: Rc<Shell>, entries: &[(Value, String)], installed: &[
                 );
             });
         });
-        remove.add_css_class("destructive-action");
+        remove.add_css_class("park-danger");
         grouping.append(&remove);
         uninstall = Some(remove.downgrade());
     }
@@ -297,7 +297,7 @@ pub(super) fn installed(shell: Rc<Shell>, entry: Value, title: &str) {
     };
     for &(title, action) in actions {
         let (s, p, old, source) = (shell.clone(), page.clone(), entry.to_string(), key.clone());
-        page.body.append(&button(&shell.tr(title), move || {
+        let btn = button(&shell.tr(title), move || {
             let (service, s, p, old, source) = (
                 s.app.service.clone(),
                 s.clone(),
@@ -331,7 +331,11 @@ pub(super) fn installed(shell: Rc<Shell>, entry: Value, title: &str) {
                 },
                 move |result| review(s, p, result),
             );
-        }));
+        });
+        if action == "uninstall" {
+            btn.add_css_class("park-danger");
+        }
+        page.body.append(&btn);
     }
 }
 

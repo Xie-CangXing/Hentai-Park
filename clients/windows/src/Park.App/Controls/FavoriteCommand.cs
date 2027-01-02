@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Park.App.Services;
+using Park.App.Theme;
 using Park.App.Shell;
 using Park.Core.Configuration;
 using Park.Core.Localization;
@@ -35,10 +36,8 @@ internal static class FavoriteCommand
         if (match is not null)
         {
             var source = AppHost.Instance.Sources.GetSource(match.Source)?.Manifest.Name ?? match.Source;
-            var choice = await new ContentDialog {
-                XamlRoot = root, Title = L.Tr("书库中已有相似作品"), Content = $"「{match.Title}」（{source}）",
-                PrimaryButtonText = L.Tr("仍然收藏"), SecondaryButtonText = L.Tr("打开已有"), CloseButtonText = L.Tr("取消")
-            }.ShowAsync();
+            var choice = await ParkKit.CreateDialog(root, L.Tr("书库中已有相似作品"), $"「{match.Title}」（{source}）",
+                primary: L.Tr("仍然收藏"), secondary: L.Tr("打开已有"), close: L.Tr("取消")).ShowAsync();
             if (choice == ContentDialogResult.Secondary)
                 navigation.OpenWork(WorkItem.FromJson(match.Source, new JsonObject { ["id"] = match.Id, ["title"] = match.Title }), false);
             if (choice != ContentDialogResult.Primary) return;
@@ -51,10 +50,8 @@ internal static class FavoriteCommand
             {
                 var choices = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 360,
                     ItemsSource = categories.Select(c => c.Name).ToList() };
-                var choice = await new ContentDialog {
-                    XamlRoot = root, Title = L.Tr("收藏到"), Content = choices,
-                    PrimaryButtonText = L.Tr("确定"), CloseButtonText = L.Tr("取消")
-                }.ShowAsync();
+                var choice = await ParkKit.CreateDialog(root, L.Tr("收藏到"), choices,
+                    primary: L.Tr("确定"), close: L.Tr("取消"), defaultButton: ContentDialogButton.Primary).ShowAsync();
                 if (choice != ContentDialogResult.Primary) return;
                 names = choices.SelectedItems.Cast<string>().ToList();
             }

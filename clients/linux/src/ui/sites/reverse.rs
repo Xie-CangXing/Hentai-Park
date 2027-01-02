@@ -63,8 +63,50 @@ fn service_header(shell: &Shell, title: &str, choices: &[gtk::ToggleButton]) -> 
     header
 }
 
+pub(super) fn open_from_sidebar(shell: Rc<Shell>) {
+    let page = shell.page(&shell.tr("图片反搜"), true);
+    loading(&page.body, &shell.app);
+    let service = shell.app.service.clone();
+    let p = page.clone();
+    page.scope.clone().run(
+        move |r| parse(&service.discovery_sources(r).map_err(source_error)?),
+        move |result| {
+            clear(&p.body);
+            let data = match result {
+                Ok(v) => v,
+                Err(e) => {
+                    let s = shell.clone();
+                    failure(&p.body, &shell.app, e, move || open_from_sidebar(s.clone()));
+                    return;
+                }
+            };
+            let services: Vec<Value> = rows(&data)
+                .iter()
+                .filter(|v| v["enabled"] != false && v["reverse"] == true)
+                .cloned()
+                .collect();
+            if services.is_empty() {
+                p.body.append(&crate::ui::page_message(
+                    "image-x-generic-symbolic",
+                    &shell.tr("还没有启用的站点"),
+                ));
+                let s = shell.clone();
+                let manage = pill_button(&shell.tr("站点管理"), move || sites::manage(s.clone()));
+                manage.set_halign(gtk::Align::Center);
+                p.body.append(&manage);
+                return;
+            }
+            mount(shell, p, &services);
+        },
+    );
+}
+
 pub(super) fn open(shell: Rc<Shell>, sites: &[Value]) {
     let page = shell.page(&shell.tr("图片反搜"), false);
+    mount(shell, page, sites);
+}
+
+fn mount(shell: Rc<Shell>, page: Page, sites: &[Value]) {
     let title = label(&shell.tr("寻找图片出处"));
     title.add_css_class("park-hero-title");
     page.body.append(&title);
@@ -320,25 +362,39 @@ pub(super) fn open(shell: Rc<Shell>, sites: &[Value]) {
             choices.clone(),
             out.clone(),
         );
+        let panel = column(8);
+        panel.set_visible(false);
+        page.body.append(&panel);
+        let toggle = gtk::ToggleButton::with_label(&s.tr("反搜历史"));
+        actions.append(&toggle);
+        // Browsing local history must not cancel a search or replace its results.
+        let history_scope = Scope::default();
+        let cleanup = history_scope.clone();
+        panel.connect_unrealize(move |_| cleanup.cancel());
         let stop = cancel.clone();
-        actions.append(&button(&s.tr("反搜历史"), move || {
-            stop.set_visible(false);
-            let (s, preview, bytes, choices, out) = (
-                s.clone(),
-                preview.clone(),
-                bytes.clone(),
-                choices.clone(),
-                out.clone(),
+        toggle.connect_toggled(move |toggle| {
+            history_scope.cancel();
+            clear(&panel);
+            panel.set_visible(toggle.is_active());
+            if !toggle.is_active() { return; }
+            let (preview, bytes, choices, out, scope, stop, toggle) = (
+                preview.clone(), bytes.clone(), choices.clone(), out.clone(),
+                scope.clone(), stop.clone(), toggle.downgrade(),
             );
-            scope.cancel();
-            history(s, scope.clone(), out, move |image, png, sources| {
+            history(s.clone(), history_scope.clone(), panel.clone(), move |image, png, sources| {
+                scope.cancel();
+                stop.set_visible(false);
+                clear(&out);
                 for (key, _, check) in &choices {
                     check.set_active(sources.iter().any(|source| source == key));
                 }
                 preview.set_paintable(Some(&image));
                 *bytes.borrow_mut() = png;
+                if let Some(toggle) = toggle.upgrade() {
+                    toggle.set_active(false);
+                }
             });
-        }));
+        });
     }
     page.body.append(&out);
     {
@@ -639,11 +695,18 @@ fn history(
     scope.clone().run(
         move |_| {
             let saved = store.reverse_history().map_err(source_error)?;
-            Ok((parse(&saved.entries())?, saved))
+            let entries = parse(&saved.entries())?;
+            // Decode off the UI thread and retain only small previews.
+            let previews: Vec<_> = rows(&entries).iter().map(|entry| {
+                let bytes = saved.picture(string(entry, "id")).ok()?;
+                let image = image::load_from_memory(&bytes).ok()?.thumbnail(96, 72);
+                Some(image.to_rgba8())
+            }).collect();
+            Ok((entries, saved, previews))
         },
         move |res| {
             clear(&out);
-            let (entries, saved) = match res {
+            let (entries, saved, previews) = match res {
                 Ok(pair) => pair,
                 Err(e) => return out.append(&label(&shell.tr(e))),
             };
@@ -654,9 +717,19 @@ fn history(
                 ));
             }
             out.append(&label(&shell.tr("载入图片后可重新搜索")));
-            for entry in rows(&entries) {
+            for (entry, preview) in rows(&entries).iter().zip(previews) {
                 let line = row(6);
                 out.append(&line);
+                if let Some(image) = preview {
+                    let (width, height) = image.dimensions();
+                    let texture = gdk::MemoryTexture::new(
+                        width as i32, height as i32, gdk::MemoryFormat::R8g8b8a8,
+                        &glib::Bytes::from_owned(image.into_raw()), width as usize * 4,
+                    );
+                    let picture = gtk::Picture::for_paintable(&texture);
+                    picture.set_size_request(96, 72);
+                    line.append(&picture);
+                }
                 let id = string(entry, "id");
                 let sources = rows(&entry["sources"]).to_vec();
                 let (s, scope_load, saved, image_id, choose, output) = (
@@ -683,7 +756,6 @@ fn history(
                             let Some(out) = output.upgrade() else {
                                 return;
                             };
-                            clear(&out);
                             match res.and_then(|png| {
                                 let texture = gdk::Texture::from_bytes(&glib::Bytes::from(&png))
                                     .map_err(|_| "图片无法处理")?;
@@ -698,7 +770,7 @@ fn history(
                 load.set_hexpand(true);
                 line.append(&load);
                 let (s, scope_remove, weak) = (shell.clone(), scope.clone(), line.downgrade());
-                line.append(&button(&shell.tr("删除"), move || {
+                let remove_btn = button(&shell.tr("删除"), move || {
                     let (store, id, s, weak) =
                         (s.app.store.clone(), id.clone(), s.clone(), weak.clone());
                     scope_remove.run(
@@ -712,7 +784,9 @@ fn history(
                             }
                         },
                     );
-                }));
+                });
+                remove_btn.add_css_class("park-danger");
+                line.append(&remove_btn);
             }
         },
     );
@@ -779,13 +853,11 @@ fn render(shell: &Rc<Shell>, group: &gtk::Box, items: &Value) {
             link.set_halign(gtk::Align::Start);
             group.append(&link);
         }
-        for key in ["keyword", "description"] {
-            if let Some(value) = item[key].as_str().filter(|s| !s.is_empty()) {
-                let sub = label(value);
-                sub.set_selectable(true);
-                sub.add_css_class("dim-label");
-                group.append(&sub);
-            }
+        if let Some(value) = item["keyword"].as_str().filter(|s| !s.is_empty()) {
+            let sub = label(value);
+            sub.set_selectable(true);
+            sub.add_css_class("dim-label");
+            group.append(&sub);
         }
     }
 }

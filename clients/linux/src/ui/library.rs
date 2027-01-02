@@ -125,7 +125,16 @@ fn load_origins(shell: Rc<Shell>, scope: Scope, host: gtk::Box) {
 }
 
 pub(super) fn open(shell: Rc<Shell>) {
-    let page = shell.page(&shell.tr("书库"), true);
+    open_mode(shell, true);
+}
+
+pub(super) fn open_history(shell: Rc<Shell>) {
+    open_mode(shell, false);
+}
+
+fn open_mode(shell: Rc<Shell>, initial_favorites: bool) {
+    let title = shell.tr(if initial_favorites { "收藏" } else { "历史" });
+    let page = shell.page(&title, true);
     let top = row(8);
     let bar = row(6);
     let search = gtk::SearchEntry::new();
@@ -138,7 +147,8 @@ pub(super) fn open(shell: Rc<Shell>) {
     let fav_btn = gtk::ToggleButton::with_label(&shell.tr("收藏"));
     let hist_btn = gtk::ToggleButton::with_label(&shell.tr("最近阅读"));
     hist_btn.set_group(Some(&fav_btn));
-    fav_btn.set_active(true);
+    fav_btn.set_active(initial_favorites);
+    hist_btn.set_active(!initial_favorites);
     let views = row(0);
     views.add_css_class("linked");
     views.append(&fav_btn);
@@ -150,6 +160,7 @@ pub(super) fn open(shell: Rc<Shell>) {
     categories.add_css_class("flat");
     bar.append(&categories);
     let origins = row(6);
+    origins.set_visible(initial_favorites);
     bar.append(&origins);
     let more = gtk::Popover::new();
     let actions = column(4);
@@ -178,7 +189,7 @@ pub(super) fn open(shell: Rc<Shell>) {
     let all = gtk::Button::new();
     let mark = gtk::Button::with_label(&shell.tr("标为已读"));
     let remove = gtk::Button::new();
-    remove.add_css_class("destructive-action");
+    remove.add_css_class("park-danger");
     let private = dim_label(&shell.tr("无痕模式下无法更改已读状态"));
     let context = row(6);
     context.append(&cancel);
@@ -205,7 +216,7 @@ pub(super) fn open(shell: Rc<Shell>) {
         private,
         shell: shell.clone(),
         scope: page.scope.clone(),
-        favorites: Cell::new(true),
+        favorites: Cell::new(initial_favorites),
         search: search.clone(),
         list: gio::ListStore::new::<BoxedAnyObject>(),
         viewport: gtk::ScrolledWindow::builder()
@@ -890,6 +901,8 @@ impl Shelf {
             let source = work.source.clone();
             let work_id = work.work_id.clone();
             let title = work.title.clone();
+            let shelf = Rc::downgrade(self);
+            let category = work.content_domain.clone();
             Rc::new(move || {
                 if source == "local" {
                     let key = ChapterKey {
@@ -901,6 +914,20 @@ impl Shelf {
                 } else if source == "tavern-session" {
                     tavern::session(s.clone(), work_id.clone(), &title);
                 } else {
+                    if let (Some(shelf), Some(kind @ ("shortvideo" | "aiDrama"))) = (shelf.upgrade(), category.as_deref()) {
+                        let items: Vec<_> = shelf.matches.borrow().iter().filter(|row| row.work.source == source)
+                            .map(|row| {
+                                let mut item = if row.stored.is_object() { row.stored.clone() } else { json!({}) };
+                                item["id"] = json!(row.work.work_id);
+                                item["title"] = json!(row.work.title);
+                                item
+                            }).collect();
+                        if let Some(item) = items.iter().find(|item| item["id"] == work_id).cloned() {
+                            browse::open_from_list(s.clone(), Rc::new(json!({"key":source,"category":kind})),
+                                item, Rc::new(RefCell::new((items, None))));
+                            return;
+                        }
+                    }
                     browse::stored(s.clone(), &source, &work_id);
                 }
             })
@@ -913,42 +940,41 @@ impl Shelf {
         let card_overlay = gtk::Overlay::new();
         card_overlay.set_child(Some(&open_btn));
 
-        if work.favorite || (!favorites && work.history_ms.is_some()) {
+        let show_category = work.favorite;
+        let show_remove = !favorites && work.history_ms.is_some();
+        if show_category && show_remove {
             let pop = gtk::Popover::new();
             let pop_box = column(2);
             margins(&pop_box, 4);
-            if work.favorite {
-                let (s, id, p) = (
-                    shell.clone(),
-                    (work.source.clone(), work.work_id.clone()),
-                    pop.downgrade(),
+            let (s, id, p) = (
+                shell.clone(),
+                (work.source.clone(), work.work_id.clone()),
+                pop.downgrade(),
+            );
+            let cat_item = button(&shell.tr("分类"), move || {
+                if let Some(p) = p.upgrade() {
+                    p.popdown();
+                }
+                categories::open(s.clone(), Some(id.clone()));
+            });
+            cat_item.add_css_class("flat");
+            cat_item.add_css_class("park-menu-btn");
+            pop_box.append(&cat_item);
+            if let Some(stamp) = work.history_ms {
+                let rem = self.remove_visits(
+                    vec![(work.source.clone(), work.work_id.clone(), stamp)],
+                    false,
                 );
-                let cat_item = button(&shell.tr("分类"), move || {
+                let p = pop.downgrade();
+                rem.connect_clicked(move |_| {
                     if let Some(p) = p.upgrade() {
                         p.popdown();
                     }
-                    categories::open(s.clone(), Some(id.clone()));
                 });
-                cat_item.add_css_class("flat");
-                cat_item.add_css_class("park-menu-btn");
-                pop_box.append(&cat_item);
-            }
-            if !favorites {
-                if let Some(stamp) = work.history_ms {
-                    let rem = self.remove_visits(
-                        vec![(work.source.clone(), work.work_id.clone(), stamp)],
-                        false,
-                    );
-                    let p = pop.downgrade();
-                    rem.connect_clicked(move |_| {
-                        if let Some(p) = p.upgrade() {
-                            p.popdown();
-                        }
-                    });
-                    rem.add_css_class("flat");
-                    rem.add_css_class("park-menu-btn");
-                    pop_box.append(&rem);
-                }
+                rem.add_css_class("flat");
+                rem.add_css_class("park-menu-btn");
+                rem.add_css_class("park-danger");
+                pop_box.append(&rem);
             }
             pop.set_child(Some(&pop_box));
             let more_btn = gtk::MenuButton::builder()
@@ -962,6 +988,33 @@ impl Shelf {
                 .build();
             more_btn.add_css_class("flat");
             card_overlay.add_overlay(&more_btn);
+        } else if show_category {
+            let (s, id) = (shell.clone(), (work.source.clone(), work.work_id.clone()));
+            let cat_btn = button(&shell.tr("分类"), move || {
+                categories::open(s.clone(), Some(id.clone()));
+            });
+            cat_btn.add_css_class("flat");
+            cat_btn.set_halign(gtk::Align::End);
+            cat_btn.set_valign(gtk::Align::End);
+            cat_btn.set_margin_end(2);
+            cat_btn.set_margin_bottom(2);
+            cat_btn.set_tooltip_text(Some(&shell.tr("分类")));
+            card_overlay.add_overlay(&cat_btn);
+        } else if show_remove {
+            if let Some(stamp) = work.history_ms {
+                let rem = self.remove_visits(
+                    vec![(work.source.clone(), work.work_id.clone(), stamp)],
+                    false,
+                );
+                rem.add_css_class("flat");
+                rem.add_css_class("park-danger");
+                rem.set_halign(gtk::Align::End);
+                rem.set_valign(gtk::Align::End);
+                rem.set_margin_end(2);
+                rem.set_margin_bottom(2);
+                rem.set_tooltip_text(Some(&shell.tr("移除")));
+                card_overlay.add_overlay(&rem);
+            }
         }
         outer.append(&card_overlay);
 

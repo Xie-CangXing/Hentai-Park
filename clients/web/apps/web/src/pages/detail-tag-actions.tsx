@@ -78,7 +78,7 @@ export function DetailTags({ tags, maxTerms, maxLength, navigate, more, authors 
             const next = checked ? selected.filter(item => item !== term) : [...selected, term];
             return <button key={index} type="button" className="tag-choice" aria-pressed={checked}
               disabled={!checked && !fits(next)} onClick={() => setOrder(next)}>
-              {checked && <span aria-hidden="true">✓</span>}<TagName tag={tag} />
+              <TagName tag={tag} />
             </button>;
           }
           return <span key={index} className="detail-tag action-tag" onContextMenu={event => {event.preventDefault(); more(tag);}}>

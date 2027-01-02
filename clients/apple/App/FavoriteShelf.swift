@@ -156,7 +156,7 @@ private extension View {
                     Button(tr("复制")) { apply(site, choice, remove: false) }
                     Button(tr("迁移")) { apply(site, choice, remove: true) }
                 }
-                Button(tr("返回")) { self.choice = nil; failed = false }
+                ParkBackButton(label: tr("返回")) { self.choice = nil; failed = false }
             } else if let site {
                 Text(site.name ?? site.key)
                 HStack {
@@ -179,7 +179,7 @@ private extension View {
                         }.buttonStyle(.plain)
                     }.parkPageSurface()
                 }
-                Button(tr("返回")) { self.site = nil; results = nil; failed = false }
+                ParkBackButton(label: tr("返回")) { self.site = nil; results = nil; failed = false }
             } else if let sites {
                 if sites.isEmpty { Text(tr("没有找到")) }
                 List(sites) { target in Button(target.name ?? target.key) {
@@ -340,6 +340,7 @@ private extension View {
     @ScaledMetric(relativeTo: .subheadline) private var titleHeight: CGFloat = 36
     @State private var expanded: LibraryWorkID?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.parkSeedColor) private var seedColor
 
     @Environment(\.blurCovers) private var blurCovers
 
@@ -412,7 +413,7 @@ private extension View {
                                             .font(.caption2.weight(.semibold).monospacedDigit())
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.75)
-                                            .foregroundColor(ParkPalette.onAccent(scheme))
+                                            .foregroundColor(ParkPalette.onAccent(scheme, seed: seedColor))
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 3)
                                             .background(Capsule().fill(ParkPalette.defaultAccent(scheme)))
@@ -492,7 +493,7 @@ private extension View {
                             if options.display.badgeUnread, let info, !info.oneShot, info.unread > 0 {
                                 Text(String(info.unread))
                                     .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundColor(ParkPalette.onAccent(scheme))
+                                    .foregroundColor(ParkPalette.onAccent(scheme, seed: seedColor))
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
                                     .background(Capsule().fill(ParkPalette.defaultAccent(scheme)))

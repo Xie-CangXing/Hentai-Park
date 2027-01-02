@@ -31,6 +31,9 @@ public static class WorkCardBuilder
     private static readonly SolidColorBrush ScrimPillBrush = new(Windows.UI.Color.FromArgb(195, 17, 16, 15));
     private static readonly SolidColorBrush PillTextBrush = new(Windows.UI.Color.FromArgb(255, 245, 243, 239));
     private static readonly SolidColorBrush ProgressTrackBrush = new(Windows.UI.Color.FromArgb(150, 0, 0, 0));
+    internal static readonly SolidColorBrush HoverScrimBrush = new(Windows.UI.Color.FromArgb(14, 255, 255, 255));
+    internal static readonly SolidColorBrush BookInkBrush = new(Windows.UI.Color.FromArgb(255, 38, 37, 40));
+    private static readonly BitmapImage?[] BookPapers = new BitmapImage?[6];
 
     internal static string SourceLabel(string key, SourceManifest? manifest) => key switch
     {
@@ -39,12 +42,13 @@ public static class WorkCardBuilder
         _ => manifest?.Name ?? key,
     };
     // UTF-8 FNV-1a keeps the same artwork across devices and translated titles.
-    private static BitmapImage BookPaper(WorkItem item)
+    internal static BitmapImage BookPaper(WorkItem item)
     {
         uint hash = 2166136261;
         foreach (var b in System.Text.Encoding.UTF8.GetBytes($"{item.Source}/{item.Id}"))
             hash = unchecked((hash ^ b) * 16777619);
-        return new BitmapImage(new Uri($"ms-appx:///BookArt/park_book_{hash % 6}.png"));
+        var idx = (int)(hash % 6);
+        return BookPapers[idx] ??= new BitmapImage(new Uri($"ms-appx:///BookArt/park_book_{idx}.png"));
     }
 
     public static Button CreateCard(
@@ -58,7 +62,8 @@ public static class WorkCardBuilder
         double? progressRatio = null,
         bool isFavorite = false,
         string? rankLabel = null,
-        bool horizontalShelf = false)
+        bool horizontalShelf = false,
+        Action<MenuFlyout>? customizeMenu = null)
     {
         var c = ParkTheme.Current;
         var srcManifest = AppHost.Instance.Sources.GetSource(item.Source)?.Manifest;
@@ -71,28 +76,29 @@ public static class WorkCardBuilder
         var extended = item.MediaKind is "novel" or "game" or "voice";
         var hasFixedWidth = !double.IsNaN(width) && width > 20;
         var innerInitialWidth = hasFixedWidth ? Math.Max(64, width - 12) : 174;
-        var initialCoverHeight = Math.Round(innerInitialWidth / aspect);
 
         var coverHost = new Grid
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Width = compact ? 48 : double.NaN,
-            Height = compact ? 48 : book ? double.NaN : initialCoverHeight,
-            MinHeight = book ? initialCoverHeight : 0,
-            VerticalAlignment = compact ? VerticalAlignment.Center : VerticalAlignment.Top,
+            Height = compact ? 48 : double.NaN,
+            VerticalAlignment = compact ? VerticalAlignment.Center : VerticalAlignment.Stretch,
             Background = c.ContainerHigh,
             CornerRadius = new CornerRadius(10),
             BorderBrush = c.SubtleBorder,
             BorderThickness = new Thickness(0.8),
         };
-        coverHost.SizeChanged += (_, args) =>
-        {
-            if (compact || args.NewSize.Width <= 20) return;
-            var targetH = Math.Round(args.NewSize.Width / aspect);
-            if (book) coverHost.MinHeight = targetH;
-            else if (targetH > 0 && Math.Abs(coverHost.Height - targetH) > 0.5)
-                coverHost.Height = targetH;
-        };
+
+        UIElement coverContainer = compact
+            ? coverHost
+            : new AspectBox
+            {
+                Aspect = aspect,
+                FallbackWidth = innerInitialWidth,
+                MinHeightOnly = book,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Children = { coverHost },
+            };
 
         // Semantic icon placeholder per DESIGN.md (never broken-image icon)
         var placeholderIcon = new FontIcon
@@ -231,7 +237,7 @@ public static class WorkCardBuilder
         // Subtle 4% hover highlight scrim (never changes geometry per WINDOWS.md)
         var hoverOverlay = new Border
         {
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(14, 255, 255, 255)),
+            Background = HoverScrimBrush,
             Opacity = 0,
             IsHitTestVisible = false,
             CornerRadius = new CornerRadius(10),
@@ -243,7 +249,7 @@ public static class WorkCardBuilder
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Spacing = 7,
         };
-        if (!compact) rootStack.Children.Add(coverHost);
+        if (!compact) rootStack.Children.Add(coverContainer);
         var copy = rootStack;
         UIElement content = rootStack;
         if (compact)
@@ -273,7 +279,7 @@ public static class WorkCardBuilder
         if (!isLive)
         {
             var scale = CoverLayoutHelper.TextScaleFactor();
-            var ink = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 38, 37, 40));
+            var ink = BookInkBrush;
             title = new TextBlock
             {
                 Text = item.Title,
@@ -318,7 +324,7 @@ public static class WorkCardBuilder
                 });
         }
 
-        var button = WorkButton(item, callbacks, content, card: true, coverHost: coverHost, hoverOverlay: hoverOverlay);
+        var button = WorkButton(item, callbacks, content, card: true, coverHost: coverHost, hoverOverlay: hoverOverlay, customizeMenu: customizeMenu);
         if (compact) button.MinWidth = 248;
         if (hasFixedWidth) button.Width = width;
         if (title is not null)
@@ -345,7 +351,8 @@ public static class WorkCardBuilder
         bool showSource = true,
         string? shelfStatus = null,
         double? progressRatio = null,
-        Action<Button, TextBlock>? bindTitle = null)
+        Action<Button, TextBlock>? bindTitle = null,
+        Action<MenuFlyout>? customizeMenu = null)
     {
         var c = ParkTheme.Current;
         var srcManifest = AppHost.Instance.Sources.GetSource(item.Source)?.Manifest;
@@ -440,7 +447,7 @@ public static class WorkCardBuilder
 
         if (!string.IsNullOrEmpty(item.Subtitle))
         {
-            info.Children.Add(new TextBlock
+            var subtitle = new TextBlock
             {
                 Text = item.Subtitle,
                 FontFamily = ParkTheme.SansFont,
@@ -449,7 +456,10 @@ public static class WorkCardBuilder
                 MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 TextWrapping = TextWrapping.Wrap,
-            });
+            };
+            if (item.Source is not ("local" or "tavern-session") && item.MediaKind != "bundle")
+                DiscoveryTitles.Shared.BindText(subtitle);
+            info.Children.Add(subtitle);
         }
 
         var meta = new List<string>();
@@ -483,7 +493,7 @@ public static class WorkCardBuilder
         Grid.SetColumn(info, textCol);
         grid.Children.Add(info);
 
-        var button = WorkButton(item, callbacks, grid, card: false);
+        var button = WorkButton(item, callbacks, grid, card: false, customizeMenu: customizeMenu);
         if (item.Source is not ("local" or "tavern-session") && item.MediaKind != "bundle") bindTitle?.Invoke(button, title);
         return button;
     }
@@ -494,26 +504,15 @@ public static class WorkCardBuilder
         UIElement content,
         bool card,
         Grid? coverHost = null,
-        Border? hoverOverlay = null)
+        Border? hoverOverlay = null,
+        Action<MenuFlyout>? customizeMenu = null)
     {
         var colors = ParkTheme.Current;
-        var transparent = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
         var button = new Button
         {
+            Style = ParkTheme.SharedStyle(card ? "ParkCardButtonStyle" : "ParkListRowButtonStyle"),
             Content = content,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch,
-            Padding = new Thickness(card ? 6 : 0),
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(card ? 0 : 1),
-            BorderBrush = colors.OutlineVariant,
-            Background = card ? transparent : colors.Card,
         };
-        button.Resources["ButtonBackgroundPointerOver"] = card ? colors.ContainerHigh : colors.CardPointerOver;
-        button.Resources["ButtonBackgroundPressed"] = card ? colors.ContainerHighest : colors.CardPressed;
-        button.Resources["ButtonBorderBrushPointerOver"] = card ? transparent : colors.Outline;
-        button.Resources["ButtonBorderBrushPressed"] = card ? transparent : colors.Outline;
 
         if (coverHost is not null && hoverOverlay is not null)
         {
@@ -529,7 +528,21 @@ public static class WorkCardBuilder
             };
         }
 
-        button.ContextFlyout = BuildContextMenu(button, item, callbacks);
+        // Lazily build the 8-item ContextFlyout only when the user invokes the context menu.
+        MenuFlyout? lazyMenu = null;
+        button.ContextRequested += (_, args) =>
+        {
+            if (!button.IsHitTestVisible) return;
+            if (lazyMenu is null)
+            {
+                lazyMenu = BuildContextMenu(button, item, callbacks);
+                customizeMenu?.Invoke(lazyMenu);
+            }
+            args.Handled = true;
+            var options = new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions();
+            if (args.TryGetPosition(button, out var pt)) options.Position = pt;
+            lazyMenu.ShowAt(button, options);
+        };
         var source = SourceLabel(item.Source, AppHost.Instance.Sources.GetSource(item.Source)?.Manifest);
         var cardLabel = item.Title + " · " + source;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, cardLabel);
@@ -577,7 +590,7 @@ public static class WorkCardBuilder
     internal static void BindCover(SourceManifest? source, string url, Image target, UIElement? placeholder = null, bool forced = false, int decodePixelWidth = 0) =>
         PrivatePreview.Bind(target, (_, ct) => AppHost.Instance.Images.FetchImageBytesAsync(source, url, ct: ct), forced, placeholder, decodePixelWidth: decodePixelWidth);
 
-    private static MenuFlyout BuildContextMenu(Button anchor, WorkItem item, WorkNavigationCallbacks callbacks)
+    internal static MenuFlyout BuildContextMenu(Button anchor, WorkItem item, WorkNavigationCallbacks callbacks)
     {
         var menu = new MenuFlyout();
 
@@ -710,7 +723,7 @@ public static class WorkCardBuilder
                             return;
                         }
                         var picker = new ComboBox { ItemsSource = authors, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
-                        var prompt = new ContentDialog { XamlRoot = root, Title = action.Text, Content = picker, PrimaryButtonText = L.Tr("确定"), CloseButtonText = L.Tr("取消") };
+                        var prompt = ParkKit.CreateDialog(root, action.Text, picker, primary: L.Tr("确定"), close: L.Tr("取消"), defaultButton: ContentDialogButton.Primary);
                         if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
                         selected = (string)picker.SelectedItem;
                     }

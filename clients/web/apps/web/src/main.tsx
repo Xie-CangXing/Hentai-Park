@@ -1,4 +1,5 @@
 // 启动 Web 应用并订阅实例事件。验证完成由发起页面重读，避免全局刷新取消重试。
+import { requestTavernLeave } from './tavern-leave.js';
 import {
   StrictMode,
   Suspense,
@@ -46,7 +47,7 @@ import { TabChangesContext, useTabChanges } from './shared/tab-changes.js';
 import { AppLockGate, AppLocked } from './app-lock.js';
 import { forgetLastSearch } from './shared/recent-search.js';
 import { clearBrowseSessions, handleBrowseSessionEvent } from './browse-session-cache.js';
-import { NavigationIcon, categoryLabels, domainHref, domainOrder } from './browse-ui.js';
+import { NavigationIcon, categoryLabels, discoveryScope, domainHref, domainOrder, homeDomain } from './browse-ui.js';
 import { configureCoverCache } from './cover-image.js';
 import { DesktopBack, DesktopScrollTop } from './desktop-navigation.js';
 import { languageNames, pluginText, setLanguage, t, useLanguage } from './i18n.js';
@@ -54,8 +55,7 @@ import {
   consumeBackDismissForNavigation,
   downloadKey,
   recordInternalPush,
-  resolveThemePreference,
-  setThemeMode,
+  setThemePreference,
   sharedStateStore,
   usePageLifecycle,
   useScrollRestoration,
@@ -98,6 +98,15 @@ function SessionGate() {
   const [ageConfirmed, setAgeConfirmed] = useState<boolean>();
   const [initialSettings, setInitialSettings] = useState<Record<string, unknown>>();
   const [check, setCheck] = useState(0);
+  const theme = useThemeMode();
+  const onboarding = initialSettings && initialSettings.onboardingCompleted !== true && initialSettings.onboarded !== true;
+  const showApp = session?.authenticated && !session.locked && ageConfirmed && !onboarding;
+
+  useLayoutEffect(() => {
+    if (showApp) return;
+    document.documentElement.dataset.theme = theme;
+    applySeedTheme(initialSettings?.seedColor as number | string | undefined, theme);
+  }, [showApp, theme, initialSettings]);
 
   useEffect(() => {
     const recheck = () => setCheck((value) => value + 1);
@@ -107,6 +116,7 @@ function SessionGate() {
 
   useEffect(() => {
     if (!session?.authenticated) {
+      setThemePreference('system');
       setAgeConfirmed(undefined);
       setInitialSettings(undefined);
       return;
@@ -118,10 +128,7 @@ function SessionGate() {
       .then(async (value) => {
         await setLanguage(String(value.settings.language ?? ''));
         if (live) {
-          const mode = resolveThemePreference(value.settings.theme);
-          document.documentElement.dataset.theme = mode;
-          setThemeMode(mode);
-          applySeedTheme(value.settings.seedColor as number | string | undefined, mode);
+          setThemePreference(value.settings.theme);
           setInitialSettings(value.settings);
           setAgeConfirmed(value.settings.ageConfirmed === true);
         }
@@ -191,8 +198,7 @@ function SessionGate() {
       </AppLockGate>
     );
   }
-  if (session?.authenticated && ageConfirmed === true && initialSettings &&
-      initialSettings.onboardingCompleted !== true && initialSettings.onboarded !== true) {
+  if (session?.authenticated && ageConfirmed && initialSettings && onboarding) {
     return (
       <WebOnboarding
         initial={initialSettings}
@@ -201,7 +207,7 @@ function SessionGate() {
       />
     );
   }
-  if (session?.authenticated && ageConfirmed === true) {
+  if (showApp) {
     return (
       <PreferencesProvider key={session.sessionId}>
         <AppLockGate initialLocked={session.locked === true}>
@@ -420,7 +426,7 @@ function WebOnboarding({ initial, session, onComplete }: { initial: Record<strin
                         );
                       }}
                     >
-                      {checked && <span aria-hidden="true">✓ </span>}{t(categoryLabels[category] ?? category)}
+                      {t(categoryLabels[category] ?? category)}
                     </button>
                   );
                 })}
@@ -525,8 +531,6 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
   const [location, setLocation] = useState(currentRoute());
   const shared = useSharedState();
   const theme = useThemeMode();
-  const themePreference = useRef<unknown>(preferences.settings.theme);
-  themePreference.current = preferences.settings.theme;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [readingCollapsed, setReadingCollapsed] = useState(true);
   const [navigationCollapsed, setNavigationCollapsed] = useState(() => {
@@ -539,13 +543,12 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
   });
 
   const setTheme = (next: 'light' | 'dark') => {
-    const previous = theme;
-    setThemeMode(next);
+    const previous = setThemePreference(next);
     void api
       .updateSettings({ theme: next })
-      .then((result) => setThemeMode(resolveThemePreference(result.settings.theme)))
+      .then((result) => setThemePreference(result.settings.theme))
       .catch((error) => {
-        setThemeMode(previous);
+        setThemePreference(previous);
         window.dispatchEvent(new CustomEvent('hp:sync-error', { detail: errorMessage(error) }));
       });
   };
@@ -609,6 +612,22 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
     : currentPath === '/sites' ? 'domain' : /^\/(domain|source|work|post)\//.exec(currentPath)?.[1];
   const isConsuming = /^\/(?:read|watch|offline)\//.test(currentPath);
   const sidebarCollapsed = isConsuming ? readingCollapsed : navigationCollapsed;
+  const sidebarDomains = useMemo(() => {
+    const settings = preferences.settings;
+    const grouping = settings.homeSourceDomains as Record<string, string> | undefined;
+    const available = new Set((sourceNameState.data ?? [])
+      .filter(item => item.installed !== false && item.enabled && !item.manifest?.metadataOnly &&
+        !item.manifest?.reverseSearchOnly && !item.manifest?.rankingOnly)
+      .map(item => homeDomain(item, grouping)));
+    const params = new URLSearchParams(browsePage === 'home' || browsePage === 'domain' ? window.location.search : '');
+    const { orderedDomains, dimension, media } = discoveryScope(settings, params);
+    const query = new URLSearchParams();
+    if (dimension !== 'all') query.set('dimension', dimension);
+    if (media !== 'all') query.set('media', media);
+    return orderedDomains.filter(id => available.has(id)).map(id => ({
+      id, href: domainHref(id) + (query.size ? '?' + query : ''),
+    }));
+  }, [preferences.settings, sourceNameState.data, browsePage, location]);
   const isKeepAliveRoot =
     currentPath === '/' ||
     currentPath === '/discover' ||
@@ -688,7 +707,7 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
         if (settings) {
           void setLanguage(String(settings.settings.language ?? '')).catch((error) => setSyncError(errorMessage(error)));
           configureCoverCache(Number(settings.settings.cacheLimitMb ?? 1024));
-          setThemeMode(resolveThemePreference(settings.settings.theme));
+          setThemePreference(settings.settings.theme);
         }
         if (downloads || settings) {
           sharedStateStore.setState({
@@ -717,13 +736,6 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
         if (pending.size && live && !timer) void refresh([]);
       }
     };
-
-    const colorScheme = matchMedia('(prefers-color-scheme: dark)');
-    const themeChanged = () => {
-      if (themePreference.current === 'system') setThemeMode(resolveThemePreference('system'));
-    };
-    colorScheme.addEventListener('change', themeChanged);
-    window.addEventListener('languagechange', themeChanged);
 
     const changedTypes = new Set<string>();
     const seenCollections = new Set<string>();
@@ -801,8 +813,6 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
 
     return () => {
       live = false;
-      colorScheme.removeEventListener('change', themeChanged);
-      window.removeEventListener('languagechange', themeChanged);
       window.removeEventListener('hp:invalidate', invalidateBrowse);
       if (timer) clearTimeout(timer);
       stop();
@@ -871,23 +881,28 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
       return;
     }
     if (search) to = '/search';
-    if (!window.dispatchEvent(new CustomEvent('hp:before-navigate', { cancelable: true }))) return;
-    if (consumeBackDismissForNavigation(replace)) {
-      // 弹层已经占了一次历史记录。进入目标后，后退应直接抵达打开弹层的页面。
-      window.history.replaceState({ hpFrom: currentRoute() }, '', to);
-    } else if (replace) {
-      const previous = window.history.state?.hpFrom;
-      const path = to.split(/[?#]/, 1)[0]!;
-      const samePath = path === window.location.pathname;
-      const sameSeries = path.startsWith('/watch/') && path.slice(0, path.lastIndexOf('/')) ===
-        window.location.pathname.slice(0, window.location.pathname.lastIndexOf('/'));
-      window.history.replaceState((samePath || sameSeries) && previous ? { hpFrom: previous } : {}, '', to);
-    } else {
-      recordInternalPush();
-      window.history.pushState({ hpFrom: currentRoute() }, '', to);
-    }
-    setLocation(internal);
-    setMobileOpen(false);
+    requestTavernLeave(() => {
+      if (!window.dispatchEvent(new CustomEvent('hp:before-navigate', { cancelable: true }))) return;
+      const list = window.history.state?.playbackList;
+      const keepList = list && (to.startsWith('/watch/') || (replace && to.startsWith('/source/')));
+      if (consumeBackDismissForNavigation(replace)) {
+        // 弹层已经占了一次历史记录。进入目标后，后退应直接抵达打开弹层的页面。
+        window.history.replaceState({ hpFrom: currentRoute() }, '', to);
+      } else if (replace) {
+        const previous = window.history.state?.hpFrom;
+        const path = to.split(/[?#]/, 1)[0]!;
+        const samePath = path === window.location.pathname;
+        const sameSeries = path.startsWith('/watch/') && (keepList || path.slice(0, path.lastIndexOf('/')) ===
+          window.location.pathname.slice(0, window.location.pathname.lastIndexOf('/')));
+        window.history.replaceState((samePath || sameSeries) && previous ? { hpFrom: previous } : {}, '', to);
+      } else {
+        recordInternalPush();
+        window.history.pushState({ hpFrom: currentRoute() }, '', to);
+      }
+      if (keepList) window.history.replaceState({...window.history.state, playbackList: list}, '');
+      setLocation(internal);
+      setMobileOpen(false);
+    });
   }, [privateSearch]);
 
   useEffect(() => {
@@ -924,7 +939,9 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
   const active = window.location.pathname.startsWith('/offline/')
     ? '/downloads'
     : window.location.pathname.startsWith('/search')
-      ? '/search'
+      ? new URLSearchParams(window.location.search).get('mode') === 'reverse'
+        ? '/reverse-search'
+        : '/search'
       : routes.find((route) => window.location.pathname.startsWith(route.path))?.path ?? '/discover';
 
   const rootNavigation =
@@ -980,43 +997,32 @@ function App({ mode: _mode }: { mode: Session['mode'] }) {
                 </a>
                 <nav>
                   {[
-                    { label: '主导航', paths: ['/discover', '/library', '/downloads', '/settings'] },
-                    { label: '更多', paths: ['/search', '/tavern', '/sites', '/history', '/subscriptions', '/sources'] },
+                    { label: '浏览', paths: ['/discover', '/search', '/sites', '/rankings'] },
+                    { label: '书库', paths: ['/library', '/history', '/downloads', '/subscriptions'] },
+                    { label: '工具', paths: ['/reverse-search', '/tavern'] },
+                    { label: '管理', paths: ['/sources', '/settings'], manage: true },
                   ].map((group) => (
-                    <section className="navigation-group" key={group.label}>
+                    <section className={'navigation-group' + (group.manage ? ' navigation-group-manage' : '')} key={group.label}>
                       <span className="nav-heading">{t(group.label)}</span>
                       {group.paths.map((path) => {
                         const route = routes.find((item) => item.path === path)!;
-                        return <NavLink key={path} route={route} active={active === path} navigate={navigate} />;
+                        return <NavLink key={path} route={route} active={active === path && (!currentPath.startsWith('/domain/') || sidebarCollapsed)} navigate={navigate} />;
                       })}
+                      {group.label === '浏览' && sidebarDomains.length > 0 && (
+                        <details className="navigation-domains" open={currentPath.startsWith('/domain/')}>
+                          <summary><NavigationIcon name="grid" />{t('内容分类')}</summary>
+                          {sidebarDomains.map(({ id, href }) => (
+                            <a key={id} className="nav-link" href={href}
+                              aria-current={currentPath === domainHref(id) ? 'page' : undefined}
+                              onClick={event => navigateClick(event, navigate, href)}>
+                              {t(categoryLabels[id] ?? id)}
+                            </a>
+                          ))}
+                        </details>
+                      )}
                     </section>
                   ))}
                 </nav>
-                <div className="sidebar-footer desktop-preferences">
-                  <div className="desktop-theme-options" role="group" aria-label={t('主题')}>
-                    {(['light', 'dark'] as const).map((optionTheme) => (
-                      <button
-                        key={optionTheme}
-                        type="button"
-                        aria-pressed={theme === optionTheme}
-                        onClick={() => setTheme(optionTheme)}
-                      >
-                        {t(optionTheme === 'light' ? '浅色' : '深色')}
-                      </button>
-                    ))}
-                  </div>
-                  <a
-                    className="desktop-language"
-                    title={t('界面语言')}
-                    href="/settings?section=appearance"
-                    onClick={(event) => navigateClick(event, navigate, '/settings?section=appearance')}
-                  >
-                    {languageNames[language]}
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-                      <path d="m9 5 7 7-7 7" />
-                    </svg>
-                  </a>
-                </div>
               </aside>
 
               <div className="main-column">
@@ -1444,7 +1450,7 @@ function RouterSwitch({
             />
           ) : path.startsWith('/read/') || path.startsWith('/watch/') ? (
             <ReaderPage
-              key={JSON.stringify([path.startsWith('/watch/') ? path.slice(0, path.lastIndexOf('/')) : path, params.get('page')])}
+              key={JSON.stringify([path.startsWith('/watch/') ? history.state?.playbackList ?? path.slice(0, path.lastIndexOf('/')) : path, params.get('page')])}
               requestedPage={Number(params.get('page'))}
               mode={path.startsWith('/watch/') ? 'watch' : 'read'}
               parts={path.split('/').slice(2)}

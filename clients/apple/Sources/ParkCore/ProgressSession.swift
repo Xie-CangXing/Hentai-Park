@@ -97,6 +97,10 @@ public enum DataSavingMode: String, Sendable {
     public var searchOnlySources: Bool { self == .searchOnly }
 }
 
+public enum WindowCloseAction: String, CaseIterable, Sendable {
+    case ask, tray, exit
+}
+
 public struct LibraryPrivacy: Decodable, Sendable {
     public let adultConfirmed: Bool?
     public let onboarded: Bool?
@@ -123,6 +127,13 @@ public struct LibraryPrivacy: Decodable, Sendable {
     public var savingMode: DataSavingMode { DataSavingMode(rawValue: dataSavingMode ?? "") ?? .off }
     public let domainOrder: [String]?
     public let autoSourceUpdates: Bool?
+    public let closeAction: String?
+    public let closeToTray: Bool?
+
+    public var resolvedCloseAction: WindowCloseAction {
+        if let closeAction, let resolved = WindowCloseAction(rawValue: closeAction) { return resolved }
+        return closeToTray == true ? .tray : .ask
+    }
 
     public var subscriptionHours: Int {
         adultConfirmed == true ? max(0, subscriptionUpdateHours ?? 6) : 0
@@ -474,6 +485,20 @@ public actor ProgressSession {
         try await preferences(LibraryPrivacy.self)
     }
 
+    public func verticalPlaybackMode() async throws -> String {
+        struct Mode: Decodable, Sendable { let verticalPlaybackMode: String? }
+        let value = try await preferences(Mode.self)
+        guard let mode = value.verticalPlaybackMode, ["standard", "immersive"].contains(mode) else { return "ask" }
+        return mode
+    }
+
+    public func setVerticalPlaybackMode(_ mode: String) async throws {
+        guard ["standard", "immersive", "ask"].contains(mode) else { throw CocoaError(.coderInvalidValue) }
+        try await run { store, _ in
+            try store.savePreference(name: "verticalPlaybackMode", json: "\"\(mode)\"")
+        }
+    }
+
     public func shortVideoLimits() async throws -> (preload: Int, retained: Int) {
         struct Limits: Decodable, Sendable { let shortVideoPreloadCount, shortVideoRetainedCount: Int? }
         let value = try await preferences(Limits.self)
@@ -588,7 +613,7 @@ public actor ProgressSession {
     }
 
     public func setPreference(_ name: String, json: String) async throws {
-        guard ["language", "themeMode", "seedColor", "autoTranslateSearch", "autoTranslateContent", "homeCategories", "homePreferLatest", "domainOrder", "appLockAfter", "subscriptionUpdateHours", "onboarded", "dataSavingMode", "onlineSearchSuggestions"].contains(name) else {
+        guard ["language", "themeMode", "seedColor", "autoTranslateSearch", "autoTranslateContent", "homeCategories", "homePreferLatest", "domainOrder", "appLockAfter", "subscriptionUpdateHours", "onboarded", "dataSavingMode", "onlineSearchSuggestions", "closeAction"].contains(name) else {
             throw CocoaError(.coderInvalidValue)
         }
         try await run { store, _ in try store.savePreference(name: name, json: json) }

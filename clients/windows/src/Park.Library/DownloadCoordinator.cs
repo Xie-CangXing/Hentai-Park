@@ -61,7 +61,9 @@ public sealed partial class DownloadCoordinator
     private readonly Dictionary<string, int> _activeTasksPerSite = new(StringComparer.Ordinal);
     private bool _suspended;
     private readonly HashSet<string> _interrupted = new(StringComparer.Ordinal);
+    private long _version;
 
+    public long Version => Volatile.Read(ref _version);
     public event Action? TasksChanged;
     public event Action<string>? ProgressChanged;
 
@@ -70,6 +72,7 @@ public sealed partial class DownloadCoordinator
     public DownloadCoordinator(ParkDatabase db)
     {
         _db = db;
+        TasksChanged += () => Interlocked.Increment(ref _version);
     }
 
     public IReadOnlyList<DownloadTaskItem> Snapshot()

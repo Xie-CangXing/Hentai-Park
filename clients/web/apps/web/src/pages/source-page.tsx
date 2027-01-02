@@ -24,6 +24,7 @@ import {
   // 判断是否允许自动请求含有输入词的动态筛选与联想。
   useSearchInputPrivacy,
 } from '../search-tools.js';
+import {playbackList} from '../playback-list.js';
 import ShortVideoPage from '../short-video.js';
 import {
   // 在支持作者目录的站点显示分栏和原站入口。
@@ -1052,8 +1053,10 @@ export function SourcePage({
   }, [source]);
   const browseParams = new URLSearchParams(window.location.search);
   const browseLink = browseParams.get('link') ?? undefined;
-  const browseCursor = browseParams.get('cursor') ?? undefined;
-  const browseFeed = browseParams.get('feed') ?? undefined;
+  const queue = browseParams.get('view') === 'list' ? undefined : playbackList(source, browseParams.get('work') ?? undefined, 'shortvideo');
+  const searchOrigin = queue?.origin?.search;
+  const browseCursor = queue?.origin?.cursor ?? browseParams.get('cursor') ?? undefined;
+  const browseFeed = queue?.origin?.feed ?? browseParams.get('feed') ?? undefined;
   const state = useAsync(() => api.source(source), [source], undefined, { cacheKey: 'source:' + source, refreshKey: version });
   const presets = (prefs.settings.rememberedFilters ?? {}) as Record<string,string>;
   const { current: savedView, change: changeView } = useBrowseView();
@@ -1061,11 +1064,20 @@ export function SourcePage({
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
   const [searchOpened, setSearchOpened] = useState(false);
   const [authorMode, setAuthorMode] = useState(false);
+  const [desktopPanels, setDesktopPanels] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : false,
+  );
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const update = () => setDesktopPanels(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   useEffect(() => { if (!searchOpened) setAuthorMode(false); }, [searchOpened]);
   useBackDismissable(searchOpened, () => setSearchOpened(false));
   useBackDismissable(filterDrawerOpen, () => setFilterDrawerOpen(false));
 
-  const isShortVideoList = state.data?.manifest?.category === 'shortvideo' && layoutOverride === 'list';
+  const isShortVideoList = state.data?.manifest?.category === 'shortvideo' && !queue && layoutOverride === 'list';
   const sourceInfo = state.data;
   const feedManifest = sourceInfo?.manifest ?? {};
   const feeds: DirectoryFeed[] = Array.isArray(feedManifest.feeds) ? feedManifest.feeds : [];
@@ -1078,17 +1090,18 @@ export function SourcePage({
   const declarations = selectedFeed?.options ?? [];
   const applied = browseLink || ['filters', 'from', 'to'].some(key => browseParams.has(key))
     ? browseParams : filterPreset(new URLSearchParams(presets[scope]), declarations, directory?.keys);
-  const browseFilters = applied.get('filters') ?? undefined;
+  const browseFilters = queue?.origin?.filters ?? applied.get('filters') ?? undefined;
   const activeValues = parseFilters(browseFilters);
   const directoryOpen = Boolean(directory && (browseParams.get('directory') === '1'
     || (selectedFeed?.directory?.mode === 'page' && !Object.hasOwn(parseFilters(browseParams.get('filters') ?? ''), directory.item.key))));
-  const canLoadFeed = !directoryOpen && !suppressFeed && sourceInfo?.enabled === true && sourceInfo.installed !== false &&
-    feedCapabilities?.feed === true;
+  const continueFeed = !queue || queue.siteList || queue.origin?.preview || !!queue.origin?.cursor;
+  const canLoadFeed = continueFeed && !suppressFeed && sourceInfo?.enabled === true && sourceInfo.installed !== false &&
+    (!!searchOrigin || (!directoryOpen && feedCapabilities?.feed === true));
 
-  const from = applied.get('from') ?? '';
-  const to = applied.get('to') ?? '';
+  const from = queue?.origin?.from ?? applied.get('from') ?? '';
+  const to = queue?.origin?.to ?? applied.get('to') ?? '';
   const check = useVerifiedFilters({
-    enabled: canLoadFeed && !browseLink, source, feed: activeFeed, version: [version, feedManifest.version],
+    enabled: canLoadFeed && !searchOrigin && !browseLink, source, feed: activeFeed, version: [version, feedManifest.version],
     values: activeValues, options: declarations,
   });
   // 作者首页由插件按实际投稿选栏。读取成功后再加载作品，防止先请求推荐列表。
@@ -1097,14 +1110,17 @@ export function SourcePage({
     [source, authorLink, version]);
   // Switching to the player keeps all previously fetched pages. The URL still identifies
   // the current page so opening the clip in a new tab can start at its own cursor.
-  const clipScope = JSON.stringify([source, browseLink, browseFeed, browseFilters, from, to]);
+  const clipScope = JSON.stringify([source, browseLink, browseFeed, browseFilters, from, to, queue && history.state?.playbackList]);
   const start = useRef({scope: clipScope, cursor: browseCursor});
   const playingClips = feedManifest.category === 'shortvideo' && !isShortVideoList;
   if (!playingClips || start.current.scope !== clipScope) start.current = {scope: clipScope, cursor: browseCursor};
   const feed = useSourceFeed(
-    { source, link: authorView ? profile.data?.selected : browseLink, feed: browseFeed, filters: browseFilters, cursor: start.current.cursor, limit: 24 },
-    canLoadFeed && check.ready && (!authorView || Boolean(profile.data?.selected)), prefs.settings.dataSavingMode !== 'super', prefs.settings.incognito === true, version,
-    JSON.stringify([from, to]), work => withinWorkDates(work, from, to),
+    { source, link: authorView ? profile.data?.selected : browseLink, feed: browseFeed, filters: browseFilters, cursor: start.current.cursor, limit: queue?.origin ? 20 : 24 },
+    canLoadFeed && (!!searchOrigin || (check.ready && (!authorView || Boolean(profile.data?.selected)))),
+    prefs.settings.dataSavingMode !== 'super', prefs.settings.incognito === true, version,
+    JSON.stringify([from, to, queue?.origin?.hidePreviews]), work => withinWorkDates(work, from, to) &&
+      (!searchOrigin || (work.source === source && work.category === 'shortvideo' && work.presentation !== 'post' &&
+        !(queue?.origin?.hidePreviews && work.previewOnly))), searchOrigin,
   );
   const { cursor, sentinelRef, moreError, loadingMore, loadMore } = feed;
 
@@ -1240,7 +1256,7 @@ export function SourcePage({
     return '/source/' + encodeURIComponent(source) + '?' + query;
   } : undefined;
 
-  if (!suppressFeed && details?.enabled && manifest.category === 'shortvideo' && !isShortVideoList) {
+  if ((!suppressFeed || queue) && details?.enabled && manifest.category === 'shortvideo' && !isShortVideoList) {
     return (
       <ShortVideoPage
         key={clipScope}
@@ -1372,7 +1388,32 @@ export function SourcePage({
               })}
             </nav>
           ) : null}
-          {searchOpened && (
+          {searchOpened && (desktopPanels ? (
+            <section
+              className="source-desktop-panel"
+              aria-label={t('站内搜索与筛选')}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  setSearchOpened(false);
+                }
+              }}
+            >
+              <div className="source-desktop-panel-header">
+                <h2>{t('站内搜索与筛选')}</h2>
+                <button type="button" className="chip" onClick={() => setSearchOpened(false)}>{t('关闭')}</button>
+              </div>
+              {capabilities.searchAuthors === true && <div className="action-row" role="group" aria-label={t('站内搜索')}>
+                <button type="button" className="chip" aria-pressed={!authorMode} onClick={() => setAuthorMode(false)}>{t('作品')}</button>
+                <button type="button" className="chip" aria-pressed={authorMode} onClick={() => setAuthorMode(true)}>{t('作者')}</button>
+              </div>}
+              {authorMode && capabilities.searchAuthors === true
+                ? <AuthorSearch source={source} navigate={to => {setSearchOpened(false); navigate(to);}}
+                    login={() => {setSearchOpened(false); openAccount();}} />
+                : <SourceSearchForm key={source} source={source} manifest={manifest}
+                    navigate={to => {setSearchOpened(false); navigate(to);}} view={layoutOverride} />}
+            </section>
+          ) : (
             <AdaptiveSheet open side="right" title={t('站内搜索与筛选')} closeLabel={t('关闭')} onClose={() => setSearchOpened(false)}>
               {capabilities.searchAuthors === true && <div className="action-row" role="group" aria-label={t('站内搜索')}>
                 <button type="button" className="chip" aria-pressed={!authorMode} onClick={() => setAuthorMode(false)}>{t('作品')}</button>
@@ -1384,11 +1425,40 @@ export function SourcePage({
                 : <SourceSearchForm key={source} source={source} manifest={manifest}
                     navigate={to => {setSearchOpened(false); navigate(to);}} view={layoutOverride} />}
             </AdaptiveSheet>
-          )}
+          ))}
         </>
       ) : null}
 
-      {filterDrawerOpen ? (
+      {filterDrawerOpen ? (desktopPanels ? (
+        <section
+          className="source-desktop-panel"
+          aria-label={t('目录筛选与排序')}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              setFilterDrawerOpen(false);
+            }
+          }}
+        >
+          <div className="source-desktop-panel-header">
+            <h2>{t('目录筛选与排序')}</h2>
+            <button type="button" className="chip" onClick={() => setFilterDrawerOpen(false)}>{t('关闭')}</button>
+          </div>
+          {resultFilter.controls}
+          <h3>{t('站点条件')}</h3>
+          <SourceSearchForm
+            view={layoutOverride}
+            key={'browse:' + source + (browseFeed ?? '') + (browseFilters ?? '')}
+            source={source}
+            manifest={manifest}
+            navigate={navigate}
+            browse
+            onApplied={() => setFilterDrawerOpen(false)}
+            onReapply={check.issue && check.retry}
+          />
+          {filterCount > 0 && <button type="button" className="chip" onClick={clearFilters}>{t('清除全部筛选')}</button>}
+        </section>
+      ) : (
         <AdaptiveSheet
           open={filterDrawerOpen}
           side="right"
@@ -1410,7 +1480,7 @@ export function SourcePage({
           />
           {filterCount > 0 && <button type="button" className="chip" onClick={clearFilters}>{t('清除全部筛选')}</button>}
         </AdaptiveSheet>
-      ) : null}
+      )) : null}
 
       {message ? <p role="status">{message}</p> : null}
 

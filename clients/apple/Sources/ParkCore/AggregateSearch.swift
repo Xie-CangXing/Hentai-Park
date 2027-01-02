@@ -183,6 +183,22 @@ public actor AggregateSearch {
     schedule()
   }
 
+  /// Reuse the search's keyword lanes, including any page already queued by the result list.
+  public func playbackPage(site: String, page: Int) async throws -> SiteSearchSection {
+    try Task.checkCancellation()
+    guard !closed, let current = rows[site] else { throw CancellationError() }
+    if current.page < page { more(site: site) }
+    while !closed, rows[site]?.busy == true {
+      try Task.checkCancellation()
+      guard let task = running[site] ?? running.values.first else { throw SiteReadError.malformed }
+      await task.value
+    }
+    try Task.checkCancellation()
+    guard !closed, let result = rows[site] else { throw CancellationError() }
+    if let error = result.error, result.page < page { throw error }
+    return result
+  }
+
   public func close() {
     guard !closed else { return }
     closed = true

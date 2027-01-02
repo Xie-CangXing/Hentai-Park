@@ -2,11 +2,14 @@ use super::*;
 use park_net::ReadScope;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use tokio::sync::Semaphore;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Outcome {
     Available,
     Attention,
+    Verification,
+    TimedOut,
     Unsupported,
     Failed,
     Transient,
@@ -18,8 +21,12 @@ fn feed_error(error: &Value) -> Outcome {
     let code = error["code"].as_str().unwrap_or_default();
     match code {
         "UNSUPPORTED" | "INCOMPATIBLE" => return Outcome::Unsupported,
-        "HTTP" | "NETWORK" | "TIMEOUT" | "PARSE" | "NOT_FOUND" => {}
-        // 登录、验证、限流、本地存储和未知插件错误都需要用户处理。
+        "CONFIRM_REQUIRED" | "VERIFICATION_REQUIRED" | "CLOUDFLARE" => {
+            return Outcome::Verification
+        }
+        "TIMEOUT" => return Outcome::TimedOut,
+        "HTTP" | "NETWORK" | "PARSE" | "NOT_FOUND" => {}
+        // 登录、限流、本地存储和未知插件错误都需要用户处理。
         _ => return Outcome::Attention,
     }
     if matches!(
@@ -34,12 +41,21 @@ fn feed_error(error: &Value) -> Outcome {
         .find_map(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()));
     match status {
         Some(401 | 402 | 403 | 407 | 423 | 429 | 451 | 511) => Outcome::Attention,
-        Some(408 | 500 | 502 | 503 | 504) => Outcome::Transient,
+        Some(408 | 504) => Outcome::TimedOut,
+        Some(500 | 502 | 503) => Outcome::Transient,
         Some(425 | 500..=599) => Outcome::Uncertain,
         Some(404 | 410) => Outcome::Failed,
         Some(_) => Outcome::Attention,
         None => match code {
-            "NETWORK" | "TIMEOUT" => Outcome::Transient,
+            "NETWORK"
+                if matches!(
+                    error["diagnostics"]["reason"].as_str(),
+                    Some("CONNECT_TIMEOUT" | "RECEIVE_TIMEOUT" | "SEND_TIMEOUT")
+                ) =>
+            {
+                Outcome::TimedOut
+            }
+            "NETWORK" => Outcome::Transient,
             "PARSE" | "NOT_FOUND" => Outcome::Failed,
             _ => Outcome::Attention,
         },
@@ -47,10 +63,11 @@ fn feed_error(error: &Value) -> Outcome {
 }
 
 impl SourceService {
-    fn probe_feed(&self, row: &Value, request: &Request) -> Result<Outcome> {
+    fn probe_feed(&self, row: &Value, request: &Request, browsers: &Semaphore) -> Result<Outcome> {
         let key = row["key"].as_str().ok_or(SourceFailure::Storage)?;
-        let call = request.invocation(10);
-        let (manifest, digest) = self.catalog.manifest_with_digest(key, call.clone())?;
+        let (manifest, digest) = self
+            .catalog
+            .manifest_with_digest(key, request.invocation(10))?;
         if row["sha256"]
             .as_str()
             .is_some_and(|sha| !sha.is_empty() && !sha.eq_ignore_ascii_case(&digest))
@@ -86,7 +103,24 @@ impl SourceService {
             feed["key"].clone(),
             json!({"page":1,"offset":0,"options":options,"common":{}}),
         ];
-        let attempt = |scope: Arc<ReadScope>, budget: Invocation| -> Result<Outcome> {
+        // 给前台浏览留出 WebView。等待名额不消耗站点的请求和验证时间。
+        let browser = manifest["network"]["mode"] == "browser";
+        let _permit = if browser {
+            Some(self.routes.runtime.block_on(async {
+                tokio::select! {
+                    _ = request.cancelled.cancelled() => Err(SourceFailure::Cancelled),
+                    permit = browsers.acquire() => permit.map_err(|_| SourceFailure::Cancelled),
+                }
+            })?)
+        } else {
+            None
+        };
+        let attempt = |scope: Arc<ReadScope>| -> Result<Outcome> {
+            let budget = if browser {
+                plugins::browse_budget("feed", request)
+            } else {
+                request.invocation(10)
+            };
             let response = self.catalog.invoke_installed(
                 key,
                 "feed",
@@ -110,10 +144,13 @@ impl SourceService {
         };
         // 同首页读取一样，只有首次调用的实际只读请求可以授权一次同源、同会话重试。
         let trace = Arc::new(ReadScope::observe_home_feed());
-        let first = attempt(trace.clone(), call)?;
-        if first == Outcome::Transient && !request.cancelled.is_cancelled() {
+        let first = attempt(trace.clone())?;
+        // 浏览器验证超时后重放不能再导航验证页，避免再等一个完整周期。
+        if (first == Outcome::Transient || (!browser && first == Outcome::TimedOut))
+            && !request.cancelled.is_cancelled()
+        {
             if let Some(retry) = trace.feed_retry() {
-                return attempt(Arc::new(retry), request.invocation(10));
+                return attempt(Arc::new(retry));
             }
         }
         Ok(first)
@@ -127,7 +164,9 @@ fn classify_failure(error: SourceFailure, request: &Request) -> Result<Outcome> 
     }
     Ok(match error {
         Unsupported => Outcome::Unsupported,
-        Network | Connection | Dns | Timeout | ReceiveTimeout => Outcome::Transient,
+        ConfirmationRequired => Outcome::Verification,
+        Timeout | ReceiveTimeout => Outcome::TimedOut,
+        Network | Connection | Dns => Outcome::Transient,
         Parse | NotFound => Outcome::Failed,
         _ => Outcome::Attention,
     })
@@ -154,10 +193,11 @@ impl SourceService {
                     && row["enabled"] != false
             })
             .collect();
+        let browsers = Semaphore::new(2);
         let results = site_batch::run(&request, rows.len(), 4, |index| {
             let row = rows[index];
             let outcome = self
-                .probe_feed(row, &request)
+                .probe_feed(row, &request, &browsers)
                 .or_else(|error| classify_failure(error, &request))?;
             Ok((row, outcome))
         })?;
@@ -166,6 +206,8 @@ impl SourceService {
             let status = match result {
                 Outcome::Available => "available",
                 Outcome::Attention => "attention",
+                Outcome::Verification => "verification",
+                Outcome::TimedOut => "timeout",
                 Outcome::Unsupported => "unsupported",
                 Outcome::Uncertain | Outcome::Transient => "uncertain",
                 Outcome::Failed => "unavailable",

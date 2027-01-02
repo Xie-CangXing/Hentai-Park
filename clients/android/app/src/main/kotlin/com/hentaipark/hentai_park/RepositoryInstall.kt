@@ -75,6 +75,7 @@ internal class RepositoryBatch : AutoCloseable {
 
 internal val availabilityLabels = linkedMapOf(
     "" to "全部状态", "available" to "可用", "unavailable" to "不可用", "attention" to "需处理",
+    "verification" to "需要确认访问", "timeout" to "探测超时",
     "uncertain" to "网络异常", "unsupported" to "不支持检测", "unchecked" to "未检测",
     "disabled" to "已停用", "enabled" to "已启用",
 )

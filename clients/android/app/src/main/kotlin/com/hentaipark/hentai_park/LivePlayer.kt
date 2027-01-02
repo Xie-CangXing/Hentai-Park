@@ -52,6 +52,7 @@ internal fun CaptureButton(
     title: String,
     prefs: ReaderPreferences,
     tint: Color? = null,
+    filled: Boolean = false,
 ) {
     val context = LocalContext.current
     val running by LiveCaptureService.busy.collectAsState()
@@ -64,23 +65,34 @@ internal fun CaptureButton(
             showParkToast(context, prefs.tr("录制失败，已保存已有内容"))
         }
     }
-    IconButton(
-        enabled = !stopping,
-        onClick = {
-            if (active) {
-                stopping = true
-                LiveCaptureService.stop(context, source, work)
-            } else {
-                LiveCaptureService.start(context, source, work, title, prefs.tr("正在录制"))
-                showParkToast(context, prefs.tr("已开始录制，可在下载页管理"))
-            }
-        },
-    ) {
-        Icon(
-            painterResource(if (active) R.drawable.stop_circle else R.drawable.record_action),
-            contentDescription = prefs.tr(if (active) "停止录制" else "开始录制"),
-            tint = if (active) MaterialTheme.colorScheme.error else tint ?: LocalContentColor.current,
-        )
+    val onClick = {
+        if (active) {
+            stopping = true
+            LiveCaptureService.stop(context, source, work)
+        } else {
+            LiveCaptureService.start(context, source, work, title, prefs.tr("正在录制"))
+            showParkToast(context, prefs.tr("已开始录制，可在下载页管理"))
+        }
+    }
+    val iconRes = if (active) R.drawable.stop_circle else R.drawable.record_action
+    val label = prefs.tr(if (active) "停止录制" else "开始录制")
+    if (filled) {
+        DetailIconButton(
+            enabled = !stopping,
+            active = active,
+            destructive = active,
+            onClick = onClick,
+        ) {
+            Icon(painterResource(iconRes), contentDescription = label)
+        }
+    } else {
+        IconButton(enabled = !stopping, onClick = onClick) {
+            Icon(
+                painterResource(iconRes),
+                contentDescription = label,
+                tint = if (active) MaterialTheme.colorScheme.error else tint ?: LocalContentColor.current,
+            )
+        }
     }
 }
 

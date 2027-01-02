@@ -125,19 +125,17 @@ export function WorkEditions({work,source,navigate}: WorkDetailsProps) {
 export function WorkDetails({work,source,workId,navigate,readHref}:WorkDetailsProps){const caps=(work.capabilities??{}) as Record<string,boolean>,base='/api/v1/works/'+[source,workId].map(enc).join('/'),images=useContent<{images:Array<{mediaAuthorization:MediaTokenRequest;thumbnailAuthorization:MediaTokenRequest}>;thumbnails?:import("./thumbnail-panel.js").Thumbnail[]}>(base+'/content');const [image,setImage]=useState<number>();useEffect(()=>{setImage(undefined);},[base]);const magnets=useContent<Page>(caps.metadataMagnets?base+'/magnets':undefined);
  const manifest=useContext(SourceCatalog).data?.find(record=>record.source===source)?.manifest;
  const remoteRelated=!!caps.related && work.relatedAvailable!==false;
- const commentContext=typeof work.sourceUrl==='string' && /^https?:\/\//.test(work.sourceUrl) ? {url:work.sourceUrl} : {};
  return <section className="section-block" aria-label={t("完整作品资料")}>
- {images.data?<ThumbnailPanel initialItems={images.data.thumbnails??[]} readHref={readHref} navigate={navigate} source={source} workId={workId} available={caps.thumbnails===true} total={typeof work.thumbnailsTotal==='number'?work.thumbnailsTotal:undefined}/>:null}
+ {images.data?<ThumbnailPanel initialItems={images.data.thumbnails} readHref={readHref} navigate={navigate} source={source} workId={workId} available={caps.thumbnails===true} total={typeof work.thumbnailsTotal==='number'?work.thumbnailsTotal:undefined}/>:null}
  {images.loading&&caps.thumbnails?<section className="work-thumbnail-section work-thumbnail-loading" aria-busy="true"><PreviewGrid loading title={t("页面预览")} className="work-thumbnail-grid">{Array.from({length:6},(_,index)=><div className="work-thumbnail-link work-preview-skeleton" key={index} aria-hidden="true"/>)}</PreviewGrid></section>:null}
  {images.loading?<section className="work-preview-section work-preview-loading" aria-busy="true"><PreviewGrid loading title={t("预览图")} className="work-preview-grid">{Array.from({length:6},(_,index)=><div className="work-preview-button work-preview-skeleton" key={index} aria-hidden="true"/>)}</PreviewGrid><p role="status">{t("正在读取预览图")}</p></section>:images.error?<p role="status">{images.error}<button className="chip" onClick={images.retry}>{t("重试预览图")}</button></p>:images.data?.images.length?<section className="work-preview-section"><PreviewGrid title={t("预览图")} className="work-preview-grid">{images.data.images.map((entry,index)=><figure key={index} className="preview-target"><ContentImage authorization={entry.thumbnailAuthorization} alt=""/><button type="button" className="work-preview-button" aria-label={t("查看第")+(index+1)+t("张大图")} aria-haspopup="dialog" onClick={()=>setImage(index)}/></figure>)}</PreviewGrid><MediaLightboxModal open={image!==undefined} title={String(work.title??t("预览图"))} items={images.data.images.map((entry,idx)=>({id:String(idx),type:'image' as const,authorization:entry.mediaAuthorization}))} index={image??0} onIndexChange={setImage} onClose={()=>setImage(undefined)}/></section>:null}
  {caps.metadataMagnets?<section><h2>{t("磁链")}</h2>{magnets.loading?<p role="status">{t("正在读取磁链")}</p>:magnets.error?<p role="status">{magnets.error}<button className="chip" onClick={magnets.retry}>{t("重试磁链")}</button></p>:magnets.data?.items.length?<ul>{magnets.data.items.map((item,index)=><li key={index}><a href={String(item.url)} rel="noreferrer">{String(item.name||t("磁链 ")+(index+1))}</a>{item.size?' · '+String(item.size):''} <button className="chip" disabled={!navigator.clipboard} onClick={()=>void navigator.clipboard.writeText(String(item.url)).catch(()=>undefined)}>{t("复制磁链")}</button></li>)}</ul>:<p>{t("暂无磁链。")}</p>}</section>:null}
- {caps.comments&&work.commentsAvailable!==false?<CommentsPanel key={base} source={source} workId={workId} context={commentContext}/>:null}
  {typeof work.series === 'string' && work.series.trim()
    ? <details><summary>{t("系列")}</summary><PublicFacts value={work.series}/></details>
-   : <RelatedShelf key={base+'/series'} title={t("系列")} source={source} items={work.series} navigate={navigate}/>}
+   : <RelatedShelf category={String(work.category ?? "")} key={base+'/series'} title={t("系列")} source={source} items={work.series} navigate={navigate}/>}
  {Array.isArray(work.relatedSections) && work.relatedSections.map((section,index) =>
-   <RelatedShelf key={base+"/section/"+index} title={typeof section?.title === "string" && section.title.trim() ? pluginText(manifest ?? {}, section.title) : t("相关作品")} source={source} items={section?.items} navigate={navigate}/>)}
- <RelatedPanel key={base+"/related/"+remoteRelated} source={source} workId={workId} initial={work.related} remote={remoteRelated} navigate={navigate}/>
+   <RelatedShelf category={String(work.category ?? "")} key={base+"/section/"+index} title={typeof section?.title === "string" && section.title.trim() ? pluginText(manifest ?? {}, section.title) : t("相关作品")} source={source} items={section?.items} navigate={navigate}/>)}
+ <RelatedPanel category={String(work.category ?? "")} key={base+"/related/"+remoteRelated} source={source} workId={workId} initial={work.related} remote={remoteRelated} navigate={navigate}/>
  </section>;
 }
 function PublicFacts({value}:{value:unknown}):ReactNode {if(value===null||value===undefined)return null;if(typeof value==='string')return /^https:\/\//.test(value)?<a href={value} target="_blank" rel="noreferrer">{value}</a>:<span>{value}</span>;if(typeof value!=='object')return <span>{String(value)}</span>;if(Array.isArray(value))return <ul>{value.map((v,i)=><li key={i}><PublicFacts value={v}/></li>)}</ul>;return <dl>{Object.entries(value).map(([key,v])=><div key={key}><dt>{key}</dt><dd><PublicFacts value={v}/></dd></div>)}</dl>;}
@@ -266,7 +264,7 @@ export function CommentsPanel({source,workId,context={}}:{source:string;workId:s
    next.current={page:1};received.current.clear();setItems([]);setHasNext(false);setSorts([]);
    void load();return()=>control.current?.abort();
  },[load,started]);
- return <section className="detail-secondary" aria-label={t("作品评论")}>
+ return <section className="work-comments" aria-label={t("作品评论")}>
    <div className="comment-tools">
      <button className="comment-toggle" type="button" aria-expanded={open} aria-controls={bodyId}
        onClick={()=>{setStarted(true);setOpen(value=>!value);}}>
@@ -276,7 +274,7 @@ export function CommentsPanel({source,workId,context={}}:{source:string;workId:s
      </button>
      {open && <button className="chip" disabled={loading} onClick={()=>void load(true)}>{t("刷新")}</button>}
    </div>
-   <div id={bodyId} hidden={!open}>
+   <div id={bodyId} className="comment-content" hidden={!open}>
    {sorts?.length?<label>{t("评论排序 ")}<select value={sort} onChange={e=>setSort(e.target.value)}>{sorts.map(s=><option key={s.value} value={s.value}>{s.label}</option>)}</select></label>:null}
    <ul className="comment-list">{items.map(item=><CommentItem key={revision+':'+String(item.id)} item={item} source={source} workId={workId} context={context}/>)}</ul>
    {loading?<p role="status">{t("正在读取评论")}</p>:null}

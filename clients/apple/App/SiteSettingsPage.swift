@@ -38,19 +38,16 @@ import SwiftUI
   @State private var savingSwitch = false
 
   var body: some View {
-    VStack(alignment: .leading) {
-      HStack {
-        Button(tr("返回")) {
-          guard operation == nil else { return }
-          if signingIn { signingIn = false; values = [:] }
-          else if editing != nil { editing = nil; draft = "" }
-          else { dismiss() }
-        }
-        Text(settings?.name ?? site.name ?? site.key).font(.headline)
-      }.padding(.horizontal)
+    VStack(alignment: .leading, spacing: 0) {
+      ParkSubpageHeader(title: settings?.name ?? site.name ?? site.key, backLabel: tr("返回"), back: {
+        guard operation == nil else { return }
+        if signingIn { signingIn = false; values = [:] }
+        else if editing != nil { editing = nil; draft = "" }
+        else { dismiss() }
+      })
       if let error {
         Text(tr(error)).padding(.horizontal)
-        if settings == nil { Button(tr("重试")) { attempt += 1 }.padding(.horizontal) }
+        if settings == nil { Button(tr("重试")) { attempt += 1 }.buttonStyle(ParkGlassPillButtonStyle()).padding(.horizontal) }
       }
       if let settings {
         if signingIn, let form = settings.login { login(form, settings) }
@@ -58,10 +55,12 @@ import SwiftUI
         else { overview(settings) }
       } else if error == nil { ParkPageLoading() }
       if operation != nil && !savingSwitch { ProgressView().padding() }
-    }.padding(.vertical).disabled(operation != nil && !savingSwitch)
+    }
+    .parkPageSurface()
+    .disabled(operation != nil && !savingSwitch)
       .allowsHitTesting(!savingSwitch).interactiveDismissDisabled(operation != nil)
     #if os(macOS)
-    .frame(minWidth: 420, idealWidth: 520, minHeight: 320, idealHeight: 420)
+    .frame(minWidth: 520, idealWidth: 620, minHeight: 380, idealHeight: 500)
     #endif
     .opacity(obscured ? 0 : 1).accessibilityHidden(obscured)
     .task(id: attempt) {

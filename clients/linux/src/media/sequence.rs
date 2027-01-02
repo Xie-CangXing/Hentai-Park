@@ -21,7 +21,11 @@ pub(super) struct Frame {
     pub image: bool,
 }
 
+pub(crate) type VerticalActions = Rc<dyn Fn(&gtk::Box, &gtk::Box, &ChapterKey, &Value)>;
+
 pub(crate) struct Sequence {
+    pub(super) actions: Option<VerticalActions>,
+    pub works: Rc<Vec<Value>>,
     pub app: Rc<App>,
     pub(super) frames: RefCell<Vec<Frame>>,
     pub next: RefCell<Option<Value>>,
@@ -37,7 +41,18 @@ pub fn paged_short_videos(
     items: Rc<Vec<Value>>,
     next: Option<Value>,
     start: Option<&str>,
+    actions: VerticalActions,
 ) {
+    let mut ids = HashSet::new();
+    let items = Rc::new(
+        items
+            .iter()
+            .filter(|item| {
+                !super::is_blocked(&app, &source, item) && ids.insert(item["id"].clone())
+            })
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
     let frames = clips(&app, &source, &items);
     if frames.is_empty() && next.is_none() {
         notice(parent, &app, "暂时没有更多短视频");
@@ -51,6 +66,8 @@ pub fn paged_short_videos(
         None => 0,
     };
     Rc::new(Sequence {
+        actions: Some(actions),
+        works: items,
         changed: None,
         app,
         frames: RefCell::new(frames),
@@ -125,7 +142,8 @@ impl Sequence {
             Some(f) => f.key.source.clone(),
             None => return,
         };
-        self.start(parent, index, source, false);
+        let standalone = self.vertical && self.actions.is_none() && self.changed.is_none() && self.frames.borrow().len() == 1;
+        self.start(parent, index, source, standalone);
     }
 
     fn start(
@@ -148,6 +166,68 @@ impl Sequence {
             if self.vertical { 480 } else { 860 },
             if self.vertical { 720 } else { 540 },
         );
+        if self.vertical && self.changed.is_none()
+            && !matches!(self.app.pref_str("verticalPlaybackMode").as_str(), "standard" | "immersive")
+        {
+            self.choose_mode(&window, index, source, clips);
+            window.present();
+            return;
+        }
+        self.mount(
+            &window,
+            index,
+            source,
+            clips,
+            Rc::new(player::SequenceState::default()),
+        );
+        window.present();
+    }
+
+    fn choose_mode(self: &Rc<Self>, window: &gtk::ApplicationWindow, index: usize, source: String, clips: bool) {
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        panel.set_valign(gtk::Align::Center);
+        panel.set_halign(gtk::Align::Center);
+        let title = gtk::Label::new(Some(&self.app.tr("竖屏播放模式")));
+        title.add_css_class("title-2");
+        panel.append(&title);
+        let message = gtk::Label::new(Some(&self.app.tr("标准模式保留原有布局，沉浸模式以画面为主，操作靠右。稍后可在设置中更改。")));
+        message.set_wrap(true);
+        message.set_max_width_chars(38);
+        panel.append(&message);
+        for (label, mode) in [("标准模式", "standard"), ("沉浸模式", "immersive")] {
+            let button = gtk::Button::with_label(&self.app.tr(label));
+            let (seq, target, source, controls) = (self.clone(), window.downgrade(), source.clone(), panel.downgrade());
+            button.connect_clicked(move |_| {
+                let (Some(w), Some(box_)) = (target.upgrade(), controls.upgrade()) else { return };
+                box_.set_sensitive(false);
+                let (seq, source) = (seq.clone(), source.clone());
+                let store = seq.app.store.clone();
+                glib::spawn_future_local(async move {
+                    let result = gio::spawn_blocking(move || store.save_preference("verticalPlaybackMode".into(), serde_json::json!(mode).to_string())).await;
+                    if matches!(result, Ok(Ok(_))) {
+                        seq.app.set_pref_in_memory("verticalPlaybackMode", mode.into());
+                        if w.is_visible() {
+                            seq.mount(&w, index, source, clips, Rc::new(player::SequenceState::default()));
+                        }
+                    } else {
+                        box_.set_sensitive(true);
+                        notice(&w, &seq.app, "保存失败，请重试");
+                    }
+                });
+            });
+            panel.append(&button);
+        }
+        window.set_child(Some(&panel));
+    }
+
+    fn mount(
+        self: &Rc<Self>,
+        window: &gtk::ApplicationWindow,
+        index: usize,
+        source: String,
+        clips: bool,
+        playback: Rc<player::SequenceState>,
+    ) {
         let cursor = Rc::new(Cursor {
             sequence: self.clone(),
             source,
@@ -156,13 +236,21 @@ impl Sequence {
             index: Cell::new(index),
             clean: Cell::new(false),
             clips,
-            playback: Rc::new(player::SequenceState::default()),
+            playback,
+            switching: Cell::new(false),
+            summaries: RefCell::new(if clips {
+                self.works
+                    .iter()
+                    .filter_map(|row| Some((row["id"].as_str()?.to_owned(), row.clone())))
+                    .collect()
+            } else {
+                Default::default()
+            }),
             autoplay: self.automatic.then(|| Cell::new(!clips)),
             last_wheel: Cell::new(None),
             prepared: RefCell::default(),
         });
         cursor.display(index);
-        window.present();
     }
 }
 
@@ -174,6 +262,8 @@ struct Cursor {
     index: Cell<usize>,
     clean: Cell<bool>,
     clips: bool,
+    switching: Cell<bool>,
+    summaries: RefCell<std::collections::HashMap<String, Value>>,
     playback: Rc<player::SequenceState>,
     autoplay: Option<Cell<bool>>,
     last_wheel: Cell<Option<Instant>>,
@@ -220,9 +310,117 @@ impl Cursor {
     }
 
     fn step(self: &Rc<Self>, delta: isize) {
-        if let Some(next) = self.index.get().checked_add_signed(delta) {
-            self.display(next);
+        let mut at = self.index.get();
+        while let Some(next) = at.checked_add_signed(delta) {
+            let blocked = self.clips
+                && self
+                    .sequence
+                    .frames
+                    .borrow()
+                    .get(next)
+                    .is_some_and(|frame| {
+                        self.summaries
+                            .borrow()
+                            .get(&frame.key.work_id)
+                            .is_some_and(|row| {
+                                super::is_blocked(&self.sequence.app, &self.source, row)
+                            })
+                    });
+            if !blocked {
+                self.display(next);
+                break;
+            }
+            at = next;
         }
+    }
+
+    // Manual vertical navigation follows the originating shelf. Episode controls
+    // and natural completion continue to use the current work's directory.
+    fn manual(self: &Rc<Self>, delta: isize) {
+        let seq = &self.sequence;
+        if self.clips || seq.works.len() < 2 {
+            return self.step(delta);
+        }
+        let frames = seq.frames.borrow();
+        let Some(frame) = frames.get(self.index.get()) else {
+            return;
+        };
+        let Some(mut at) = seq.works.iter().position(|v| v["id"] == frame.key.work_id) else {
+            return;
+        };
+        let row = loop {
+            let Some(next) = at.checked_add_signed(delta) else {
+                return;
+            };
+            let Some(row) = seq.works.get(next) else {
+                return;
+            };
+            at = next;
+            if !super::is_blocked(&seq.app, &self.source, row) {
+                break row.clone();
+            }
+        };
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some(host) = window.child() else { return };
+        if self.switching.replace(true) {
+            return;
+        }
+        let cancel = Request::new();
+        let request = cancel.clone();
+        host.connect_unrealize(move |_| cancel.cancel());
+        let host = host.downgrade();
+        let service = seq.app.service.clone();
+        let source = self.source.clone();
+        let cursor = self.clone();
+        let id = row["id"].as_str().unwrap_or_default().to_owned();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || {
+                let args = serde_json::json!([row["id"], row]);
+                let result = service
+                    .browse(source, BrowseMethod::Detail, args.to_string(), request)
+                    .ok()?;
+                serde_json::from_str::<Value>(&result.content?).ok()
+            })
+            .await;
+            cursor.switching.set(false);
+            if !host.upgrade().is_some_and(|h| h.is_realized()) {
+                return;
+            }
+            let Some(window) = cursor.window.upgrade() else {
+                return;
+            };
+            let seq = &cursor.sequence;
+            let Ok(Some(item)) = result else {
+                return notice(&window, &seq.app, "加载失败");
+            };
+            if item["id"].as_str().is_some_and(|actual| actual != id)
+                || super::is_blocked(&seq.app, &cursor.source, &item)
+            {
+                return;
+            }
+            let mut chapters = item["chapters"].as_array().cloned().unwrap_or_default();
+            if chapters.is_empty() {
+                chapters.push(serde_json::json!({"id":item["singleChapterId"].as_str().unwrap_or("_"),"title":item["title"]}));
+            }
+            let next = episodes(
+                &cursor.source,
+                &id,
+                &chapters,
+                true,
+                seq.app.clone(),
+                seq.works.clone(),
+                seq.actions.clone(),
+            );
+            next.mount(
+                &window,
+                0,
+                cursor.source.clone(),
+                false,
+                cursor.playback.clone(),
+            );
+        });
     }
     fn display(self: &Rc<Self>, index: usize) {
         let seq = &self.sequence;
@@ -378,6 +576,9 @@ impl Cursor {
                 entries.len()
             ))));
             nav.append(&next);
+            let immersive = seq.vertical && seq.changed.is_none() && seq.app.pref_str("verticalPlaybackMode") == "immersive";
+            let menu = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            let mut overlays = Vec::<gtk::Widget>::new();
             if let Some(value) = &self.autoplay {
                 let toggle = gtk::CheckButton::with_label(&seq.app.tr("自动连播"));
                 toggle.set_active(value.get());
@@ -388,7 +589,85 @@ impl Cursor {
                     }
                 });
                 toggle.set_halign(gtk::Align::Center);
-                root.append(&toggle);
+                if immersive { menu.append(&toggle); } else { root.append(&toggle); }
+            }
+            if immersive {
+                let rail = gtk::Box::new(gtk::Orientation::Vertical, 10);
+                rail.set_halign(gtk::Align::End);
+                rail.set_valign(gtk::Align::Center);
+                rail.set_margin_end(12);
+                let summary = self.summaries.borrow().get(&frame.key.work_id).cloned()
+                    .or_else(|| seq.works.iter().find(|w| w["id"] == frame.key.work_id).cloned()).unwrap_or_default();
+                if let Some(actions) = &seq.actions {
+                    actions(&rail, &menu, &frame.key, &summary);
+                } else if matches!(frame.origin, Origin::Offline) {
+                    let favorite = gtk::Button::with_label(&seq.app.tr("收藏"));
+                    let (app, target, key) = (seq.app.clone(), self.window.clone(), frame.key.clone());
+                    let update = move |button: &gtk::Button, change: bool| {
+                        button.set_sensitive(false);
+                        let (app, target, key, button) = (app.clone(), target.clone(), key.clone(), button.clone());
+                        let store = app.store.clone();
+                        glib::spawn_future_local(async move {
+                            let result = gio::spawn_blocking(move || {
+                                let current = store.is_favorite(key.source.clone(), key.work_id.clone())?;
+                                if change { store.set_stored_favorite(key.source, key.work_id, !current)?; }
+                                Ok::<_, park_ffi::StorageError>(current != change)
+                            }).await;
+                            button.set_sensitive(true);
+                            if let Ok(Ok(saved)) = result {
+                                button.set_label(&app.tr(if saved { "已收藏" } else { "收藏" }));
+                            } else if let Some(w) = target.upgrade() {
+                                notice(&w, &app, "保存失败，请重试");
+                            }
+                        });
+                    };
+                    update(&favorite, false);
+                    favorite.connect_clicked(move |b| update(b, true));
+                    rail.append(&favorite);
+                }
+                let popover = gtk::Popover::new();
+                popover.set_child(Some(&menu));
+                let more = gtk::MenuButton::builder().icon_name("view-more-symbolic")
+                    .tooltip_text(seq.app.tr("更多")).popover(&popover).build();
+                more.set_halign(gtk::Align::End);
+                more.set_valign(gtk::Align::Start);
+                more.set_margin_top(12);
+                more.set_margin_end(12);
+                let caption = gtk::Box::new(gtk::Orientation::Vertical, 6);
+                caption.set_valign(gtk::Align::End);
+                caption.set_halign(gtk::Align::Start);
+                caption.set_margin_start(12);
+                caption.set_margin_end(100);
+                caption.set_margin_bottom(124);
+                caption.add_css_class("osd");
+                let name = summary["title"].as_str().unwrap_or(&frame.title);
+                let description = summary["description"].as_str().or_else(|| summary["subtitle"].as_str()).unwrap_or("");
+                let label = gtk::Label::new(Some(&format!("{name}\n{description}").trim_end()));
+                label.set_wrap(true);
+                label.set_max_width_chars(42);
+                label.set_xalign(0.);
+                let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never)
+                    .propagate_natural_height(true).max_content_height(100).propagate_natural_width(true).child(&label).build();
+                caption.append(&scroll);
+                if !self.clips && entries.len() > 1 {
+                    let choices = gtk::DropDown::from_strings(&entries.iter().map(|f| f.title.as_str()).collect::<Vec<_>>());
+                    choices.set_selected(index as u32);
+                    choices.set_tooltip_text(Some(&seq.app.tr("选集")));
+                    let cursor = self.clone();
+                    choices.connect_selected_notify(move |list| {
+                        let to = list.selected() as usize;
+                        if to != cursor.index.get() { cursor.display(to); }
+                    });
+                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                    row.append(&gtk::Label::new(Some(&seq.app.tr("选集"))));
+                    row.append(&choices);
+                    caption.append(&row);
+                }
+                overlays.extend([rail.upcast::<gtk::Widget>(), more.upcast(), caption.upcast()]);
+                for widget in &overlays {
+                    widget.set_visible(!self.clean.get());
+                    stage.add_overlay(widget);
+                }
             }
             if seq.vertical {
                 let clean = gtk::ToggleButton::with_label(&seq.app.tr(if self.clean.get() {
@@ -406,6 +685,7 @@ impl Cursor {
                 clean.connect_toggled(move |button| {
                     let hidden = button.is_active();
                     cursor.clean.set(hidden);
+                    for widget in &overlays { widget.set_visible(!hidden); }
                     let app = &cursor.sequence.app;
                     button.set_label(&app.tr(if hidden { "带信息" } else { "仅视频" }));
                     for button in &controls {
@@ -493,7 +773,7 @@ impl Cursor {
                         && dy.abs() > dx.abs() * 1.5
                         && cursor.index.get() == index
                     {
-                        cursor.step(if dy < 0. { 1 } else { -1 });
+                        cursor.manual(if dy < 0. { 1 } else { -1 });
                     }
                 });
                 body.add_controller(drag);
@@ -503,6 +783,9 @@ impl Cursor {
                 gtk::EventControllerScrollFlags::BOTH_AXES
                     | gtk::EventControllerScrollFlags::DISCRETE,
             );
+            if self.sequence.vertical {
+                wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+            }
             wheel.connect_scroll(move |_, dx, dy| {
                 if cursor.sequence.automatic && dx.abs() >= dy.abs() {
                     return glib::Propagation::Proceed;
@@ -519,7 +802,7 @@ impl Cursor {
                 {
                     return glib::Propagation::Stop;
                 }
-                cursor.step(if delta > 0. { 1 } else { -1 });
+                cursor.manual(if delta > 0. { 1 } else { -1 });
                 glib::Propagation::Stop
             });
             root.add_controller(wheel);
@@ -544,10 +827,10 @@ impl Cursor {
                 return glib::Propagation::Proceed;
             }
             match key {
-                gdk::Key::Page_Up | gdk::Key::Up => cursor.step(-1),
-                gdk::Key::Page_Down | gdk::Key::Down => cursor.step(1),
-                gdk::Key::Left if image => cursor.step(-1),
-                gdk::Key::Right if image => cursor.step(1),
+                gdk::Key::Page_Up | gdk::Key::Up => cursor.manual(-1),
+                gdk::Key::Page_Down | gdk::Key::Down => cursor.manual(1),
+                gdk::Key::Left if image => cursor.manual(-1),
+                gdk::Key::Right if image => cursor.manual(1),
                 gdk::Key::Escape => {
                     if let Some(w) = cursor.window.upgrade() {
                         if w.is_fullscreen() {
@@ -605,6 +888,8 @@ impl Cursor {
                 let method = match page["method"].as_str() {
                     Some("feed") => BrowseMethod::Feed,
                     Some("search") => BrowseMethod::Search,
+                    Some("favorites") => BrowseMethod::Favorites,
+                    Some("related") => BrowseMethod::Related,
                     Some("album") => BrowseMethod::SubscriptionMedia,
                     Some("posts") => BrowseMethod::SubscriptionPosts,
                     _ => return Err(SourceFailure::Unsupported),
@@ -652,17 +937,12 @@ impl Cursor {
                 && (next.is_null() || !cursor.visited.borrow().contains(&next.to_string()));
             page["cursor"] = next.clone();
             seq.next.replace(more.then_some(page));
-            let items: Vec<_> = data["items"]
+            let items: Vec<_> = data["sections"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .chain(
-                    data["sections"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .flat_map(|v| v["items"].as_array().into_iter().flatten()),
-                )
+                .flat_map(|v| v["items"].as_array().into_iter().flatten())
+                .chain(data["items"].as_array().into_iter().flatten())
                 .filter(|v| !super::is_blocked(&seq.app, &cursor.source, v))
                 .cloned()
                 .collect();
@@ -676,6 +956,13 @@ impl Cursor {
                     entries.push(frame);
                 }
             }
+            cursor
+                .summaries
+                .borrow_mut()
+                .extend(items.into_iter().filter_map(|row| {
+                    let id = row["id"].as_str()?.to_owned();
+                    Some((id, row))
+                }));
             let loaded = entries.len() > index;
             drop(entries);
             if loaded {
@@ -712,6 +999,8 @@ pub(super) fn offline_drama(
         })
         .collect();
     Rc::new(Sequence {
+        actions: None,
+        works: Default::default(),
         app,
         frames: RefCell::new(frames),
         next: RefCell::new(None),
@@ -727,6 +1016,8 @@ pub fn episodes(
     chapters: &[Value],
     vertical: bool,
     app: Rc<App>,
+    works: Rc<Vec<Value>>,
+    actions: Option<VerticalActions>,
 ) -> Rc<Sequence> {
     let frames = chapters
         .iter()
@@ -745,6 +1036,8 @@ pub fn episodes(
         })
         .collect();
     Rc::new(Sequence {
+        actions,
+        works,
         app,
         frames: RefCell::new(frames),
         next: RefCell::new(None),
@@ -772,6 +1065,8 @@ pub fn author_list(
         return;
     }
     Rc::new(Sequence {
+        actions: None,
+        works: Default::default(),
         app,
         frames: RefCell::new(frames),
         next: RefCell::new(None),

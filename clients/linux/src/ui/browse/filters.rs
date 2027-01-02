@@ -302,8 +302,8 @@ pub(super) fn open(c: Rc<Catalog>) {
         .destroy_with_parent(true)
         .modal(true)
         .title(c.shell.tr("筛选"))
-        .default_width(460)
-        .default_height(540)
+        .default_width((c.shell.window.width() * 2 / 3).clamp(420, 820))
+        .default_height((c.shell.window.height() - 96).clamp(360, 720))
         .build();
     dialog.set_titlebar(Some(&gtk::HeaderBar::new()));
     let panel = column(8);

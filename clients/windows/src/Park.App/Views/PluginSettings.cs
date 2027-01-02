@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Park.App.Services;
+using Park.App.Theme;
 using Park.Core.Localization;
 using Park.Core.Models;
 using Park.Engine.Sources;
@@ -23,16 +24,18 @@ internal static class PluginSettings
         if (anchor.XamlRoot is not { } root) return;
         var manager = AppHost.Instance.Sources;
         var fingerprint = source.ScriptSha256;
-        var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var fields = new StackPanel { Spacing = 12 };
-        var dialog = new ContentDialog { XamlRoot = root, Title = source.Manifest.Name + " · " + L.Tr("站点设置"),
-            Content = new ScrollViewer { Content = fields }, CloseButtonText = L.Tr("取消") };
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = ParkTheme.Current.Error, Visibility = Visibility.Collapsed };
+        error.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
+            error.Visibility = string.IsNullOrEmpty(error.Text) ? Visibility.Collapsed : Visibility.Visible);
+        var fields = ParkKit.Form(root);
+        var dialog = ParkKit.CreateDialog(root, source.Manifest.Name + " · " + L.Tr("站点设置"),
+            new ScrollViewer { MaxHeight = 460, Content = fields }, close: L.Tr("取消"));
         var changes = new JsonObject();
         using var canceled = new CancellationTokenSource();
         dialog.Closed += (_, _) => canceled.Cancel();
         dialog.Opened += async (_, _) =>
         {
-            var loading = new ProgressRing { IsActive = true, Width = 24, Height = 24 };
+            var loading = new ProgressRing { IsActive = true, Width = 28, Height = 28, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 12) };
             fields.Children.Add(loading);
             try
             {
@@ -42,7 +45,11 @@ internal static class PluginSettings
                 foreach (var option in manifest.Settings.Where(o => o.Key.Length > 0 && !o.Key.StartsWith("__", StringComparison.Ordinal)))
                     AddField(fields, manifest, option, current[option.Key], changes);
                 if (fields.Children.Count == 1) fields.Children.Add(new TextBlock { Text = L.Tr("没有结果") });
-                else dialog.PrimaryButtonText = L.Tr("保存");
+                else
+                {
+                    dialog.PrimaryButtonText = L.Tr("保存");
+                    dialog.DefaultButton = ContentDialogButton.Primary;
+                }
             }
             catch (OperationCanceledException) when (canceled.IsCancellationRequested) { }
             catch { error.Text = L.Tr("操作失败，请重试"); }
@@ -80,7 +87,7 @@ internal static class PluginSettings
         switch (option.Type == "text" && definition?["secret"]?.GetValue<bool>() == true ? "password" : option.Type)
         {
             case "switch":
-                var toggle = new ToggleSwitch { Header = label, IsOn = bool.TryParse(value, out var enabled) && enabled };
+                var toggle = new ToggleSwitch { Header = label, IsOn = bool.TryParse(value, out var enabled) && enabled, OnContent = string.Empty, OffContent = string.Empty, MinWidth = 0 };
                 if (key == "managedAccount" && manifest.RawManifest["account"]?["managedAccount"]?.GetValue<bool>() == true)
                     toggle.IsEnabled = false;
                 toggle.Toggled += (_, _) => changes[key] = toggle.IsOn;
@@ -100,7 +107,7 @@ internal static class PluginSettings
                 foreach (var choice in choices)
                 {
                     var item = choice["value"]!;
-                    var check = new CheckBox { Content = Translate(choice["label"]?.ToString() ?? ""), IsChecked = selected.Any(v => JsonNode.DeepEquals(v, item)) };
+                    var check = new CheckBox { Content = Translate(choice["label"]?.ToString() ?? ""), IsChecked = selected.Any(v => JsonNode.DeepEquals(v, item)), MinWidth = 0 };
                     check.Click += (_, _) =>
                     {
                         var existing = selected.FirstOrDefault(v => JsonNode.DeepEquals(v, item));
@@ -114,6 +121,7 @@ internal static class PluginSettings
             case "number":
                 var number = new NumberBox { Header = label, SmallChange = option.Step > 0 ? option.Step : 1,
                     Minimum = option.Minimum ?? double.MinValue, Maximum = option.Maximum ?? double.MaxValue,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
                     SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
                 if (double.TryParse(value, CultureInfo.InvariantCulture, out var n)) number.Value = n;
                 number.ValueChanged += (_, args) => { if (double.IsFinite(args.NewValue)) changes[key] = args.NewValue; };

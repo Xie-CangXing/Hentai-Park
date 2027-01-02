@@ -680,12 +680,6 @@ private fun NovelChapter(
             onBack = ::leave,
             actions = {
                 IconButton(
-                    onClick = { contents = true },
-                    enabled = controls && work.chapters.isNotEmpty(),
-                ) {
-                    Icon(painterResource(R.drawable.list_action), prefs.tr("目录"), tint = fgColor)
-                }
-                IconButton(
                     onClick = {
                         newNote(requestedCursor, shown.safeOffset(minOf(shown.length, requestedCursor + 100)))
                             ?.let { writeNote(it, null, false) }
@@ -698,80 +692,72 @@ private fun NovelChapter(
                     IconButton(onClick = { options = true }, enabled = controls) {
                         Icon(painterResource(R.drawable.more_action), prefs.tr("更多"), tint = fgColor)
                     }
-                    DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                    ParkDropdownMenu(expanded = options, onDismissRequest = { options = false }) {
                         if (body != null) {
+                            ParkMenuSection(prefs.tr("翻译"))
                             if (translationMode == null && passages.isEmpty()) {
-                                DropdownMenuItem(
-                                    text = { Text(prefs.tr("显示译文")) },
-                                    onClick = {
-                                        speech?.cancel()
-                                        options = false
-                                        mode = NovelTextMode.TRANSLATED
-                                        setTranslationMode(ChapterTranslationMode.FULL)
-                                    },
-                                )
+                                ParkMenuItem(prefs.tr("显示译文"), R.drawable.translate_action) {
+                                    speech?.cancel()
+                                    options = false
+                                    mode = NovelTextMode.TRANSLATED
+                                    setTranslationMode(ChapterTranslationMode.FULL)
+                                }
                             } else if (translationMode != null || passages.isNotEmpty()) {
                                 for (choice in NovelTextMode.entries) {
                                     if (choice != presentationMode) {
-                                        DropdownMenuItem(
-                                            text = { Text(prefs.tr(choice.label)) },
-                                            onClick = {
-                                                speech?.cancel()
-                                                mode = choice
-                                                options = false
-                                                if (choice == NovelTextMode.ORIGINAL) {
-                                                    setTranslationMode(null)
-                                                } else if (translationMode == null && prefs.autoTranslate) {
-                                                    setTranslationMode(ChapterTranslationMode.NEAR_SAVED)
-                                                }
-                                            },
-                                        )
+                                        ParkMenuItem(prefs.tr(choice.label), R.drawable.translate_action) {
+                                            speech?.cancel()
+                                            mode = choice
+                                            options = false
+                                            if (choice == NovelTextMode.ORIGINAL) {
+                                                setTranslationMode(null)
+                                            } else if (translationMode == null && prefs.autoTranslate) {
+                                                setTranslationMode(ChapterTranslationMode.NEAR_SAVED)
+                                            }
+                                        }
                                     }
                                 }
                             }
                             for (choice in ChapterTranslationMode.entries) {
-                                DropdownMenuItem(
-                                    text = { Text(prefs.tr(choice.label)) },
-                                    onClick = {
-                                        speech?.cancel()
-                                        if (mode == NovelTextMode.ORIGINAL) mode = NovelTextMode.TRANSLATED
-                                        options = false
-                                        setTranslationMode(choice)
-                                    },
-                                )
+                                ParkChoiceMenuItem(
+                                    label = prefs.tr(choice.label),
+                                    selected = choice == translationMode,
+                                    icon = R.drawable.translate_action,
+                                ) {
+                                    speech?.cancel()
+                                    if (mode == NovelTextMode.ORIGINAL) mode = NovelTextMode.TRANSLATED
+                                    options = false
+                                    setTranslationMode(choice)
+                                }
                             }
                         }
-                        DropdownMenuItem(
-                            text = { Text(prefs.tr("书签与标注")) },
-                            enabled = body != null,
-                            onClick = { options = false; showNotes = true },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(prefs.tr("本章搜索")) },
-                            enabled = body != null,
-                            onClick = { options = false; searchChapter = true },
-                        )
+                        ParkMenuSection(prefs.tr("阅读辅助"), showDivider = body != null)
+                        ParkMenuItem(prefs.tr("书签与标注"), R.drawable.bookmark_outline, enabled = body != null) {
+                            options = false; showNotes = true
+                        }
+                        ParkMenuItem(prefs.tr("本章搜索"), R.drawable.search_action, enabled = body != null) {
+                            options = false; searchChapter = true
+                        }
                         if (!fromDownload && work.source != "local") {
-                            DropdownMenuItem(
-                                text = { Text(prefs.tr("下载本章")) },
-                                onClick = { options = false; downloadCurrentChapter() },
-                            )
+                            ParkMenuItem(prefs.tr("下载本章"), R.drawable.nav_downloads) {
+                                options = false; downloadCurrentChapter()
+                            }
                         }
                         if (scrolling && body != null) {
-                            DropdownMenuItem(
-                                text = { Text(prefs.tr(if (autoScroll) "停止自动滚动" else "自动滚动")) },
-                                onClick = { options = false; autoScroll = !autoScroll },
-                            )
+                            ParkMenuItem(
+                                prefs.tr(if (autoScroll) "停止自动滚动" else "自动滚动"),
+                                R.drawable.arrow_down,
+                            ) { options = false; autoScroll = !autoScroll }
                         }
-                        DropdownMenuItem(
-                            text = { Text(prefs.tr(if (speech == null) "朗读" else "停止朗读")) },
+                        ParkMenuItem(
+                            prefs.tr(if (speech == null) "朗读" else "停止朗读"),
+                            R.drawable.headphones_action,
                             enabled = body != null,
-                            onClick = {
-                                options = false
-                                val current = speech
-                                if (current == null) speak() else current.cancel()
-                            },
-                        )
+                        ) {
+                            options = false
+                            val current = speech
+                            if (current == null) speak() else current.cancel()
+                        }
                     }
                 }
             },

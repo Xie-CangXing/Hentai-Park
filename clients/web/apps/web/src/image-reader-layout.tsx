@@ -85,7 +85,7 @@ export function ImageReaderLayout({
 
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const tools = root.current?.querySelector('.reader-tools');
+    const tools = root.current?.querySelector('.comic-toolbar');
     if (!tools) return;
     const measure = () => root.current?.style.setProperty('--reader-toolbar-height', tools.getBoundingClientRect().height + 'px');
     const observer = new ResizeObserver(measure);
@@ -456,6 +456,90 @@ export function ImageReaderLayout({
     </div>
   );
 
+  const commonTools = (
+    <>
+      <label>
+        {t('阅读模式（仅本作）')}
+        <select
+          aria-label={t('阅读模式（仅本作）')}
+          value={layout === 'scroll' ? 'vertical' : rtl ? 'rightToLeft' : 'leftToRight'}
+          disabled={!selectedMode} aria-disabled={savingMode || !selectedMode}
+          onChange={e => void changeMode(e.target.value as ComicReaderMode)}
+        >
+          <option value="vertical">{t('上下滚动')}</option>
+          <option value="rightToLeft">{t('从右到左（日漫）')}</option>
+          <option value="leftToRight">{t('从左到右')}</option>
+        </select>
+      </label>
+
+      {selectedMode?.mode && <>
+        {selectedMode.mode !== p.readerMode && <button className="chip" disabled={!prefs.ready} aria-disabled={savingMode || !prefs.ready}
+          onClick={() => { if (!savingMode) void prefs.save({readerMode:selectedMode.mode}); }}>{t('设为默认')}</button>}
+        <button className="chip" aria-disabled={savingMode} onClick={() => void changeMode(null)}>{t('跟随默认')}</button>
+      </>}
+      {layout !== 'scroll' ? (
+        <label>
+          {t('阅读布局')}
+          <select
+            aria-label={t('阅读布局')}
+            value={layout}
+            onChange={e => void prefs.save({ readerDual: e.target.value === 'double' ? 'always' : 'off' })}
+          >
+            <option value="single">{t('单页')}</option>
+            <option value="double">{t('双页')}</option>
+          </select>
+        </label>
+      ) : (
+        <label>
+          {t('滚动样式')}
+          <select
+            aria-label={t('滚动样式')}
+            value={separated ? 'separated' : 'seamless'}
+            onChange={(event) => {
+              const next = event.target.value === 'separated';
+              setSeparated(next);
+              void prefs.save({ readerGap: next ? 16 : 0, ...(next ? { readerShowPageNumber: true } : {}) });
+            }}
+          >
+            <option value="seamless">{t('无缝连续')}</option>
+            <option value="separated">{t('留缝与页码')}</option>
+          </select>
+        </label>
+      )}
+
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <input
+          type="checkbox"
+          checked={cropMargins}
+          onChange={(e) => void prefs.save({ readerCrop: e.target.checked })}
+        />
+        {t('自动切白边')}
+      </label>
+
+      <span className="reader-control-group" role="group" aria-label={t('缩放比例')}>
+        <button
+          className="chip"
+          aria-label={t('缩小')}
+          disabled={zoom <= 0.5}
+          onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(1))))}
+        >
+          −
+        </button>
+        <button className="chip" title={t('重置')} onClick={() => setZoom(1)}>
+          {Math.round(zoom * 100)}%
+        </button>
+        <button
+          className="chip"
+          aria-label={t('放大')}
+          disabled={zoom >= 3}
+          onClick={() => setZoom((z) => Math.min(3, Number((z + 0.1).toFixed(1))))}
+        >
+          +
+        </button>
+      </span>
+    </>
+  );
+
   return (
     <div ref={root} className={'comic-reader' + (cropMargins ? ' reader-crop' : '')}>
       {title ? <h1 className={chrome.mobile ? 'sr-only' : 'reader-heading'}>{title}</h1> : null}
@@ -465,89 +549,15 @@ export function ImageReaderLayout({
         <button className="chip" onClick={() => { setModeError(''); retryMode(attempt => attempt + 1); }}>{t('重试')}</button>
       </p> : null}
 
-      <div className={chrome.mobile ? 'mobile-reading-panel' : ''} hidden={chrome.mobile && !chrome.open}>
+      <div className={chrome.mobile ? 'comic-toolbar mobile-reading-panel' : 'comic-toolbar'} hidden={chrome.mobile && !chrome.open}>
+        {!chrome.mobile && (
+          <div className="reader-controls comic-quick-controls" role="group" aria-label={t('阅读器控制')}>
+            {commonTools}
+          </div>
+        )}
         <ReaderTools title={t('阅读器控制')}>
           <div className="reader-controls" role="group" aria-label={t('阅读器控制')}>
-            <label>
-              {t('阅读模式（仅本作）')}
-              <select
-                aria-label={t('阅读模式（仅本作）')}
-                value={layout === 'scroll' ? 'vertical' : rtl ? 'rightToLeft' : 'leftToRight'}
-                disabled={!selectedMode} aria-disabled={savingMode || !selectedMode}
-                onChange={e => void changeMode(e.target.value as ComicReaderMode)}
-              >
-                <option value="vertical">{t('上下滚动')}</option>
-                <option value="rightToLeft">{t('从右到左（日漫）')}</option>
-                <option value="leftToRight">{t('从左到右')}</option>
-              </select>
-            </label>
-
-            {selectedMode?.mode && <>
-              {selectedMode.mode !== p.readerMode && <button className="chip" disabled={!prefs.ready} aria-disabled={savingMode || !prefs.ready}
-                onClick={() => { if (!savingMode) void prefs.save({readerMode:selectedMode.mode}); }}>{t('设为默认')}</button>}
-              <button className="chip" aria-disabled={savingMode} onClick={() => void changeMode(null)}>{t('跟随默认')}</button>
-            </>}
-            {layout !== 'scroll' ? (
-              <label>
-                {t('阅读布局')}
-                <select
-                  aria-label={t('阅读布局')}
-                  value={layout}
-                  onChange={e => void prefs.save({ readerDual: e.target.value === 'double' ? 'always' : 'off' })}
-                >
-                  <option value="single">{t('单页')}</option>
-                  <option value="double">{t('双页')}</option>
-                </select>
-              </label>
-            ) : (
-              <label>
-                {t('滚动样式')}
-                <select
-                  aria-label={t('滚动样式')}
-                  value={separated ? 'separated' : 'seamless'}
-                  onChange={(event) => {
-                    const next = event.target.value === 'separated';
-                    setSeparated(next);
-                    void prefs.save({ readerGap: next ? 16 : 0, ...(next ? { readerShowPageNumber: true } : {}) });
-                  }}
-                >
-                  <option value="seamless">{t('无缝连续')}</option>
-                  <option value="separated">{t('留缝与页码')}</option>
-                </select>
-              </label>
-            )}
-
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <input
-                type="checkbox"
-                checked={cropMargins}
-                onChange={(e) => void prefs.save({ readerCrop: e.target.checked })}
-              />
-              {t('自动切白边')}
-            </label>
-
-            <span className="reader-control-group" role="group" aria-label={t('缩放比例')}>
-              <button
-                className="chip"
-                aria-label={t('缩小')}
-                disabled={zoom <= 0.5}
-                onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(1))))}
-              >
-                −
-              </button>
-              <button className="chip" title={t('重置')} onClick={() => setZoom(1)}>
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                className="chip"
-                aria-label={t('放大')}
-                disabled={zoom >= 3}
-                onClick={() => setZoom((z) => Math.min(3, Number((z + 0.1).toFixed(1))))}
-              >
-                +
-              </button>
-            </span>
-
+            {chrome.mobile && commonTools}
             <details className="reader-advanced">
               <summary>{t('高级加载设置')}</summary>
               <label>

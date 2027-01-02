@@ -151,6 +151,7 @@ export type ApiWork = {
   authors?: Array<string | { name?: string; label?: string }>;
   authorSearch?: { keyword: string; filters?: WorkTag['filters'] } | { url: string } | null;
   capabilities: CapabilitySnapshot & CapabilitySet;
+  commentsAvailable?: boolean;
   voiceRoot?: { id: string; name: string; type: VoiceNodeType };
   voiceSubtitles?: Record<string, string[]>;
   requestId?: string;
@@ -271,6 +272,8 @@ export type ReaderPayload = ApiChapter & {
   offlineTaskId?: string;
   partialOfflineTaskId?: string;
   liveChatAvailable?: boolean;
+  commentsAvailable?: boolean;
+  workSummary?: string | null;
   danmakuAvailable?: boolean;
   webPlayer?: WebPlayer;
   blocks?: ArticleBlock[];

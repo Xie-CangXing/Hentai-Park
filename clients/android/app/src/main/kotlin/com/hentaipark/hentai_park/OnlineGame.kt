@@ -530,15 +530,13 @@ internal fun GameBrowser(
                 IconButton(enabled = ready && !busy, onClick = { menu = true }) {
                     Icon(painterResource(R.drawable.more_action), tr("游戏存档"), tint = iconTint)
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(tr("导出游戏存档（仅 localStorage）")) },
-                        onClick = { menu = false; startExport() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(tr("导入游戏存档（仅 localStorage）")) },
-                        onClick = { menu = false; importFile.launch(arrayOf("*/*")) },
-                    )
+                ParkDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    ParkMenuItem(tr("导出游戏存档（仅 localStorage）"), R.drawable.save_action) {
+                        menu = false; startExport()
+                    }
+                    ParkMenuItem(tr("导入游戏存档（仅 localStorage）"), R.drawable.folder_action) {
+                        menu = false; importFile.launch(arrayOf("*/*"))
+                    }
                 }
             }
             IconButton(onClick = {

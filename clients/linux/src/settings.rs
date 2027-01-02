@@ -71,6 +71,7 @@ fn stacked_row(container: &gtk::Box, name: &str, widget: &impl IsA<gtk::Widget>)
 async fn backup_password(parent: &gtk::Window, app: &App, restore: bool) -> Option<Option<String>> {
     let dialog = gtk::Window::builder().modal(true).transient_for(parent)
         .destroy_with_parent(true).title(app.tr("备份密码")).default_width(360).build();
+    dialog.set_titlebar(Some(&gtk::HeaderBar::new()));
     let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
     body.set_margin_start(16);
     body.set_margin_end(16);
@@ -553,6 +554,12 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
     appearance.append(&interests);
 
     let playback = group("播放设置");
+    let modes = ["ask", "standard", "immersive"];
+    let names = ["首次播放时询问", "标准模式", "沉浸模式"].map(|name| app.tr(name));
+    let vertical_mode = gtk::DropDown::from_strings(&names.each_ref().map(String::as_str));
+    let old_vertical = modes.iter().position(|&m| m == app.pref_str("verticalPlaybackMode")).unwrap_or(0);
+    vertical_mode.set_selected(old_vertical as u32);
+    field_row(&playback, &app.tr("竖屏播放模式"), &vertical_mode);
     let seek = gtk::DropDown::from_strings(&["5", "10", "15", "30"]);
     let seconds = [5_i64, 10, 15, 30];
     seek.set_selected(
@@ -572,7 +579,11 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
     field_row(&playback, &app.tr("长按倍速"), &hold);
 
     let reading = group("漫画");
-    let comic_awake = gtk::CheckButton::with_label(&app.tr("阅读时保持屏幕常亮"));
+    let comic_awake = gtk::CheckButton::with_label(&format!(
+        "{} · {}",
+        app.tr("漫画"),
+        app.tr("阅读时保持屏幕常亮")
+    ));
     comic_awake.set_active(app.pref_bool("keepScreenOn"));
     reading.append(&comic_awake);
 
@@ -650,7 +661,11 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
 
     let comic = reading;
     let reading = group("小说");
-    let novel_awake = gtk::CheckButton::with_label(&app.tr("阅读时保持屏幕常亮"));
+    let novel_awake = gtk::CheckButton::with_label(&format!(
+        "{} · {}",
+        app.tr("小说"),
+        app.tr("阅读时保持屏幕常亮")
+    ));
     novel_awake.set_active(app.pref_bool("novelKeepScreenOn"));
     reading.append(&novel_awake);
     let speed = gtk::SpinButton::with_range(0.4, 1.6, 0.1);
@@ -681,17 +696,12 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
     field_row(&reading, &app.tr("小说主题"), &novel_theme);
 
     let downloads = group("书架与下载");
-    let limits = gtk::Button::with_label(&app.tr("下载并发设置"));
-    {
-        let app = app.clone();
-        let parent = parent.downgrade();
-        limits.connect_clicked(move |_| {
-            if let Some(parent) = parent.upgrade() {
-                crate::media::download_limits(&parent, app.clone());
-            }
-        });
-    }
-    downloads.append(&limits);
+    let limits = crate::media::limit_fields(&downloads, &app);
+    let limits: Vec<_> = limits.into_iter().map(|(key, field, default)| {
+        let initial = app.pref_u64(key).unwrap_or(default).clamp(1, 8) as i32;
+        field.set_value(initial as f64);
+        (key, field, initial)
+    }).collect();
     let pdf = gtk::SpinButton::with_range(0., 5000., 1.);
     pdf.set_value(app.pref_i64("pdfPagesPerFile").unwrap_or(0) as f64);
     field_row(
@@ -710,7 +720,7 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
     destination.set_hexpand(true);
     destination.set_placeholder_text(Some(&app.download_dir().to_string_lossy()));
     destination.set_text(&app.pref_str("downloadDirectory"));
-    let folder = gtk::Button::with_label(&app.tr("下载位置"));
+    let folder = gtk::Button::with_label(&app.tr("浏览"));
     {
         let (win, entry) = (win.downgrade(), destination.clone());
         folder.connect_clicked(move |_| {
@@ -734,7 +744,7 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
     stacked_row(&downloads, &app.tr("下载位置"), &dest_line);
     let directory_error = field_feedback(&downloads, &destination);
 
-    let search = group("搜索");
+    let search = group("搜索与翻译");
     let search_sites = search_choices(&search, &app);
     let network = group("网络");
     let data_modes = ["off", "standard", "super"];
@@ -774,9 +784,9 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
     let lock_after_values = [0_i64, 60, 300, 900];
     let lock_after_labels = [
         app.tr("立即"),
-        format!("{} 60", app.tr("后台自动锁定（秒）")),
-        format!("{} 300", app.tr("后台自动锁定（秒）")),
-        format!("{} 900", app.tr("后台自动锁定（秒）")),
+        app.tr("1 分钟"),
+        app.tr("5 分钟"),
+        app.tr("15 分钟"),
     ];
     let lock_after = gtk::DropDown::from_strings(
         &lock_after_labels
@@ -879,13 +889,15 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
     let translate_search = gtk::CheckButton::with_label(&app.tr("自动翻译搜索关键词"));
     translate_search.set_active(app.pref_bool("autoTranslateSearch"));
     translate_search.set_tooltip_text(Some(&app.tr("按站点语言补充译词，无痕模式下暂停")));
-    network.append(&translate_search);
+    search.append(&translate_search);
     let auto_translate = gtk::CheckButton::with_label(&app.tr("自动翻译可见内容"));
     auto_translate.set_active(app.pref_bool("autoTranslateContent"));
-    network.append(&auto_translate);
+    search.append(&auto_translate);
     let translation_note = gtk::Label::new(Some(&app.tr("内置翻译会将所选标题、简介、标签、评论、正文、字幕、弹幕及搜索词发送至 Google 翻译。若遇限流或连接故障，相关文字会发送至微软翻译。命中当前语言词包的内容、账号凭据、Cookie 和阅读记录不会发送。")));
     translation_note.set_wrap(true);
-    network.append(&translation_note);
+    translation_note.set_xalign(0.0);
+    translation_note.add_css_class("dim-label");
+    search.append(&translation_note);
     let intervals = [0_i64, 12, 24, 72, 168];
     let choices = ["关", "每 12 小时", "每天", "每 3 天", "每周"].map(|key| app.tr(key));
     let automatic = gtk::DropDown::from_strings(&choices.each_ref().map(String::as_str));
@@ -902,6 +914,7 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
         comic,
         reading,
         downloads,
+        search,
         network,
         privacy,
         filter,
@@ -1062,6 +1075,9 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
                 ),
                 ("autoTranslateContent".into(), json!(auto_translate.is_active())),
             ];
+            if old_vertical != vertical_mode.selected() as usize {
+                prefs.push(("verticalPlaybackMode".into(), json!(modes[vertical_mode.selected() as usize])));
+            }
             if let Some(&hours) = intervals.get(automatic.selected() as usize) {
                 if hours != original_hours {
                     prefs.push(("autoBackupHours".into(), json!(hours)));
@@ -1117,6 +1133,14 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
             if let Some(update) = blocked_authors() {
                 prefs.push(update);
             }
+            let mut limits_changed = false;
+            for (key, field, initial) in &limits {
+                let value = field.value_as_int();
+                if value != *initial {
+                    prefs.push(((*key).into(), json!(value)));
+                    limits_changed = true;
+                }
+            }
             let prefs_for_disk = prefs.clone();
             let pin_for_disk = pin.clone();
             let directory_error = directory_error.clone();
@@ -1157,6 +1181,9 @@ pub fn open(parent: &gtk::ApplicationWindow, app: Rc<App>) {
                             *app_ref.exclusions.borrow_mut() = excluded;
                         }
                         app_ref.apply_preferences(prefs);
+                        if limits_changed {
+                            crate::media::start_queue(&app_ref);
+                        }
                         let msg = if needs_restart_note {
                             app_ref.tr("已保存。重启应用后生效。")
                         } else {
@@ -1563,13 +1590,11 @@ fn search_choices(body: &gtk::Box, app: &Rc<App>) -> SiteToggles {
 }
 
 fn storage(body: &gtk::Box, win: &gtk::Window, app: &Rc<App>) {
-    let panel = gtk::Expander::new(Some(&app.tr("存储空间")));
     let categories = ["书库数据库", "自动备份", "主页数据缓存", "媒体缓存", "下载"]
         .map(|key| app.tr(key));
-    panel.set_tooltip_text(Some(&categories.join(" · ")));
+    body.set_tooltip_text(Some(&categories.join(" · ")));
     let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    panel.set_child(Some(&content));
-    body.append(&panel);
+    body.append(&content);
     let info = gtk::Label::new(None);
     info.set_xalign(0.);
     info.set_wrap(true);
@@ -1579,11 +1604,9 @@ fn storage(body: &gtk::Box, win: &gtk::Window, app: &Rc<App>) {
     let refresh = gtk::Button::with_label(&app.tr("刷新"));
     refresh.set_halign(gtk::Align::Start);
     let weak = refresh.downgrade();
-    panel.connect_expanded_notify(move |p| {
-        if p.is_expanded() {
-            if let Some(b) = weak.upgrade() {
-                b.emit_clicked();
-            }
+    content.connect_map(move |_| {
+        if let Some(b) = weak.upgrade() {
+            b.emit_clicked();
         }
     });
     let state = app.clone();
@@ -1645,6 +1668,7 @@ fn storage(body: &gtk::Box, win: &gtk::Window, app: &Rc<App>) {
     for (name, home) in [("主页数据缓存", true), ("媒体缓存", false)] {
         let caption = format!("{} · {}", app.tr("清除"), app.tr(name));
         let btn = gtk::Button::with_label(&caption);
+        btn.add_css_class("park-danger");
         let pending = pending.clone();
         let (parent, app, msg, group, reload) = (
             win.downgrade(),
@@ -1728,15 +1752,32 @@ fn edit_presets(app: &App, parent: &gtk::Box) -> impl Fn() -> Result<Value, gtk:
             block.append(&fields);
             let (hint, remove) = (app.tr("多语言别名（每行一个）"), app.tr("删除"));
             let add = move |name: &str, words: &str| {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-                let term = gtk::Entry::builder().text(name).hexpand(true).build();
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                let term = gtk::Entry::builder()
+                    .text(name)
+                    .hexpand(true)
+                    .valign(gtk::Align::Start)
+                    .build();
                 let aliases = gtk::TextView::builder()
                     .hexpand(true)
                     .accepts_tab(false)
+                    .wrap_mode(gtk::WrapMode::WordChar)
+                    .top_margin(4)
+                    .bottom_margin(4)
+                    .left_margin(6)
+                    .right_margin(6)
                     .tooltip_text(&hint)
                     .build();
                 aliases.buffer().set_text(words);
+                let aliases_scroll = gtk::ScrolledWindow::builder()
+                    .child(&aliases)
+                    .has_frame(true)
+                    .hexpand(true)
+                    .min_content_height(48)
+                    .build();
                 let del = gtk::Button::with_label(&remove);
+                del.set_valign(gtk::Align::Start);
+                del.add_css_class("park-danger");
                 let weak = row.downgrade();
                 del.connect_clicked(move |_| {
                     if let Some(r) = weak.upgrade() {
@@ -1746,7 +1787,7 @@ fn edit_presets(app: &App, parent: &gtk::Box) -> impl Fn() -> Result<Value, gtk:
                     }
                 });
                 row.append(&term);
-                row.append(&aliases);
+                row.append(&aliases_scroll);
                 row.append(&del);
                 row
             };
@@ -1792,7 +1833,23 @@ fn edit_presets(app: &App, parent: &gtk::Box) -> impl Fn() -> Result<Value, gtk:
                     let term = row.first_child().and_downcast::<gtk::Entry>().ok_or_else(|| panel.clone().upcast::<gtk::Widget>())?;
                     let buf = term
                         .next_sibling()
-                        .and_downcast::<gtk::TextView>()
+                        .and_then(|w| {
+                            if let Ok(tv) = w.clone().downcast::<gtk::TextView>() {
+                                Some(tv)
+                            } else {
+                                w.downcast::<gtk::ScrolledWindow>()
+                                    .ok()
+                                    .and_then(|s| s.child())
+                                    .and_then(|c| {
+                                        c.clone().downcast::<gtk::TextView>().ok().or_else(|| {
+                                            c.downcast::<gtk::Viewport>()
+                                                .ok()
+                                                .and_then(|v| v.child())
+                                                .and_then(|inner| inner.downcast::<gtk::TextView>().ok())
+                                        })
+                                    })
+                            }
+                        })
                         .ok_or_else(|| panel.clone().upcast::<gtk::Widget>())?
                         .buffer();
                     let words = buf.text(&buf.start_iter(), &buf.end_iter(), false);

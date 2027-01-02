@@ -39,7 +39,9 @@ public sealed class LibraryStore
     private readonly Func<string, string?>? _sourceType;
     private readonly SemaphoreSlim _queueGate = new(1, 1);
     private readonly Queue<Func<CancellationToken, Task>> _pendingWrites = new();
+    private long _version;
 
+    public long Version => Volatile.Read(ref _version);
     public event Action<string>? WorkChanged;
     public event Action<LibraryCollection>? CollectionChanged;
 
@@ -49,6 +51,7 @@ public sealed class LibraryStore
     {
         _db = db;
         _sourceType = sourceType;
+        CollectionChanged += _ => Interlocked.Increment(ref _version);
     }
 
     // 旧版快照可能没有类型。仅在缺失时查站点清单，保留作品自己声明的媒体类型。

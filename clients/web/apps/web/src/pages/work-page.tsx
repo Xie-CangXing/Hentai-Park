@@ -12,7 +12,7 @@ import { NavigationIcon, mediaLabels, workCoverAspect } from '../browse-ui.js';
 import { HistoryCardActions } from '../shared/history-card-actions.js';
 import { TabChangesContext } from '../shared/tab-changes.js';
 import { CategoryEditor, ChapterDownloads, selectableChapter, supportsChapterDownloads } from '../collection-controls.js';
-import { WorkAuthors, WorkDetails, WorkEditions, WorkFacts } from '../content-controls.js';
+import { CommentsPanel, WorkAuthors, WorkDetails, WorkEditions, WorkFacts } from '../content-controls.js';
 import { CoverImage } from '../cover-image.js';
 import { MetadataCodeSearch } from '../ranking-search.js';
 import { GameResources, TavernSourcePanel } from '../extended-pages.js';
@@ -249,6 +249,14 @@ export function WorkPage({
   const restore = work?.blocked && temporarilyVisible && (
     <button className="chip" onClick={() => revealWork(undefined)}>{t('恢复屏蔽')}</button>
   );
+  const comments = work?.capabilities.comments && work.commentsAvailable !== false ? (
+    <CommentsPanel
+      key={identity}
+      source={source}
+      workId={id}
+      context={typeof work.sourceUrl === 'string' && /^https?:\/\//.test(work.sourceUrl) ? {url: work.sourceUrl} : {}}
+    />
+  ) : null;
   const actions = work && <>
     <details key={identity} className="detail-secondary work-actions">
       <summary>{t('更多')}</summary>
@@ -289,6 +297,7 @@ export function WorkPage({
         {renderArticleReader([source, id, firstReadable.chapterId].map(encodeURIComponent))}
         {tagSheet}
         {tags}
+        {comments}
         {chapters.length > 1 ? (
           <ul className="chapter-list">
             {chapters.map((chapter) => (
@@ -459,13 +468,13 @@ export function WorkPage({
                   </p>
                 ) : null}
                 {updateRead.error ? <button className="chip" onClick={updateRead.retry}>{t('标为已读')}</button> : null}
-
-                {work.capabilities.onlineGame || work.capabilities.gameResources ? (
-                  <GameResources key={'game:' + workIdentityKey({ source, id })} source={source} workId={id} title={work.title} online={work.capabilities.onlineGame === true} />
-                ) : null}
-                {work.capabilities.tavernAsset ? <TavernSourcePanel source={source} workId={id} /> : null}
               </div>
             </section>
+
+            {work.capabilities.onlineGame || work.capabilities.gameResources ? (
+              <GameResources key={'game:' + workIdentityKey({ source, id })} source={source} workId={id} title={work.title} online={work.capabilities.onlineGame === true} />
+            ) : null}
+            {work.capabilities.tavernAsset ? <TavernSourcePanel source={source} workId={id} /> : null}
 
             <section className="detail-body">
               <WorkFacts work={work} expanded />
@@ -481,6 +490,7 @@ export function WorkPage({
             </section>
 
             {tagSheet}
+            {comments}
 
             {!work.capabilities.metadataOnly &&
             !webVideoOnly &&

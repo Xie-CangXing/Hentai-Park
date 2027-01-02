@@ -168,16 +168,20 @@ enum InstalledSources {
       SourceResults(session: session, library: library, site: source, locale: locale, incognito: incognito,
                     tr: tr, referenceDomain: domain) { self.source = nil }
     } else {
-      VStack(alignment: .leading) {
-        HStack { Button(tr("返回"), action: back); Text(tr("搜索作品资料")).font(.headline) }
+      VStack(alignment: .leading, spacing: 0) {
+        ParkSubpageHeader(title: tr("搜索作品资料"), backLabel: tr("返回"), back: back)
         HStack {
           TextField(tr(domain == "jav" ? "搜索番号、作品名或演员" : "搜索作品名、标签或作者"), text: $input).onSubmit(submit)
             .accessibilityIdentifier("reference-keyword")
           Button(tr("搜索"), action: submit)
-          if !input.isEmpty {Button(tr("清空")){input=""}}
+          if !input.isEmpty { Button(tr("清空")) { input = "" } }
         }
+        .padding(.horizontal)
+        .padding(.bottom, 8)
         List(sites) { site in Button(site.name ?? site.key) { source = site } }
-      }.padding()
+          .parkPageSurface()
+      }
+      .parkPageSurface()
     }
   }
 
@@ -204,17 +208,23 @@ enum InstalledSources {
   @State private var attempt = 0
 
   var body: some View {
-    List {
-      Button(tr("返回"), action: back)
-      if let reference {
-        RemoteText(original: reference.title, dictionary: nil, session: session, library: library, locale: locale, page: translationPage).font(.headline)
-        ReferenceCodeActions(session:session,code:reference.code,domain:domain,locale:locale,incognito:incognito,tr:tr)
-        if let description = reference.description { RemoteText(original: description, dictionary: nil, session: session, library: library, locale: locale, page: translationPage) }
-        ReferenceResources(session:session,library:library,site:site,item:reference,locale:locale,translationPage:translationPage,tr:tr).id([site.key,reference.id])
-      } else if let failure {
-        Text(tr(failure)); Button(tr("重试")) { attempt += 1 }
+    VStack(spacing: 0) {
+      ParkSubpageHeader(title: reference?.title ?? tr("作品资料"), backLabel: tr("返回"), back: back)
+      List {
+        if let reference {
+          RemoteText(original: reference.title, dictionary: nil, session: session, library: library, locale: locale, page: translationPage).font(.headline)
+          ReferenceCodeActions(session:session,code:reference.code,domain:domain,locale:locale,incognito:incognito,tr:tr)
+          if let description = reference.description { RemoteText(original: description, dictionary: nil, session: session, library: library, locale: locale, page: translationPage) }
+          ReferenceResources(session:session,library:library,site:site,item:reference,locale:locale,translationPage:translationPage,tr:tr).id([site.key,reference.id])
+        } else if let failure {
+          Text(tr(failure)); Button(tr("重试")) { attempt += 1 }
+        }
       }
-    }.parkPageLoading(reference == nil && failure == nil).task(id: attempt) {
+      .parkPageSurface()
+      .parkPageLoading(reference == nil && failure == nil)
+    }
+    .parkPageSurface()
+    .task(id: attempt) {
       failure = nil
       do {
         let result = try await prompt.perform { ticket in
@@ -479,6 +489,7 @@ private struct RepositoryReviewSheet: View {
 
 private let siteStatuses = [
   ("", "全部状态"), ("available", "可用"), ("unavailable", "不可用"), ("attention", "需处理"),
+  ("verification", "需要确认访问"), ("timeout", "探测超时"),
   ("uncertain", "网络异常"), ("unsupported", "不支持检测"), ("unchecked", "未检测"),
   ("disabled", "已停用"), ("enabled", "已启用")
 ]
@@ -1040,13 +1051,6 @@ private extension ProgressSession.ManagedSite {
       List {
         if !selecting {
           if repository.isEmpty {
-            Toggle(tr("启动时检查插件更新"), isOn: Binding(get: { autoCheck }, set: { value in
-              Task { await update(inPlace: true) {
-                try await session.setPrivacyPreference("autoSourceUpdates", enabled: value)
-                autoCheck = value
-              } }
-            }))
-            .disabled(measuring)
             if !updates.isEmpty { Section(header: Text(tr("确认前请核对插件来源和版本。"))) { updateList } }
           } else {
             Section(header: Text(tr("选择要安装的站点"))) {
@@ -1283,14 +1287,12 @@ private extension ProgressSession.ManagedSite {
   @State private var retry = 0
 
   var body: some View {
-    VStack(alignment: .leading) {
-      HStack {
-        Button(tr("返回")) { if !saving { close() } }
-        Text(tr("分类顺序")).font(.headline)
-        Spacer()
+    VStack(alignment: .leading, spacing: 0) {
+      ParkSubpageHeader(title: tr("分类顺序"), backLabel: tr("返回"), back: { if !saving { close() } }) {
         Button(tr("恢复默认顺序")) { confirm = true }
-      }.padding()
-      if failed { Button(tr("重试")) { retry += 1 } }
+          .buttonStyle(ParkGlassPillButtonStyle())
+      }
+      if failed { Button(tr("重试")) { retry += 1 }.buttonStyle(ParkGlassPillButtonStyle()).padding(.horizontal) }
       List(Array(rows.enumerated()), id: \.element) { index, id in
         let label = tr(appleCategoryOptions.first { $0.id == id }?.label ?? id)
         HStack {
@@ -1493,7 +1495,7 @@ private struct FirstSiteWork: PreferenceKey {
     .padding(.vertical).frame(minWidth: 440, idealWidth: 700, minHeight: 340, idealHeight: 580)
     .siteConfirmation(prompt, tr: tr)
     .task(id: request) { if request != nil { await load() } }
-    .sheet(isPresented: $login) {
+    .parkSheet(isPresented: $login) {
       SiteSettingsPage(session: session, library: library, site: site, locale: locale, tr: tr,
                        changed: {}, signedIn: { login = false; request = UUID() })
     }
@@ -2521,6 +2523,11 @@ struct DirectoryVisit {
           ReferenceDetailPage(session: session, library: library, site: site, id: target, locale:locale, incognito:incognito, domain:referenceDomain, tr: tr) {
             selected = nil; randomTarget = nil
           }.id(target)
+        } else if site.category == "aiDrama" {
+          SitePlaybackEntry(session: session, library: library, site: site, workId: target,
+            preview: selected, locale: locale, incognito: incognito, tr: tr, libraryPath: libraryPath,
+            siblings: works.filter { !blockedIDs.contains($0.id) && (!site.previewContent || !hidePreviewItems || !$0.onlyPreviews) }
+          ) { selected = nil; randomTarget = nil }.id(target)
         } else { SiteDetails(
           session: session, library: library, site: site, workId: target,
           preview: selected, locale: locale, incognito: incognito, tr: tr, libraryPath: libraryPath
@@ -2540,7 +2547,7 @@ struct DirectoryVisit {
                   showAuthors = true
                 } label: { Label(tr("作者"), systemImage: "person.crop.circle") }
                 .padding(.trailing)
-                .sheet(isPresented: $showAuthors) {
+                .parkSheet(isPresented: $showAuthors) {
                   SiteAuthors(session: session, library: library, site: site, locale: locale,
                     incognito: incognito, tr: tr, initial: authorProfile, close: { showAuthors = false })
                 }
@@ -2774,7 +2781,7 @@ struct DirectoryVisit {
     .parkVideoCover(isPresented: $showShorts, onDismiss: {
       if let item = shortDetail { selected = item; shortDetail = nil }
     }) {
-      ShortVideoSequence(session: session, library: library, site: site, initialID: shortStart,
+      ShortVideoSequence(session: session, library: library, site: site, locale: locale, initialID: shortStart,
         seed: works.filter { revealBlocked || !blockedIDs.contains($0.id) },
         seedPage: loading || problem != nil ? max(0, page - 1) : page, seedCursor: cursor,
         seedCursors: visitedCursors, seedNext: next, seedReveal: revealBlocked,
@@ -3026,6 +3033,94 @@ struct DirectoryVisit {
   }
 }
 
+// Capture only this presentation's ordered, same-site results. Changing a drama
+// replaces the detail reader, leaving episode selection and autoplay local to it.
+@MainActor struct SitePlaybackEntry: View {
+  let session: ProgressSession
+  let library: SourceLibrary
+  let site: InstalledSite
+  let workId: String
+  let preview: SiteWork?
+  let locale: String
+  let incognito: Bool
+  let tr: (String) -> String
+  var libraryPath: LibraryDetailPath? = nil
+  var siblings: [SiteWork] = []
+  var homePage: Int? = nil
+  var favorites = false
+  var folder: String? = nil
+  var search = ""
+  var cursor: String? = nil
+  var visited: Set<String> = []
+  var more = false
+  var aggregate: AggregateSearch? = nil
+  var searchPage = 1
+  var hideSearchPreviews = false
+  var resume: String? = nil
+  let close: () -> Void
+  @State private var rows: [SiteWork]?
+  @State private var selected: SiteWork?
+  @State private var detail: SiteWork?
+
+  private var id: String { selected?.id ?? workId }
+  private var vertical: Bool { site.nativeVideo && ["shortvideo", "aiDrama"].contains(site.category ?? "") }
+  private func move(_ delta: Int) {
+    guard let rows, let index = rows.firstIndex(where: { $0.id == id }),
+          rows.indices.contains(index + delta) else { return }
+    selected = rows[index + delta]
+  }
+
+  var body: some View {
+    Group {
+      if vertical && rows == nil {
+        ParkPageLoading()
+      } else if let rows, site.category == "shortvideo", detail == nil,
+                rows.contains(where: { $0.id == workId }) {
+        ShortVideoSequence(session: session, library: library, site: site, locale: locale, initialID: workId,
+          seed: rows, seedPage: homePage ?? searchPage, seedCursor: cursor, seedCursors: visited,
+          seedNext: more, seedReveal: false, filter: { items in
+            items.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)
+              || $0.subtitle?.localizedCaseInsensitiveContains(search) == true }
+          }, incognito: incognito, tr: tr,
+          close: close, showDetails: { detail = $0 }, remember: { _ in }) { number, token, reveal, ticket in
+            if let aggregate {
+              let result = try await aggregate.playbackPage(site: site.key, page: number)
+              let hidden = try await session.hiddenSiteIDs(source: site.key, works: result.items)
+              let items = result.items.filter {
+                !$0.id.isEmpty && (reveal || !hidden.contains($0.id)) && !(hideSearchPreviews && $0.onlyPreviews)
+              }
+              return SiteWorkPage(items: items, hasNext: result.hasNext, cursor: nil, receivedCount: result.items.count)
+            }
+            if favorites {
+              return try await session.siteFavorites(library, site: site, folder: folder,
+                page: number, cursor: token, confirmation: ticket)
+            }
+            if homePage != nil {
+              return try await session.sitePage(library, site: site, keyword: "", page: number,
+                cursor: token, confirmation: ticket, revealBlocked: reveal)
+            }
+            return SiteWorkPage(items: rows, hasNext: false, cursor: nil, receivedCount: rows.count)
+          }
+      } else {
+        SiteDetails(session: session, library: library, site: site, workId: detail?.id ?? id,
+          preview: detail ?? selected ?? preview, locale: locale, incognito: incognito, tr: tr,
+          startChapter: selected == nil ? resume : nil, libraryPath: libraryPath,
+          startVertical: selected != nil,
+          moveWork: site.category == "aiDrama" && (rows?.count ?? 0) > 1 && rows?.contains(where: { $0.id == id }) == true ? move : nil, close: close)
+          .id(detail?.id ?? id)
+      }
+    }.task {
+      guard vertical, rows == nil else { return }
+      do {
+        let hidden = try await session.hiddenSiteIDs(source: site.key, works: siblings)
+        try Task.checkCancellation()
+        var seen = Set<String>()
+        rows = siblings.filter { !hidden.contains($0.id) && !$0.id.isEmpty && seen.insert($0.id).inserted }
+      } catch { if !Task.isCancelled { rows = [] } }
+    }
+  }
+}
+
 @MainActor struct StoredSiteDetails: View {
   let session: ProgressSession
   let source: String
@@ -3035,7 +3130,10 @@ struct DirectoryVisit {
   let incognito: Bool
   let tr: (String) -> String
   var libraryPath: LibraryDetailPath? = nil
+  var siblings: [LibraryWork] = []
+  var resume: String? = nil
   let back: () -> Void
+  @State private var playback: [SiteWork] = []
   @State private var site: InstalledSite?
   @State private var failed = false
   @State private var retry = 0
@@ -3043,15 +3141,22 @@ struct DirectoryVisit {
   var body: some View {
     Group {
       if let site, let library = InstalledSources.library {
-        SiteDetails(
+        SitePlaybackEntry(
           session: session, library: library, site: site, workId: workId, preview: nil,
-          locale: locale, incognito: incognito, tr: tr, libraryPath: libraryPath, close: back)
+          locale: locale, incognito: incognito, tr: tr, libraryPath: libraryPath,
+          siblings: playback, resume: resume, close: back)
       } else {
-        VStack {
-          Button(tr("返回"), action: back)
-          Text(title).font(.headline)
-          if failed { Button(tr("站点加载失败，请重试")) { retry += 1 } } else { ParkPageLoading() }
+        VStack(spacing: 0) {
+          ParkSubpageHeader(title: title, backLabel: tr("返回"), back: back)
+          if failed {
+            VStack(spacing: ParkGap.m) {
+              ParkEmptyStateView(icon: "exclamationmark.triangle", title: tr("站点加载失败，请重试"))
+              Button(tr("重试")) { retry += 1 }.buttonStyle(ParkGlassPillButtonStyle())
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          } else { ParkPageLoading() }
         }
+        .parkPageSurface()
       }
     }.task(id: retry) {
       if site != nil { return }
@@ -3062,6 +3167,9 @@ struct DirectoryVisit {
             $0.key == source && $0.detail
           })
         else { throw SiteReadError.malformed }
+        if found.nativeVideo && ["shortvideo", "aiDrama"].contains(found.category ?? "") {
+          playback = try await session.playbackRows(source: source, works: siblings)
+        }
         site = found
       } catch { if !Task.isCancelled { failed = true } }
     }
@@ -3155,6 +3263,8 @@ private enum DetailDestination: Hashable, Identifiable {
   var openedDetail: SiteWork? = nil
   var openedEvent: String? = nil
   var libraryPath: LibraryDetailPath? = nil
+  var startVertical = false
+  var moveWork: ((Int) -> Void)? = nil
   let close: () -> Void
   @State private var detail: SiteWork?
   @State private var blockedDetail: SiteWork?
@@ -3181,6 +3291,7 @@ private enum DetailDestination: Hashable, Identifiable {
   @State private var progressAttempt = 0
   @State private var article: [SiteArticleBlock] = []
   @State private var selectedBlock: Int?
+  @State private var relatedRows: [SiteWork] = []
   @State private var relatedWork: SiteWork?
   @State private var destination: DetailDestination?
   @StateObject private var tagLabels = TagLabels()
@@ -3260,8 +3371,11 @@ private enum DetailDestination: Hashable, Identifiable {
           showBack: true, tr: tr, back: { self.chapter = nil }, library: library,
           isLive: work.contentDomain == "live",
           episodes: work.contentDomain == "live" ? [] : work.chapters,
-          verticalEpisodes: work.contentDomain == "aiDrama",
-          selectEpisode: { self.chapter = $0 }
+          verticalEpisodes: work.contentDomain == "aiDrama", moveWork: moveWork,
+          selectEpisode: { self.chapter = $0 },
+          verticalItem: ["aiDrama", "shortvideo"].contains(work.contentDomain ?? "") ?
+            VerticalMovieItem(session: session, source: site.key, id: work.workId, locale: locale,
+              library: library, site: site, summary: detail, stored: work) : nil
         ).id(MovieReader.identity(chapter, sequence: work.contentDomain != "live"))
       } else {
         PageReader(
@@ -3354,13 +3468,14 @@ private enum DetailDestination: Hashable, Identifiable {
           let next = active ? chosenTags.filter { $0.searchTerm != term } : chosenTags + [tag]
           let length = next.compactMap(\.searchTerm).joined(separator: " ").utf16.count
           Button { chosenTags = next } label: {
-            HStack(spacing: 4) {
-              if active { Image(systemName: "checkmark") }
-              Text(translationPage.override != false && tagLabels.key == TagPackKey(source: site.key, locale: locale)
-                   ? tagLabels.lookup(tag.name, namespace: tag.namespace) ?? tag.name : tag.name)
-            }
-            .font(.caption.weight(.medium)).padding(.horizontal, 8).frame(minHeight: 28)
-            .background(active ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
+            Text(translationPage.override != false && tagLabels.key == TagPackKey(source: site.key, locale: locale)
+                 ? tagLabels.lookup(tag.name, namespace: tag.namespace) ?? tag.name : tag.name)
+              .font(.caption.weight(.medium))
+              .padding(.horizontal, 10)
+              .frame(minHeight: 28)
+              .foregroundStyle(active ? Color.accentColor : Color.primary)
+              .background(active ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
+              .overlay(Capsule().strokeBorder(active ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1))
           }
           .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
           .disabled(!active && (next.count > (detail.tagSearchMaxTerms ?? Int.max) || length > (detail.tagSearchMaxLength ?? Int.max)))
@@ -3509,128 +3624,141 @@ private enum DetailDestination: Hashable, Identifiable {
 
   private func recommendationCards(_ works: [SiteWork], width: CGFloat) -> some View {
     DetailWorkCards(session: session, library: library, site: site, locale: locale, tr: tr,
-      works: works, width: width, translationPage: translationPage, select: { relatedWork = $0 })
+      works: works, width: width, translationPage: translationPage, select: { relatedRows = works; relatedWork = $0 })
   }
 
   private func detailActions(_ work: LibraryWork, detail: SiteWork) -> some View {
-    ParkFlowLayout(spacing: ParkGap.s, lineSpacing: ParkGap.s) {
-      if work.contentDomain == "onlineGame" && work.media == "game" {
-        Button { playingGame = true } label: {
-          Label(tr("开始游戏"), systemImage: "gamecontroller.fill")
+    let hasBlockAuthors = (detail.authors ?? []).contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    return VStack(alignment: .leading, spacing: ParkGap.s) {
+      ParkFlowLayout(spacing: ParkGap.s, lineSpacing: ParkGap.s) {
+        if work.contentDomain == "onlineGame" && work.media == "game" {
+          Button { playingGame = true } label: {
+            Label(tr("开始游戏"), systemImage: "gamecontroller.fill")
+          }
+          .buttonStyle(ParkPrimaryPillButtonStyle())
         }
-        .buttonStyle(ParkPrimaryPillButtonStyle())
+        if let liveKey {
+          Button { chapter = liveKey } label: {
+            Label(tr("播放"), systemImage: "play.fill")
+          }
+          .buttonStyle(ParkPrimaryPillButtonStyle())
+        } else if work.media != "voice", work.contentDomain != "onlineGame", let first = work.chapters.first {
+          let resume = work.chapters.first { $0.id == resumedChapter }
+          Button {
+            chapter = ChapterKey(source: site.key, workId: work.workId, chapterId: (resume ?? first).id)
+          } label: {
+            Label(tr(work.media == "video" ? "播放" : resume == nil ? "开始阅读" : "继续阅读"),
+                  systemImage: work.media == "video" ? "play.fill" : "book.fill")
+          }
+          .buttonStyle(ParkPrimaryPillButtonStyle())
+          .disabled(work.contentDomain != "live" && !progressReady)
+          .task(id: progressAttempt) {
+            progressReady = false
+            progressFailed = false
+            do {
+              let saved = try await session.lastReadChapter(source: site.key, work: work.workId)
+              try Task.checkCancellation()
+              resumedChapter = saved
+              progressReady = true
+            } catch { if !Task.isCancelled { progressFailed = true } }
+          }
+          if progressFailed { Button(tr("重试")) { progressAttempt += 1 }.buttonStyle(ParkGlassPillButtonStyle()) }
+        }
+        if work.media == "voice" {
+          Button {
+            voiceAutoPlay = true
+            browsingVoice = true
+          } label: {
+            Label(tr("播放"), systemImage: "play.fill")
+          }
+          .buttonStyle(ParkPrimaryPillButtonStyle())
+          Button {
+            voiceAutoPlay = false
+            browsingVoice = true
+          } label: {
+            Label(tr("章节目录"), systemImage: "list.bullet")
+          }
+          .buttonStyle(ParkGlassPillButtonStyle())
+        }
+        if work.contentDomain == "live", work.media == "video", site.nativeVideo {
+          if recorder.contains(work.libraryID) {
+            Button(role: .destructive) { recorder.stop(work.libraryID) } label: {
+              Label(tr("停止录制"), systemImage: "stop.circle.fill")
+            }
+            .buttonStyle(ParkGlassPillButtonStyle())
+            .disabled(recorder.isStopping(work.libraryID))
+          } else {
+            Button { recorder.start(library, work: work) } label: {
+              Label(tr("开始录制"), systemImage: "record.circle")
+            }
+            .buttonStyle(ParkGlassPillButtonStyle())
+          }
+        }
       }
-      if let liveKey {
-        Button { chapter = liveKey } label: {
-          Label(tr("播放"), systemImage: "play.fill")
-        }
-        .buttonStyle(ParkPrimaryPillButtonStyle())
-      } else if work.media != "voice", work.contentDomain != "onlineGame", let first = work.chapters.first {
-        let resume = work.chapters.first { $0.id == resumedChapter }
+      .parkGlassGroup(spacing: ParkGap.s)
+
+      ParkFlowLayout(spacing: ParkGap.s, lineSpacing: ParkGap.s) {
         Button {
-          chapter = ChapterKey(source: site.key, workId: work.workId, chapterId: (resume ?? first).id)
+          changeFavorite(to: !work.favorite, checkSimilar: true)
         } label: {
-          Label(tr(work.media == "video" ? "播放" : resume == nil ? "开始阅读" : "继续阅读"),
-                systemImage: work.media == "video" ? "play.fill" : "book.fill")
+          Label(tr(work.favorite ? "取消本地收藏" : "加入本地收藏"),
+                systemImage: work.favorite ? "bookmark.fill" : "bookmark")
         }
-        .buttonStyle(ParkPrimaryPillButtonStyle())
-        .disabled(work.contentDomain != "live" && !progressReady)
-        .task(id: progressAttempt) {
-          progressReady = false
-          progressFailed = false
+        .buttonStyle(ParkGlassPillButtonStyle())
+        .disabled(saving || favoriteReadFailed)
+        .task(id: favoriteRevision) {
+          guard favoriteRevision > 0 else { return }
           do {
-            let saved = try await session.lastReadChapter(source: site.key, work: work.workId)
+            let saved = try await session.isFavorite(source: work.source, work: work.workId)
             try Task.checkCancellation()
-            resumedChapter = saved
-            progressReady = true
-          } catch { if !Task.isCancelled { progressFailed = true } }
+            self.work?.favorite = saved
+            favoriteReadFailed = false
+          } catch { if !Task.isCancelled { favoriteReadFailed = true } }
         }
-        if progressFailed { Button(tr("重试")) { progressAttempt += 1 }.buttonStyle(ParkGlassPillButtonStyle()) }
-      }
-      if work.media == "voice" {
-        Button {
-          voiceAutoPlay = true
-          browsingVoice = true
-        } label: {
-          Label(tr("播放"), systemImage: "play.fill")
+        if site.favorites && site.interaction && detail.interactionAvailable != false {
+          SiteFavoriteButton(work: work, site: site, session: session, library: library, tr: tr, login: { showLogin = true })
+            .id(work.libraryID)
+            .buttonStyle(ParkGlassPillButtonStyle())
         }
-        .buttonStyle(ParkPrimaryPillButtonStyle())
-        Button {
-          voiceAutoPlay = false
-          browsingVoice = true
-        } label: {
-          Label(tr("章节目录"), systemImage: "arrow.down.circle")
-        }
-        .buttonStyle(ParkGlassPillButtonStyle())
-      }
-      if work.contentDomain == "live", work.media == "video", site.nativeVideo {
-        if recorder.contains(work.libraryID) {
-          Button { recorder.stop(work.libraryID) } label: {
-            Label(tr("停止录制"), systemImage: "stop.circle.fill")
+        if !work.chapters.isEmpty && work.contentDomain != "live" && (work.media == "comic" || work.media == "novel" || work.media == "video" && site.nativeVideo) {
+          Button { downloadSheet = true } label: {
+            Label(tr("下载"), systemImage: "arrow.down.circle")
           }
           .buttonStyle(ParkGlassPillButtonStyle())
-          .disabled(recorder.isStopping(work.libraryID))
+          .parkSheet(isPresented: $downloadSheet) {
+            SiteDownload(session: session, library: library, detail: detail, work: work, tr: tr)
+          }
+        }
+        if site.interaction && detail.interactionAvailable != false {
+          Button { showInteractions = true } label: {
+            Label(tr("原站互动"), systemImage: "bubble.left.and.bubble.right")
+          }
+          .buttonStyle(ParkGlassPillButtonStyle())
+          .parkSheet(isPresented: $showInteractions) {
+            HistorySiteInteractions(work: work, session: session, library: library, tr: tr)
+          }
+        }
+        if site.gameResources {
+          Button { browsingGameResources = true } label: {
+            Label(tr("查看游戏资源"), systemImage: "folder")
+          }
+          .buttonStyle(ParkGlassPillButtonStyle())
+        }
+        if hasBlockAuthors {
+          Menu {
+            ParkWorkBlockCommands(session: session, site: site, work: detail, tr: tr)
+          } label: {
+            Label(tr("更多"), systemImage: "ellipsis.circle")
+          }
+          .buttonStyle(ParkGlassPillButtonStyle())
         } else {
-          Button { recorder.start(library, work: work) } label: {
-            Label(tr("开始录制"), systemImage: "record.circle")
-          }
-          .buttonStyle(ParkGlassPillButtonStyle())
+          ParkWorkBlockCommands(session: session, site: site, work: detail, tr: tr)
+            .buttonStyle(ParkGlassPillButtonStyle())
         }
       }
-      Button {
-        changeFavorite(to: !work.favorite, checkSimilar: true)
-      } label: {
-        Label(tr(work.favorite ? "取消本地收藏" : "加入本地收藏"),
-              systemImage: work.favorite ? "bookmark.fill" : "bookmark")
-      }
-      .buttonStyle(ParkGlassPillButtonStyle())
-      .disabled(saving || favoriteReadFailed)
-      .task(id: favoriteRevision) {
-        guard favoriteRevision > 0 else { return }
-        do {
-          let saved = try await session.isFavorite(source: work.source, work: work.workId)
-          try Task.checkCancellation()
-          self.work?.favorite = saved
-          favoriteReadFailed = false
-        } catch { if !Task.isCancelled { favoriteReadFailed = true } }
-      }
-      if site.favorites && site.interaction && detail.interactionAvailable != false {
-        SiteFavoriteButton(work: work, site: site, session: session, library: library, tr: tr, login: { showLogin = true })
-          .id(work.libraryID)
-          .buttonStyle(ParkGlassPillButtonStyle())
-      }
-      if !work.chapters.isEmpty && work.contentDomain != "live" && (work.media == "comic" || work.media == "novel" || work.media == "video" && site.nativeVideo) {
-        Button { downloadSheet = true } label: {
-          Label(tr("下载"), systemImage: "arrow.down.circle")
-        }
-        .buttonStyle(ParkGlassPillButtonStyle())
-        .parkSheet(isPresented: $downloadSheet) {
-          SiteDownload(session: session, library: library, detail: detail, work: work, tr: tr)
-        }
-      }
-      if site.interaction && detail.interactionAvailable != false {
-        Button { showInteractions = true } label: {
-          Label(tr("原站互动"), systemImage: "bubble.left.and.bubble.right")
-        }
-        .buttonStyle(ParkGlassPillButtonStyle())
-        .parkSheet(isPresented: $showInteractions) {
-          HistorySiteInteractions(work: work, session: session, library: library, tr: tr)
-        }
-      }
-      Menu {
-        ParkWorkBlockCommands(session: session, site: site, work: detail, tr: tr)
-      } label: {
-        Label(tr("更多"), systemImage: "ellipsis.circle")
-      }
-      .buttonStyle(ParkGlassPillButtonStyle())
-      if site.gameResources {
-        Button { browsingGameResources = true } label: {
-          Label(tr("查看游戏资源"), systemImage: "folder")
-        }
-        .buttonStyle(ParkGlassPillButtonStyle())
-      }
+      .controlSize(.small)
+      .parkGlassGroup(spacing: ParkGap.s)
     }
-    .parkGlassGroup(spacing: ParkGap.s)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -3711,6 +3839,13 @@ private enum DetailDestination: Hashable, Identifiable {
               }
               if favoriteReadFailed { Button(tr("重试")) { favoriteRevision += 1 }.buttonStyle(ParkGlassPillButtonStyle()) }
               if saveFailed { Text(tr("保存失败，请重试")).font(.caption).foregroundStyle(.secondary) }
+            }
+            if site.comments && detail.allowsComments {
+              DetailEntriesPanel(session: session, library: library, site: site, work: detail, kind: .comments,
+                locale: locale, incognito: incognito, tr: tr, select: { relatedWork = $0 }, translationPage: translationPage)
+              Divider()
+            }
+            if let work {
               if work.contentDomain != "live" {
                 SiteChapterDirectory(session: session, library: library, detail: detail, work: work, tr: tr, incognito: incognito,
                                      canDownload: work.media == "comic" || work.media == "novel" || work.media == "video" && site.nativeVideo) { row in
@@ -3732,11 +3867,6 @@ private enum DetailDestination: Hashable, Identifiable {
                       }
                     }.disabled(!progressReady)
                     .accessibilityLabel(tr("第 {value0} 页").replacingOccurrences(of: "{value0}", with: String(UInt(page) + 1)))
-                    .onAppear {
-                      if ordinal == previewPager.items.count - 1 && previewPager.automatic && previewPager.hasNext && !previewBusy && previewError == nil {
-                        previewAttempt += 1
-                      }
-                    }
                   }
                   #if os(macOS)
                   let defaultColumns = 6
@@ -3758,11 +3888,10 @@ private enum DetailDestination: Hashable, Identifiable {
                   }
                   if previewPager.hasNext {
                     if let previewError { Text(tr(previewError)) }
-                    else if previewPager.nextRemotePage > 1 && !previewPager.automatic {
+                    else if previewPager.lastPageEmpty {
                       Text(tr("本页没有新增预览，可继续加载")).font(.caption).foregroundColor(.secondary)
                     }
                     Button(tr(previewError == nil ? "加载更多预览" : "重试")) {
-                      previewPager.startManually()
                       previewAttempt += 1
                     }.disabled(previewBusy)
                   }
@@ -3772,10 +3901,6 @@ private enum DetailDestination: Hashable, Identifiable {
                   await morePreviews()
                 }
               }
-            }
-            if site.comments && detail.allowsComments {
-              DetailEntriesPanel(session: session, library: library, site: site, work: detail, kind: .comments,
-                locale: locale, incognito: incognito, tr: tr, select: { relatedWork = $0 }, translationPage: translationPage)
             }
             if !detail.series.isEmpty {
               Text(tr("同系列")).font(.headline)
@@ -3789,7 +3914,7 @@ private enum DetailDestination: Hashable, Identifiable {
             }
             if (site.related && detail.relatedAvailable != false) || !detail.recommendations.isEmpty {
               DetailEntriesPanel(session: session, library: library, site: site, work: detail, kind: .related,
-                locale: locale, incognito: incognito, tr: tr, select: { relatedWork = $0 },
+                locale: locale, incognito: incognito, tr: tr, select: { relatedWork = $0 }, setSiblings: { relatedRows = $0 },
                 width: width, translationPage: translationPage)
             }
           }
@@ -3855,8 +3980,8 @@ private enum DetailDestination: Hashable, Identifiable {
         #endif
       }
     }.parkSheet(item: $relatedWork) { selected in
-      AnyView(SiteDetails(session: session, library: library, site: site, workId: selected.id, preview: selected,
-        locale: locale, incognito: incognito, tr: tr, close: { relatedWork = nil }).id(selected.id))
+      AnyView(SitePlaybackEntry(session: session, library: library, site: site, workId: selected.id, preview: selected,
+        locale: locale, incognito: incognito, tr: tr, siblings: relatedRows, close: { relatedWork = nil }).id(selected.id))
     }.task(id: attempt) {
       problem = nil
       do {
@@ -3883,7 +4008,9 @@ private enum DetailDestination: Hashable, Identifiable {
         previewPager = PreviewPager(local: found.thumbnails ?? [], remote: site.thumbnails, total: found.thumbnailsTotal)
         previewError = nil
         detail = found
-        if let startChapter, work?.chapters.contains(where: { $0.id == startChapter }) == true {
+        if startVertical, let first = opened.chapters.first {
+          chapter = ChapterKey(source: site.key, workId: workId, chapterId: first.id)
+        } else if let startChapter, work?.chapters.contains(where: { $0.id == startChapter }) == true {
           chapter = ChapterKey(source: site.key, workId: workId, chapterId: startChapter)
         } else if !incognito, let saved = libraryPath?.chapter,
                   saved.source == site.key, saved.workId == workId,
@@ -3917,7 +4044,7 @@ private enum DetailDestination: Hashable, Identifiable {
       try Task.checkCancellation()
       previewPager.append(batch)
     } catch {
-      if !Task.isCancelled { previewPager.stopAutomatic(); previewError = siteMessage(error) }
+      if !Task.isCancelled { previewError = siteMessage(error) }
     }
   }
 }
@@ -4141,13 +4268,14 @@ private enum DetailDestination: Hashable, Identifiable {
         AuthorVideoDestination(session: session, library: library, site: source, url: url,
           author: authorLabel ?? url.lastPathComponent, locale: locale, incognito: incognito, tr: tr, close: close)
       default:
-        VStack {
-          Button(tr("返回"), action: close)
+        VStack(spacing: 0) {
+          ParkSubpageHeader(title: "", backLabel: tr("返回"), back: close)
           if let problem {
-            Text(tr(problem))
-            Button(tr("重试")) { attempt += 1 }
+            ParkEmptyStateView(icon: "exclamationmark.triangle", title: tr(problem))
+            Button(tr("重试")) { attempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
           } else { ParkPageLoading() }
         }
+        .parkPageSurface()
       }
     }.task(id: attempt) {
       problem = nil
@@ -4365,11 +4493,14 @@ private struct AuthorPlayRequest: Identifiable {
                     playlistNext: i+1 < list.items.count ? { choose(list.items[i+1].id) } : nil,
                     playlistItems: list.items, choosePlaylistItem: choose).id(key)
       } else {
-        VStack {
-          Button(tr("返回"), action: close)
-          if let error { Text(tr(error)); Button(tr("重试")) { retry += 1 } }
-          else { ParkPageLoading() }
+        VStack(spacing: 0) {
+          ParkSubpageHeader(title: tr("播放列表"), backLabel: tr("返回"), back: close)
+          if let error {
+            ParkEmptyStateView(icon: "exclamationmark.triangle", title: tr(error))
+            Button(tr("重试")) { retry += 1 }.buttonStyle(ParkGlassPillButtonStyle())
+          } else { ParkPageLoading() }
         }
+        .parkPageSurface()
       }
     }.siteConfirmation(prompt, tr: tr)
     .task(id: retry) {
@@ -4510,7 +4641,8 @@ private struct AuthorPlayRequest: Identifiable {
   }
 }
 
-@MainActor private struct DetailEntriesPanel: View {
+@MainActor struct DetailEntriesPanel: View {
+  var initiallyExpanded = false
   let session: ProgressSession
   let library: SourceLibrary
   let site: InstalledSite
@@ -4520,14 +4652,18 @@ private struct AuthorPlayRequest: Identifiable {
   let incognito: Bool
   let tr: (String) -> String
   let select: (SiteWork) -> Void
+  var setSiblings: (([SiteWork]) -> Void)? = nil
   var parent: SiteComment? = nil
   var width: CGFloat = 0
   var translationPage: TranslationPage? = nil
   @State private var selectedReply: SiteComment?
   @State private var sort = "default"
   @State private var orders: [SiteCommentOrder] = []
-  @State private var open = true
+  @State private var open = false
   @State private var showAllComments = false
+  private var hasHiddenComments: Bool {
+    kind == .comments && parent == nil && !showAllComments && entries.count > 3
+  }
   @State private var entries: [DetailEntry] = []
   @State private var nextPage: Int? = 1
   @State private var cursor: PluginOptionValue?
@@ -4542,9 +4678,22 @@ private struct AuthorPlayRequest: Identifiable {
     VStack(alignment: .leading, spacing: 10) {
       if parent == nil {
         HStack {
-          Text(tr(kind == .comments ? "评论" : "相关作品")).font(.headline)
-          Spacer()
-          if kind == .comments && !orders.isEmpty {
+          if kind == .comments {
+            Button { open.toggle() } label: {
+              HStack {
+                Label(tr("评论"), systemImage: "bubble.left.and.bubble.right").font(.headline)
+                Spacer()
+                Image(systemName: open ? "chevron.up" : "chevron.down")
+                  .font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+              }.frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(tr(open ? "收起" : "展开"))
+          } else {
+            Text(tr("相关作品")).font(.headline)
+            Spacer()
+          }
+          if kind == .comments && open && !orders.isEmpty {
             Picker(tr("排序"), selection: Binding(get: {
               sort == "default" ? orders[0].value : sort
             }, set: { value in
@@ -4559,22 +4708,43 @@ private struct AuthorPlayRequest: Identifiable {
               ForEach(orders) { order in Text(tr(order.label)).tag(order.value) }
             }.pickerStyle(.menu)
           }
-          if kind == .comments && (parent == nil || parent?.repliesAvailable == true) && delivered != nil {
+          if kind == .comments && open && delivered != nil {
             Button { refreshing = true; attempt += 1 } label: {
               Image(systemName: "arrow.clockwise").font(.caption)
             }.buttonStyle(ParkCircleGlassButtonStyle(size: 30))
+              .accessibilityLabel(tr("刷新"))
+              .disabled(loading)
           }
         }
       }
+      if kind == .related || parent != nil || open {
+        entriesView.task(id: attempt) { await load() }
+      }
+    }.onAppear { if initiallyExpanded { open = true } }
+    .siteConfirmation(prompt, tr: tr)
+    .parkSheet(item: $selectedReply) { row in
+      VStack(alignment: .leading, spacing: 0) {
+        ParkSubpageHeader(title: tr("回复"), backLabel: tr("返回")) { selectedReply = nil }
+        ScrollView {
+          DetailEntriesPanel(session: session, library: library, site: site, work: work, kind: .comments,
+            locale: locale, incognito: incognito, tr: tr, select: select, parent: row, translationPage: translationPage)
+            .padding()
+        }
+      }
+      .parkPageSurface()
+    }
+  }
+
+  private var entriesView: some View {
       VStack(alignment: .leading, spacing: 10) {
         if kind == .related {
           let relatedWorks: [SiteWork] = entries.compactMap { if case .work(let w) = $0 { return w } else { return nil } }
           if !relatedWorks.isEmpty {
             DetailWorkCards(session: session, library: library, site: site, locale: locale, tr: tr,
-              works: relatedWorks, width: width, translationPage: translationPage, select: select)
+              works: relatedWorks, width: width, translationPage: translationPage, select: { setSiblings?(relatedWorks); select($0) })
           }
         } else {
-          let shownEntries = (parent == nil && !showAllComments && entries.count > 3) ? Array(entries.prefix(3)) : entries
+          let shownEntries = hasHiddenComments ? Array(entries.prefix(3)) : entries
           ForEach(shownEntries) { entry in
             if case .comment(let row) = entry {
               VStack(alignment: .leading, spacing: 6) {
@@ -4594,7 +4764,7 @@ private struct AuthorPlayRequest: Identifiable {
               .parkSurfaceCard(cornerRadius: 12)
             }
           }
-          if parent == nil && !showAllComments && entries.count > 3 {
+          if hasHiddenComments {
             Button {
               withAnimation { showAllComments = true }
             } label: {
@@ -4616,21 +4786,14 @@ private struct AuthorPlayRequest: Identifiable {
           }
         } else if delivered != nil {
           if entries.isEmpty { Text(tr(kind == .comments ? "暂无评论" : "暂无内容")).font(.caption).foregroundStyle(.secondary) }
-          if nextPage != nil && (kind == .related || showAllComments || parent != nil) {
-            Button(tr("加载更多")) { attempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
+          if nextPage != nil && !hasHiddenComments {
+            Button(tr("加载更多")) {
+              if kind == .comments { showAllComments = true }
+              attempt += 1
+            }.buttonStyle(ParkGlassPillButtonStyle())
           }
         }
-      }.task(id: attempt) { await load() }
-    }.siteConfirmation(prompt, tr: tr)
-    .parkSheet(item: $selectedReply) { row in
-      VStack(alignment: .leading) {
-        Button(tr("返回")) { selectedReply = nil }
-        ScrollView {
-          DetailEntriesPanel(session: session, library: library, site: site, work: work, kind: .comments,
-            locale: locale, incognito: incognito, tr: tr, select: select, parent: row, translationPage: translationPage)
-        }
-      }.padding()
-    }
+      }
   }
 
   private func load() async {

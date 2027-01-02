@@ -148,7 +148,7 @@ export function FolderBooks(){
     }catch{failed();}finally{setBusy(false);}
   }
 
-  return <section className="settings-panel">
+  return <section className={'settings-panel' + (current && selected ? ' folder-reader-active' : '')}>
     <h2>{t('只读文件夹')}</h2>
     <p>{t('选择漫画所在的父文件夹，每个子文件夹为一本漫画。')}</p>
     <button type="button" className="chip" disabled={busy} onClick={()=>void refresh()}>{t('添加文件夹')}</button>
@@ -169,12 +169,12 @@ export function FolderBooks(){
         setCurrent({book,index:pageIndex.current});
       }}>{book.name} · {book.pages.length}</button>)}
     </div>}
-    {current&&selected&&<>
+    {current&&selected&&<div className="folder-reader-stage">
       <div className="action-row">
         <button className="chip" onClick={()=>setCurrent(undefined)}>{t('返回')}</button>
       </div>
       <ReadingChrome active>
-        <div className="reader-canvas offline-image-reader">
+        <div className="reader-canvas offline-image-reader folder-reader-canvas">
           <ImageReaderLayout source="" workId="" localOnly title={current.book.name} count={current.book.pages.length}
             initialPage={current.index} pageTransform={()=>undefined} onPageChange={remember}
             renderPage={(index,active,crop)=><FolderImage key={index} file={current.book.pages[index]!} index={index}
@@ -184,7 +184,7 @@ export function FolderBooks(){
               }} />} />
         </div>
       </ReadingChrome>
-    </>}
+    </div>}
   </section>;
 }
 

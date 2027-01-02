@@ -44,6 +44,48 @@ pub(super) fn preferred_line(lines: &[VideoSource]) -> Option<usize> {
     })
 }
 
+/// Keep the original grant indices for playback, recording and download. Only
+/// HLS entries with the same label and resolution are interchangeable mirrors.
+#[cfg(target_os = "windows")]
+#[derive(Record)]
+pub struct HostVideoLine {
+    pub label: String,
+    pub quality: u32,
+    pub preferred: bool,
+    pub indices: Vec<u32>,
+}
+
+#[cfg(target_os = "windows")]
+#[uniffi::export]
+impl VideoLines {
+    pub fn host_options(&self) -> Vec<HostVideoLine> {
+        let preferred = preferred_line(&self.grant);
+        let mut mirrors = std::collections::HashMap::new();
+        let mut choices: Vec<HostVideoLine> = Vec::new();
+        for (index, line) in self.grant.iter().enumerate() {
+            let slot = if line.hls {
+                *mirrors
+                    .entry((&line.label, line.quality))
+                    .or_insert(choices.len())
+            } else {
+                choices.len()
+            };
+            if slot == choices.len() {
+                choices.push(HostVideoLine {
+                    label: line.label.clone(),
+                    quality: line.quality,
+                    preferred: false,
+                    indices: Vec::new(),
+                });
+            }
+            let choice = &mut choices[slot];
+            choice.preferred |= preferred == Some(index);
+            choice.indices.push(index as u32);
+        }
+        choices
+    }
+}
+
 /// 对应 Windows 插件本次 videos(work, episode) 调用；不将带授权的线路地址交给界面。
 #[cfg(target_os = "windows")]
 #[uniffi::export]

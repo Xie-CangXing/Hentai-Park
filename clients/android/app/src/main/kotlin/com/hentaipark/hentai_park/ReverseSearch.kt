@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -679,12 +680,168 @@ internal fun ReverseSearch(store:ProgressStore,prefs:ReaderPreferences,catalog:L
         clipboardError = false
         historyOpen = false
     }
+    val controlsContent: LazyListScope.() -> Unit = {
+        item {
+            Text(tr("寻找图片出处"), style = MaterialTheme.typography.titleMedium)
+            Text(tr("从截图或插画查找出处，再用作品名或番号搜索资源"), Modifier.padding(top = 4.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
+        item {
+            Column {
+                Surface(onClick = { picker.launch("image/*") }, enabled = !preparing,
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                    color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        val current = picture
+                        if (current != null) Image(current.bitmap.asImageBitmap(), tr("选择图片"),
+                            Modifier.fillMaxWidth().height(220.dp))
+                        else Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(painterResource(R.drawable.image_search_action), null, Modifier.size(40.dp), tint = colors.primary)
+                            Text(tr("选择图片"), style = MaterialTheme.typography.titleMedium)
+                            Text(tr("支持截图、插画和照片"), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                        if (preparing) LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth())
+                    }
+                }
+                Text(tr("点击搜索后，图片会上传至所选服务；请勿上传私人或敏感图片"),
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant)
+                FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(ParkGap.xs)) {
+                    ParkTool(tr("粘贴图片"), R.drawable.paste_action, enabled = !preparing) {
+                        val manager = context.getSystemService(android.content.ClipboardManager::class.java)
+                        val clip = manager?.primaryClip
+                        val uri = if (clip != null && clip.itemCount > 0 && clip.description.hasMimeType("image/*"))
+                            clip.getItemAt(0).uri?.takeIf { it.scheme == "content" } else null
+                        if (uri == null) clipboardError = true else prepare { readSearchPicture(context.contentResolver, uri) }
+                    }
+                    ParkTool(tr("反搜历史"), R.drawable.restore_order, enabled = !preparing && pages.values.none { it.busy }) { historyOpen = true }
+                    if(picture!=null){
+                        ParkTool(tr("裁剪图片"), R.drawable.crop_action, enabled = !preparing) { crop = true }
+                        ParkTool(tr("移除图片"), R.drawable.delete_action, enabled = !preparing) {
+                            picture = null; pictureError = false; clipboardError = false; clear()
+                        }
+                    }
+                }
+                if(pictureError)Text(tr("图片无法处理"))
+                if(clipboardError)Text(tr("剪贴板没有可粘贴的图片"))
+                if(historyError)Text(tr("保存失败，请重试"))
+            }
+        }
+        item {
+            ServiceSelection(prefs, null, available, selected, ::select)
+        }
+        for((group,name) in listOf("general" to "通用","gallery" to "本子","anime" to "里番","jav" to "JAV")){
+            val members=services.filter{(it.opt("reverseCategory") as? String ?: "general")==group}
+            if(members.isEmpty())continue
+            val keys=members.map{it.getString("key")}.toSet()
+            item { ServiceSelection(prefs, tr(name), keys, selected, ::select) }
+            item(key = "engines/$group") {
+                FlowRow(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(ParkGap.s)) {
+                    for (site in members) {
+                        val key = site.getString("key")
+                        val enabled = key in selected
+                        val explain = site.optBoolean("vpnHint") || !(site.opt("description") as? String).isNullOrBlank()
+                        ParkFilterChip(
+                            selected = enabled,
+                            onClick = { select(if (enabled) selected - key else selected + key) },
+                            label = { Text(site.optString("name", key)) },
+                            onLongClick = if (explain) ({ info = site }) else null,
+                        )
+                    }
+                }
+            }
+        }
+        item{
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ParkGap.s)){
+                if (busy) ParkSecondaryButton(modifier = Modifier.weight(1f), onClick = ::cancel) { Text(tr("取消")) }
+                else ParkButton(modifier = Modifier.weight(1f), enabled = picture != null && selected.isNotEmpty() && !preparing,
+                    onClick = { confirmUpload = true }) { Text(tr("开始反搜")) }
+            }
+        }
+    }
+    val resultsContent: LazyListScope.() -> Unit = {
+        val withResults=services.filter { pages[it.getString("key")]?.rows?.isNotEmpty()==true }
+        val active=visibleEngine?.takeIf { key->withResults.any { it.getString("key")==key } } ?: withResults.firstOrNull()?.getString("key")
+        val errors=services.filter { pages[it.getString("key")]?.problem!=null }
+        if(errors.isNotEmpty()) item {
+            TextButton(onClick={showErrors=true}) { Text(prefs.tr("{count} 个站点搜索失败",mapOf("count" to errors.size.toString()))) }
+            if(showErrors) AlertDialog(onDismissRequest={showErrors=false},title={Text(tr("加载失败"))},text={LazyColumn {
+                items(errors) { site ->
+                    val key=site.getString("key")
+                    Text(site.optString("name",key))
+                    pages[key]?.let { page -> page.problem?.let { message ->
+                        Failure(message,tr){showErrors=false;fetch(key,page.more)}
+                    } }
+                }
+            }},confirmButton={TextButton(onClick={showErrors=false}) {Text(tr("返回"))}})
+        }
+        if(withResults.isNotEmpty()) item {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                for(site in withResults) {
+                    val key=site.getString("key")
+                    ParkTab(site.optString("name",key), key == active) { visibleEngine = key }
+                }
+            }
+        }
+        for(site in services){
+            val key=site.getString("key");val page=pages[key] ?: continue
+            if(key!=active && (page.rows.isNotEmpty() || page.problem!=null)) continue
+            item{Text(site.optString("name",key),style=MaterialTheme.typography.titleMedium)}
+            if(page.initialResults)item{Text(tr("筛选结果加载超时，当前显示原始匹配结果"))}
+            items(page.rows){row->
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RemoteText(row.getString("title"), prefs.autoTranslate, prefs, MaterialTheme.typography.titleMedium,
+                        selectable = true)
+                    if(!row.isNull("similarity"))Text(tr("相似度 {score}%").replace("{score}",row.get("similarity").toString()))
+                    if(row.optBoolean("uncertain"))Text(tr("服务标记为低可信候选，请核对"))
+                    if(row.optString("description").isNotBlank()) RemoteText(row.getString("description"),
+                        prefs.autoTranslate, prefs, MaterialTheme.typography.bodyMedium, selectable = true)
+                    val pictures = row.optJSONArray("images").objects()
+                    if (pictures.isNotEmpty()) {
+                        val cols = minOf(3, pictures.size)
+                        for (line in pictures.chunked(cols)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (picture in line) {
+                                val url = picture.getString("url")
+                                val label = picture.optString("label").ifBlank { row.getString("title") }
+                                ReverseMatchImage(store, prefs, key, url, label, Modifier.weight(1f).height(96.dp))
+                            }
+                            repeat(cols - line.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    row.optJSONObject("details")?.takeIf { it.length()>0 }?.let { details ->
+                        key(row) { ReverseDetail(tr("原站信息"),details,tr) }
+                    }
+                    Row{
+                        if(row.optString("keyword").isNotBlank())TextButton(onClick={keyword=row.getString("keyword")}){Text(tr("搜索资源"))}
+                        reverseWebUri(row.optString("url"))?.let { uri ->
+                            TextButton(onClick={openReverseWebLink(context,uri,tr("无法打开原站"))}) {
+                                Text(tr(if(row.optBoolean("indirect"))"打开链接" else "打开原站"))
+                            }
+                        }
+                    }
+                }
+            }
+            item{when{
+                page.busy->LinearProgressIndicator(Modifier.fillMaxWidth())
+                page.problem!=null->Failure(page.problem,tr){fetch(key,page.more)}
+                page.more->TextButton(onClick={fetch(key,true)}){
+                    Text(tr(if(handles[key]?.hasContinuation()==true)"加载更多" else "查看全部结果"))
+                }
+                page.cancelled->Text(tr("已取消"))
+                page.rows.isEmpty()->Text(tr("服务未返回候选结果"))
+            }}
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val inset = ((maxWidth - 728.dp) / 2).coerceAtLeast(16.dp)
-        LazyColumn(Modifier.fillMaxWidth(), state = resultList,
-            contentPadding = PaddingValues(horizontal = inset, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (services.isEmpty()) {
+        if (services.isEmpty()) {
+            val inset = ((maxWidth - 728.dp) / 2).coerceAtLeast(16.dp)
+            LazyColumn(
+                Modifier.fillMaxWidth(),
+                state = resultList,
+                contentPadding = PaddingValues(horizontal = inset, vertical = 16.dp),
+            ) {
                 item {
                     LibraryEmptyState(
                         prefs = prefs,
@@ -696,157 +853,46 @@ internal fun ReverseSearch(store:ProgressStore,prefs:ReaderPreferences,catalog:L
                         },
                     )
                 }
-                return@LazyColumn
             }
-            item {
-                Text(tr("寻找图片出处"), style = MaterialTheme.typography.titleMedium)
-                Text(tr("从截图或插画查找出处，再用作品名或番号搜索资源"), Modifier.padding(top = 4.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            }
-            item {
-                Column {
-                    Surface(onClick = { picker.launch("image/*") }, enabled = !preparing,
-                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                        color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            val current = picture
-                            if (current != null) Image(current.bitmap.asImageBitmap(), tr("选择图片"),
-                                Modifier.fillMaxWidth().height(220.dp))
-                            else Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(painterResource(R.drawable.image_search_action), null, Modifier.size(40.dp), tint = colors.primary)
-                                Text(tr("选择图片"), style = MaterialTheme.typography.titleMedium)
-                                Text(tr("支持截图、插画和照片"), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                            }
-                            if (preparing) LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth())
-                        }
-                    }
-                    Text(tr("点击搜索后，图片会上传至所选服务；请勿上传私人或敏感图片"),
-                        Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant)
-                    FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(ParkGap.xs)) {
-                        ParkTool(tr("粘贴图片"), R.drawable.paste_action, enabled = !preparing) {
-                            val manager = context.getSystemService(android.content.ClipboardManager::class.java)
-                            val clip = manager?.primaryClip
-                            val uri = if (clip != null && clip.itemCount > 0 && clip.description.hasMimeType("image/*"))
-                                clip.getItemAt(0).uri?.takeIf { it.scheme == "content" } else null
-                            if (uri == null) clipboardError = true else prepare { readSearchPicture(context.contentResolver, uri) }
-                        }
-                        ParkTool(tr("反搜历史"), R.drawable.restore_order, enabled = !preparing && pages.values.none { it.busy }) { historyOpen = true }
-                        if(picture!=null){
-                            ParkTool(tr("裁剪图片"), R.drawable.crop_action, enabled = !preparing) { crop = true }
-                            ParkTool(tr("移除图片"), R.drawable.delete_action, enabled = !preparing) {
-                                picture = null; pictureError = false; clipboardError = false; clear()
-                            }
-                        }
-                    }
-                    if(pictureError)Text(tr("图片无法处理"))
-                    if(clipboardError)Text(tr("剪贴板没有可粘贴的图片"))
-                    if(historyError)Text(tr("保存失败，请重试"))
-                }
-            }
-            item {
-                ServiceSelection(prefs, null, available, selected, ::select)
-            }
-            for((group,name) in listOf("general" to "通用","gallery" to "本子","anime" to "里番","jav" to "JAV")){
-                val members=services.filter{(it.opt("reverseCategory") as? String ?: "general")==group}
-                if(members.isEmpty())continue
-                val keys=members.map{it.getString("key")}.toSet()
-                item { ServiceSelection(prefs, tr(name), keys, selected, ::select) }
-                item(key = "engines/$group") {
-                    FlowRow(Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(ParkGap.s)) {
-                        for (site in members) {
-                            val key = site.getString("key")
-                            val enabled = key in selected
-                            val explain = site.optBoolean("vpnHint") || !(site.opt("description") as? String).isNullOrBlank()
-                            ParkFilterChip(
-                                selected = enabled,
-                                onClick = { select(if (enabled) selected - key else selected + key) },
-                                label = { Text(site.optString("name", key)) },
-                                onLongClick = if (explain) ({ info = site }) else null,
+        } else if (maxWidth >= 840.dp) {
+            Row(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.weight(0.42f).fillMaxHeight(),
+                    contentPadding = PaddingValues(horizontal = ParkGap.page, vertical = ParkGap.page),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    content = controlsContent,
+                )
+                VerticalDivider(color = colors.outlineVariant)
+                LazyColumn(
+                    Modifier.weight(0.58f).fillMaxHeight(),
+                    state = resultList,
+                    contentPadding = PaddingValues(horizontal = ParkGap.page, vertical = ParkGap.page),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (pages.isEmpty()) {
+                        item {
+                            ParkEmptyState(
+                                icon = R.drawable.image_search_action,
+                                title = tr("寻找图片出处"),
+                                message = tr("选择图片和服务后开始反搜"),
+                                compact = true,
                             )
                         }
+                    } else {
+                        resultsContent()
                     }
                 }
             }
-            item{
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ParkGap.s)){
-                    if (busy) ParkSecondaryButton(modifier = Modifier.weight(1f), onClick = ::cancel) { Text(tr("取消")) }
-                    else ParkButton(modifier = Modifier.weight(1f), enabled = picture != null && selected.isNotEmpty() && !preparing,
-                        onClick = { confirmUpload = true }) { Text(tr("开始反搜")) }
-                }
-            }
-            val withResults=services.filter { pages[it.getString("key")]?.rows?.isNotEmpty()==true }
-            val active=visibleEngine?.takeIf { key->withResults.any { it.getString("key")==key } } ?: withResults.firstOrNull()?.getString("key")
-            val errors=services.filter { pages[it.getString("key")]?.problem!=null }
-            if(errors.isNotEmpty()) item {
-                TextButton(onClick={showErrors=true}) { Text(prefs.tr("{count} 个站点搜索失败",mapOf("count" to errors.size.toString()))) }
-                if(showErrors) AlertDialog(onDismissRequest={showErrors=false},title={Text(tr("加载失败"))},text={LazyColumn {
-                    items(errors) { site ->
-                        val key=site.getString("key")
-                        Text(site.optString("name",key))
-                        pages[key]?.let { page -> page.problem?.let { message ->
-                            Failure(message,tr){showErrors=false;fetch(key,page.more)}
-                        } }
-                    }
-                }},confirmButton={TextButton(onClick={showErrors=false}) {Text(tr("返回"))}})
-            }
-            if(withResults.isNotEmpty()) item {
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    for(site in withResults) {
-                        val key=site.getString("key")
-                        ParkTab(site.optString("name",key), key == active) { visibleEngine = key }
-                    }
-                }
-            }
-            for(site in services){
-                val key=site.getString("key");val page=pages[key] ?: continue
-                if(key!=active && (page.rows.isNotEmpty() || page.problem!=null)) continue
-                item{Text(site.optString("name",key),style=MaterialTheme.typography.titleMedium)}
-                if(page.initialResults)item{Text(tr("筛选结果加载超时，当前显示原始匹配结果"))}
-                items(page.rows){row->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        RemoteText(row.getString("title"), prefs.autoTranslate, prefs, MaterialTheme.typography.titleMedium,
-                            selectable = true)
-                        if(!row.isNull("similarity"))Text(tr("相似度 {score}%").replace("{score}",row.get("similarity").toString()))
-                        if(row.optBoolean("uncertain"))Text(tr("服务标记为低可信候选，请核对"))
-                        if(row.optString("description").isNotBlank()) RemoteText(row.getString("description"),
-                            prefs.autoTranslate, prefs, MaterialTheme.typography.bodyMedium, selectable = true)
-                        val pictures = row.optJSONArray("images").objects()
-                        if (pictures.isNotEmpty()) {
-                            val cols = minOf(3, pictures.size)
-                            for (line in pictures.chunked(cols)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (picture in line) {
-                                    val url = picture.getString("url")
-                                    val label = picture.optString("label").ifBlank { row.getString("title") }
-                                    ReverseMatchImage(store, prefs, key, url, label, Modifier.weight(1f).height(96.dp))
-                                }
-                                repeat(cols - line.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
-                        row.optJSONObject("details")?.takeIf { it.length()>0 }?.let { details ->
-                            key(row) { ReverseDetail(tr("原站信息"),details,tr) }
-                        }
-                        Row{
-                            if(row.optString("keyword").isNotBlank())TextButton(onClick={keyword=row.getString("keyword")}){Text(tr("搜索资源"))}
-                            reverseWebUri(row.optString("url"))?.let { uri ->
-                                TextButton(onClick={openReverseWebLink(context,uri,tr("无法打开原站"))}) {
-                                    Text(tr(if(row.optBoolean("indirect"))"打开链接" else "打开原站"))
-                                }
-                            }
-                        }
-                    }
-                }
-                item{when{
-                    page.busy->LinearProgressIndicator(Modifier.fillMaxWidth())
-                    page.problem!=null->Failure(page.problem,tr){fetch(key,page.more)}
-                    page.more->TextButton(onClick={fetch(key,true)}){
-                        Text(tr(if(handles[key]?.hasContinuation()==true)"加载更多" else "查看全部结果"))
-                    }
-                    page.cancelled->Text(tr("已取消"))
-                    page.rows.isEmpty()->Text(tr("服务未返回候选结果"))
-                }}
+        } else {
+            val inset = ((maxWidth - 728.dp) / 2).coerceAtLeast(16.dp)
+            LazyColumn(
+                Modifier.fillMaxWidth(),
+                state = resultList,
+                contentPadding = PaddingValues(horizontal = inset, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                controlsContent()
+                resultsContent()
             }
         }
     }

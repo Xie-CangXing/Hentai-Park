@@ -122,14 +122,20 @@ impl Section {
                     section.grid.remove_all();
                     section.size.set(None);
                     section.seen.borrow_mut().clear();
+                    if let Some(feed) = &section.clips { *feed.borrow_mut() = Default::default(); }
                 }
                 let previous = section.seen.borrow().len();
                 section.append(rows(&data["items"]));
                 let next = data["cursor"].clone();
-                if data["hasNext"] == true
+                let has_next = data["hasNext"] == true
                     && (next.is_null() || next != cursor)
-                    && (number == 1 || section.seen.borrow().len() > previous)
-                {
+                    && (number == 1 || section.seen.borrow().len() > previous);
+                if let Some(feed) = &section.clips {
+                    feed.borrow_mut().1 = has_next.then(|| json!({
+                        "method":"related", "args":[section.id, {"page":number}], "cursor":next
+                    }));
+                }
+                if has_next {
                     let more = section.clone();
                     actions.append(&button(&section.shell.tr("加载更多"), move || {
                         more.load(number + 1, next.clone())

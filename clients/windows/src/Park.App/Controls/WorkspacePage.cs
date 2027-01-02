@@ -7,7 +7,7 @@ namespace Park.App.Controls;
 // The shell mounts the active tab's navigation beside the page title.
 internal class WorkspacePage : Grid
 {
-    internal Border HistoryHost { get; } = new() { VerticalAlignment = VerticalAlignment.Top };
+    internal Border HistoryHost { get; } = new() { VerticalAlignment = VerticalAlignment.Center };
 
     internal Grid WithHistory(FrameworkElement header)
     {
@@ -33,12 +33,41 @@ internal class WorkspacePage : Grid
         scroll.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         SetRow(scroll, 1);
         Children.Add(scroll);
+        double lastInset = -1;
+        void ApplyMargins(double width)
+        {
+            double inset = width < 720 ? 16 : 24;
+            if (Math.Abs(inset - lastInset) < 0.1) return;
+            lastInset = inset;
+            header.Margin = new Thickness(inset, 12, inset, 12);
+            scroll.MaxWidth = maxWidth + 2 * inset;
+            scroll.Padding = new Thickness(inset, 0, inset, 0);
+        }
+        ApplyMargins(ActualWidth);
+        SizeChanged += (_, args) => ApplyMargins(args.NewSize.Width);
+    }
+
+    internal void SetContentBody(FrameworkElement title, FrameworkElement? actions, FrameworkElement body,
+        double maxWidth = double.PositiveInfinity, Func<ScrollViewer?>? wheelBody = null)
+    {
+        var heading = WithHistory(title);
+        FrameworkElement header = actions == null ? heading : new HeaderPanel(heading, actions);
+        header.MaxWidth = maxWidth;
+        if (wheelBody is not null) HorizontalStrip.ForwardVerticalWheel(header, wheelBody);
+        RowDefinitions.Add(new() { Height = GridLength.Auto });
+        RowDefinitions.Add(new());
+        Children.Add(header);
+        SetRow(body, 1);
+        Children.Add(body);
         void ApplyMargins(double width)
         {
             double inset = width < 720 ? 16 : 24;
             header.Margin = new Thickness(inset, 12, inset, 12);
-            scroll.MaxWidth = maxWidth + 2 * inset;
-            scroll.Padding = new Thickness(inset, 0, inset, 0);
+            if (body is Control control && body is not ListViewBase)
+                control.Padding = new Thickness(inset, 0, inset, 0);
+            else if (body is Panel)
+                body.Margin = new Thickness(inset, 0, inset, 0);
+            if (!double.IsInfinity(maxWidth)) body.MaxWidth = maxWidth + 2 * inset;
         }
         ApplyMargins(ActualWidth);
         SizeChanged += (_, args) => ApplyMargins(args.NewSize.Width);
@@ -77,9 +106,16 @@ internal class WorkspacePage : Grid
         {
             var tools = _actions.DesiredSize;
             var heading = _title.DesiredSize;
-            _title.Arrange(new Rect(0, 0, _stacked ? finalSize.Width : finalSize.Width - tools.Width, heading.Height));
-            _actions.Arrange(new Rect(_stacked ? 0 : finalSize.Width - tools.Width,
-                _stacked ? heading.Height + 8 : (finalSize.Height - tools.Height) / 2, tools.Width, tools.Height));
+            if (_stacked)
+            {
+                _title.Arrange(new Rect(0, 0, finalSize.Width, heading.Height));
+                _actions.Arrange(new Rect(0, heading.Height + 8, finalSize.Width, tools.Height));
+                return finalSize;
+            }
+            var titleWidth = Math.Max(0, finalSize.Width - tools.Width - 12);
+            _title.Arrange(new Rect(0, Math.Max(0, (finalSize.Height - heading.Height) / 2), titleWidth, heading.Height));
+            _actions.Arrange(new Rect(finalSize.Width - tools.Width,
+                Math.Max(0, (finalSize.Height - tools.Height) / 2), tools.Width, tools.Height));
             return finalSize;
         }
     }

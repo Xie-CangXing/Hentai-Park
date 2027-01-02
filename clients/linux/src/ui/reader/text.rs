@@ -290,6 +290,7 @@ pub(super) fn load(
                     .position(|(id, _)| app.pref("novelTheme").as_str() == Some(*id))
                     .unwrap_or(0) as u32,
             );
+            options.append(&label(&app.tr("主题")));
             options.append(&selector);
             let speed = gtk::SpinButton::with_range(0.4, 1.6, 0.1);
             speed.set_value(app.pref_f64("novelSpeechRate").unwrap_or(0.5) * 2.);
@@ -341,13 +342,12 @@ pub(super) fn load(
             let speak = gtk::Button::with_label(&app.tr("朗读"));
             speak.set_tooltip_text(Some(&app.tr("系统朗读")));
             bar.append(&speak);
-            bar.append(
-                &gtk::MenuButton::builder()
-                    .icon_name("view-more-symbolic")
-                    .tooltip_text(app.tr("更多"))
-                    .popover(&extras)
-                    .build(),
-            );
+            let more_btn = gtk::MenuButton::builder()
+                .icon_name("view-more-symbolic")
+                .tooltip_text(app.tr("更多"))
+                .popover(&extras)
+                .build();
+            bar.append(&more_btn);
             let control = speak.downgrade();
             let idle_label = app.tr("朗读");
             let failed_label = app.tr("系统朗读不可用");
@@ -474,6 +474,7 @@ pub(super) fn load(
                 .build();
             content.append(&panel);
             tools::add(
+                &bar,
                 &more,
                 &view,
                 app.clone(),
@@ -484,6 +485,11 @@ pub(super) fn load(
                 preview,
                 panel,
             );
+            if let Some(last) = bar.last_child() {
+                if last != more_btn.clone().upcast::<gtk::Widget>() {
+                    bar.reorder_child_after(&more_btn, Some(&last));
+                }
+            }
             let css = gtk::CssProvider::new();
             view.style_context()
                 .add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -528,6 +534,7 @@ pub(super) fn load(
             let adjust = scroll.vadjustment();
             let weak = view.downgrade();
             let status = column(4);
+            status.set_visible(false);
             content.append(&status);
             let max = *offsets.last().unwrap_or(&0);
             let start = offsets

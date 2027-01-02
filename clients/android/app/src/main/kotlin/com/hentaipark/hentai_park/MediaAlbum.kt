@@ -283,12 +283,12 @@ internal fun MediaAlbum(
                             Box {
                                 fun count(n: Int) = prefs.tr("每行 {count} 个", mapOf("count" to n.toString()))
                                 ParkMenuChip(count(prefs.albumColumns), false, { columnsMenu = true })
-                                DropdownMenu(columnsMenu, { columnsMenu = false }) {
+                                ParkDropdownMenu(columnsMenu, { columnsMenu = false }) {
                                     for (n in 1..6) {
-                                        DropdownMenuItem(
-                                            text = { Text(count(n)) },
-                                            onClick = { columnsMenu = false; persist { prefs.changeAlbumColumns(n) } },
-                                        )
+                                        ParkChoiceMenuItem(
+                                            label = count(n),
+                                            selected = n == prefs.albumColumns,
+                                        ) { columnsMenu = false; persist { prefs.changeAlbumColumns(n) } }
                                     }
                                 }
                             }

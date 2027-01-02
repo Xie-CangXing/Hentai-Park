@@ -59,7 +59,7 @@ export function GameDownloadList({active, onEmpty}: {active:boolean; onEmpty: (e
   if (!items.length && !failure) return null;
   return <section aria-label={t('游戏资源')} className="settings-panel">
     <h2>{t('游戏资源')}</h2>
-    {failure && <p role="alert">{failure} <button type="button" onClick={()=>refresh(n=>n+1)}>{t('重试')}</button></p>}
+    {failure && <p role="alert">{failure} <button type="button" className="chip" onClick={()=>refresh(n=>n+1)}>{t('重试')}</button></p>}
     {items.map(task=>{
       const work='/work/'+[task.source,task.work].map(encodeURIComponent).join('/');
       const params=new URLSearchParams({gameResource:task.resource,gameChannel:task.channel});

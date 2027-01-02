@@ -51,12 +51,14 @@ enum AlbumGrid {
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Button(tr("返回"), action: close).keyboardShortcut(.cancelAction)
-                Text((site.name ?? site.key) + " · " + tr("相册")).font(.headline)
-                Spacer()
-                Button(tr("刷新")) { fetch(reset: true) }.keyboardShortcut("r", modifiers: .command)
+        VStack(alignment: .leading, spacing: 0) {
+            ParkSubpageHeader(title: (site.name ?? site.key) + " · " + tr("相册"), backLabel: tr("返回"), back: close) {
+                Button { fetch(reset: true) } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(ParkCircleGlassButtonStyle())
+                .accessibilityLabel(Text(tr("刷新")))
+                .keyboardShortcut("r", modifiers: .command)
             }
             GeometryReader { area in
                 let visibleColumns = AlbumGrid.columns(preferred: columns, width: area.size.width, tile: tileWidth)
@@ -120,7 +122,9 @@ enum AlbumGrid {
                     }
                 }
             }.parkPageLoading(loading && album.entries.isEmpty && failure == nil).refreshable { fetch(reset: true) }
-        }.padding()
+            .padding(.horizontal)
+        }
+        .parkPageSurface()
         #if os(macOS)
         .frame(minWidth: 460, idealWidth: 720, minHeight: 400, idealHeight: 540)
         #endif
@@ -210,7 +214,15 @@ enum AlbumGrid {
                 SiteDetails(session: session, library: library, site: site, workId: entry.id, preview: nil,
                             locale: locale, incognito: incognito, tr: tr, openedDetail: post, close: close)
             } else if failed {
-                Button(tr("返回"), action: close); Button(tr("重试")) { attempt += 1 }
+                VStack(spacing: 0) {
+                    ParkSubpageHeader(title: entry.title, backLabel: tr("返回"), back: close)
+                    VStack(spacing: ParkGap.m) {
+                        ParkEmptyStateView(icon: "exclamationmark.triangle", title: tr("加载失败"))
+                        Button(tr("重试")) { attempt += 1 }.buttonStyle(ParkGlassPillButtonStyle())
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .parkPageSurface()
             } else { ParkPageLoading() }
         }.task(id: attempt) {
             guard entry.presentation == "post" else { return }

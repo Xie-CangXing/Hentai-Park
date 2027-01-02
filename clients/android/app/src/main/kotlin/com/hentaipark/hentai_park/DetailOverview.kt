@@ -82,8 +82,12 @@ internal fun DetailOverview(item: JSONObject, preview: JSONObject?, site: JSONOb
                 RemoteText(subtitle, translating && !site.optBoolean("metadata"), prefs, MaterialTheme.typography.bodyMedium, silentFailure = true)
             }
             val name=site.optString("name")
-            if(name.isNotBlank()) TextButton(onClick = openSite, contentPadding = PaddingValues(0.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
+            if(name.isNotBlank()) TextButton(
+                onClick = openSite,
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 0.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+            ) {
                 SiteMark(site.optString("key"),site,prefs,18.dp)
                 Spacer(Modifier.width(6.dp))
                 Text(name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
@@ -152,9 +156,8 @@ internal class DetailPrimaryAction(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailActions(
-    siteAction: String?,
     primary: DetailPrimaryAction?,
-    actions: @Composable (showSiteAction: Boolean) -> Unit,
+    actions: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
         val density = LocalDensity.current
@@ -164,8 +167,6 @@ internal fun DetailActions(
         val buttonPadding = 24.dp
         val iconWidth = 18.dp
         val iconGap = 6.dp
-        val showSiteAction = siteAction != null &&
-            48.dp * 3 + ParkGap.s * 3 + buttonPadding * 2 + labelWidth(siteAction) <= maxWidth
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
@@ -192,7 +193,7 @@ internal fun DetailActions(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
                 itemVerticalAlignment = Alignment.CenterVertically,
-            ) { actions(showSiteAction) }
+            ) { actions() }
         }
     }
 }

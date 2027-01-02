@@ -60,7 +60,8 @@ internal fun HomeBar(
     val measure = rememberTextMeasurer()
     val brandStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
     val subscriptions = prefs.tr("订阅")
-    val brandWidth = with(density) { measure.measure("HentaiPark", brandStyle).size.width.toDp() } + 16.dp
+    val brandWidth = with(density) { measure.measure("HentaiPark", brandStyle).size.width.toDp() } + 12.dp
+    val shortBrandWidth = with(density) { measure.measure(prefs.tr("发现"), brandStyle).size.width.toDp() } + 12.dp
 
     BoxWithConstraints(
         modifier = Modifier
@@ -68,8 +69,11 @@ internal fun HomeBar(
             .padding(start = ParkGap.page, end = ParkGap.iconEdge),
     ) {
         val toolbarWidth = if (tabs == null) maxWidth else maxWidth - 320.dp
-        val showShortcuts = toolbarWidth >= maxOf(480.dp, brandWidth + 240.dp)
-        val compactTitle = tabs == null && toolbarWidth < brandWidth + 144.dp
+        val showShortcuts = toolbarWidth >= maxOf(460.dp, brandWidth + 288.dp)
+        val showFilterAction = toolbarWidth >= shortBrandWidth + 192.dp
+        val actionCount = 3 + (if (showFilterAction) 1 else 0) + (if (showShortcuts) 2 else 0)
+        val compactTitle = tabs == null && toolbarWidth < brandWidth + (48.dp * actionCount)
+        val filterLabel = if (activeScope.isEmpty()) prefs.tr("筛选") else "${prefs.tr("筛选")} · $activeScope"
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = (if (tabs == null) Modifier.weight(1f) else Modifier.width(brandWidth))
@@ -80,7 +84,7 @@ internal fun HomeBar(
                         onClickLabel = prefs.tr("返回主页"),
                         onClick = onHome,
                     )
-                    .padding(end = 8.dp),
+                    .padding(end = 4.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
@@ -101,11 +105,19 @@ internal fun HomeBar(
                     tint = colors.onSurfaceVariant,
                 )
             }
+            if (showFilterAction) IconButton(onClick = onOpenScope) {
+                Icon(
+                    painterResource(R.drawable.tune),
+                    contentDescription = filterLabel,
+                    modifier = Modifier.size(22.dp),
+                    tint = if (activeScope.isNotEmpty()) colors.primary else colors.onSurfaceVariant,
+                )
+            }
             if (showShortcuts) IconButton(onClick = onRankings) {
                 Icon(
                     painterResource(R.drawable.ranking_action),
                     contentDescription = prefs.tr("排行榜"),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(22.dp),
                     tint = colors.onSurfaceVariant,
                 )
             }
@@ -113,7 +125,7 @@ internal fun HomeBar(
                 Icon(
                     painterResource(R.drawable.image_search_action),
                     contentDescription = prefs.tr("图片反搜"),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(22.dp),
                     tint = colors.onSurfaceVariant,
                 )
             }
@@ -121,7 +133,7 @@ internal fun HomeBar(
                 Icon(
                     painterResource(R.drawable.search_action),
                     contentDescription = prefs.tr("搜索"),
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                     tint = colors.onSurface,
                 )
             }
@@ -130,73 +142,37 @@ internal fun HomeBar(
                     Icon(
                         painterResource(R.drawable.more_action),
                         contentDescription = prefs.tr("更多"),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                         tint = colors.onSurfaceVariant,
                     )
                 }
-                DropdownMenu(
+                ParkDropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
+                    ParkMenuSection(prefs.tr("发现"))
                     if (!showShortcuts) {
-                        DropdownMenuItem(
-                            text = { Text(prefs.tr("排行榜")) },
-                            leadingIcon = { Icon(painterResource(R.drawable.ranking_action), null) },
-                            onClick = { menuExpanded = false; onRankings() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(prefs.tr("图片反搜")) },
-                            leadingIcon = { Icon(painterResource(R.drawable.image_search_action), null) },
-                            onClick = { menuExpanded = false; onReverseSearch() },
-                        )
+                        ParkMenuItem(prefs.tr("排行榜"), R.drawable.ranking_action) { menuExpanded = false; onRankings() }
+                        ParkMenuItem(prefs.tr("图片反搜"), R.drawable.image_search_action) { menuExpanded = false; onReverseSearch() }
                     }
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (activeScope.isEmpty()) prefs.tr("筛选")
-                                else "${prefs.tr("筛选")} · $activeScope",
-                            )
-                        },
-                        leadingIcon = { Icon(painterResource(R.drawable.tune), null, Modifier.size(20.dp)) },
-                        onClick = { menuExpanded = false; onOpenScope() },
-                    )
-                    if (onAllSites != null) DropdownMenuItem(
-                        text = { Text(prefs.tr("全部站点")) },
-                        leadingIcon = { Icon(painterResource(R.drawable.nav_discovery), null, Modifier.size(20.dp)) },
-                        onClick = { menuExpanded = false; onAllSites() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(prefs.tr("浏览历史")) },
-                        leadingIcon = { Icon(painterResource(R.drawable.restore_order), null, Modifier.size(20.dp)) },
-                        onClick = { menuExpanded = false; onHistory() },
-                    )
-                    HorizontalDivider(color = colors.outlineVariant)
-                    DropdownMenuItem(
-                        text = { Text(prefs.tr("内容翻译")) },
-                        leadingIcon = { Icon(painterResource(R.drawable.translate_action), null, Modifier.size(20.dp)) },
-                        onClick = { menuExpanded = false; onTranslate() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(prefs.tr(if (showBlocked) "隐藏已屏蔽内容" else "显示已屏蔽内容")) },
-                        leadingIcon = {
-                            Icon(
-                                painterResource(if (showBlocked) R.drawable.visibility_off else R.drawable.visibility),
-                                null,
-                                Modifier.size(20.dp),
-                            )
-                        },
-                        onClick = { menuExpanded = false; onToggleBlocked() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(prefs.tr("站点管理")) },
-                        leadingIcon = { Icon(painterResource(R.drawable.grid_action), null) },
-                        onClick = { menuExpanded = false; onManageSites() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(prefs.tr("酒馆")) },
-                        leadingIcon = { Icon(painterResource(R.drawable.settings_read), null, Modifier.size(20.dp)) },
-                        onClick = { menuExpanded = false; onTavern() },
-                    )
+                    if (onAllSites != null) {
+                        ParkMenuItem(prefs.tr("全部站点"), R.drawable.nav_discovery) { menuExpanded = false; onAllSites() }
+                    }
+                    ParkMenuItem(prefs.tr("酒馆"), R.drawable.settings_read) { menuExpanded = false; onTavern() }
+
+                    ParkMenuSection(prefs.tr("显示"), showDivider = true)
+                    if (!showFilterAction) {
+                        ParkMenuItem(filterLabel, R.drawable.tune) { menuExpanded = false; onOpenScope() }
+                    }
+                    ParkMenuItem(prefs.tr("内容翻译"), R.drawable.translate_action) { menuExpanded = false; onTranslate() }
+                    ParkMenuItem(
+                        prefs.tr(if (showBlocked) "隐藏已屏蔽内容" else "显示已屏蔽内容"),
+                        if (showBlocked) R.drawable.visibility_off else R.drawable.visibility,
+                    ) { menuExpanded = false; onToggleBlocked() }
+
+                    ParkMenuSection(prefs.tr("管理"), showDivider = true)
+                    ParkMenuItem(prefs.tr("浏览历史"), R.drawable.restore_order) { menuExpanded = false; onHistory() }
+                    ParkMenuItem(prefs.tr("站点管理"), R.drawable.grid_action) { menuExpanded = false; onManageSites() }
                 }
             }
         }
@@ -379,10 +355,9 @@ internal fun HomeScopeSheet(
         }
     }
     val colors = MaterialTheme.colorScheme
-    ModalBottomSheet(
-        onDismissRequest = { writes.leave(dismiss) },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.panelFill,
+    AdaptiveSheet(
+        onDismiss = { writes.leave(dismiss) },
+        prefs = prefs,
     ) {
         Column(
             modifier = Modifier

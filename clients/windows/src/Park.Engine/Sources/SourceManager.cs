@@ -51,12 +51,15 @@ public sealed partial class SourceManager
 
     private readonly ConcurrentDictionary<string, InstalledSourceRecord> _records = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (string Hash, SourceManifest Manifest)> _probeManifests = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (string Hash, string Code)> _scriptCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, JsonObject> _sourceSettings = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, JsonObject> _sourceStore = new(StringComparer.Ordinal);
     private List<string>? _speedSortedKeys;
     private readonly List<string> _bundledOrder = [];
     private int _orderRevision;
+    private long _changeVersion;
 
+    public long ChangeVersion => Volatile.Read(ref _changeVersion);
     public nint HostWindowHandle { get; set; }
 
     public event Action? SourcesChanged;
@@ -69,6 +72,7 @@ public sealed partial class SourceManager
         _http.SiteRequestHeaders = key => _sourceSettings.TryGetValue(key, out var settings)
             ? SiteRequests.Headers(settings) : new Dictionary<string, string>();
         _cookies = cookies;
+        SourcesChanged += () => Interlocked.Increment(ref _changeVersion);
     }
 
     public IReadOnlyList<InstalledSourceRecord> AllSources => OrderedSources(_speedSortedKeys ?? []);
@@ -364,8 +368,8 @@ public sealed partial class SourceManager
                 firstBatch?.Invoke(prefix);
         }
         var res = await InvokeRawAsync(rec, "feed", [effectiveFeed, req], ct, resume: resume, manualVerification: true,
-            firstBatch: firstBatch != null && page == 1 && string.IsNullOrEmpty(cursor) && resume == null ? Preview : null);
-        return ParseWorkPage(sourceKey, rec.Manifest.Type, res as JsonObject);
+            firstBatch: firstBatch != null && page == 1 && string.IsNullOrEmpty(cursor) && resume == null ? Preview : null).ConfigureAwait(false);
+        return await Task.Run(() => ParseWorkPage(sourceKey, rec.Manifest.Type, res as JsonObject), ct).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<JsonObject>> SearchSuggestionsAsync(string sourceKey, string keyword,
@@ -461,8 +465,8 @@ public sealed partial class SourceManager
     {
         var record = RequireSource(source);
         var options = new JsonObject { ["page"] = page, ["cursor"] = cursor };
-        var response = await InvokeRawAsync(record, "searchLink", [address, options], ct, review: review, resume: resume, manualVerification: review == null);
-        return ParseWorkPage(source, record.Manifest.Type, response as JsonObject);
+        var response = await InvokeRawAsync(record, "searchLink", [address, options], ct, review: review, resume: resume, manualVerification: review == null).ConfigureAwait(false);
+        return await Task.Run(() => ParseWorkPage(source, record.Manifest.Type, response as JsonObject), ct).ConfigureAwait(false);
     }
 
     public async Task<WorkPage> SearchSourceAsync(
@@ -495,8 +499,8 @@ public sealed partial class SourceManager
         if (common is { Count: > 0 }) req["common"] = common.DeepClone();
 
         var res = await InvokeRawAsync(rec, "search", [req], ct, review: review,
-            resume: resume, manualVerification: manualVerification);
-        return ParseWorkPage(sourceKey, rec.Manifest.Type, res as JsonObject);
+            resume: resume, manualVerification: manualVerification).ConfigureAwait(false);
+        return await Task.Run(() => ParseWorkPage(sourceKey, rec.Manifest.Type, res as JsonObject), ct).ConfigureAwait(false);
     }
 
     public async Task<JsonObject> FetchMetadataAsync(string sourceKey, string workId, CancellationToken ct, ReviewSitePage review,
@@ -556,9 +560,9 @@ public sealed partial class SourceManager
 
         var activeManifest = rec.Manifest;
         var res = await InvokeRawAsync(rec, "detail", [workId, previewArg], ct, loaded: manifest => activeManifest = manifest,
-            review: review, resume: resume, manualVerification: manualVerification) as JsonObject
+            review: review, resume: resume, manualVerification: manualVerification).ConfigureAwait(false) as JsonObject
                   ?? throw new SourceError("PARSE", "详情数据无效");
-        return ParseDetail(sourceKey, workId, activeManifest, activeManifest.Capabilities, res);
+        return await Task.Run(() => ParseDetail(sourceKey, workId, activeManifest, activeManifest.Capabilities, res), ct).ConfigureAwait(false);
     }
 
     public async Task<WorkDetail> FetchSubscriptionPostAsync(string source, string target, string id, CancellationToken ct, ReviewSitePage review)
@@ -950,12 +954,12 @@ public sealed partial class SourceManager
         SiteVerification? resume = null, bool manualVerification = false)
     {
         var result = await VideoEntriesAsync(source, work, episode, ct, resume, manualVerification).ConfigureAwait(false);
-        if(GetSource(source)?.Manifest is { Category:"live", Capabilities.Videos:true })return await Park.Native.VideoPlayback.OpenLiveAsync(source,work,result.Manifest,result.Entries,AppPaths.CacheDir,HttpProxy.Instance,AppSettings.Instance.SiteDnsFallback,_js,ct).ConfigureAwait(false);
-        return await Park.Native.VideoPlayback.OpenAsync(source, result.Manifest, result.Entries,
+        var live = GetSource(source)?.Manifest is { Category: "live", Capabilities.Videos: true };
+        return await Park.Native.VideoPlayback.OpenAsync(new(source, work, live ? "_" : episode), live, result.Manifest, result.Entries,
             AppPaths.CacheDir, HttpProxy.Instance, AppSettings.Instance.SiteDnsFallback, _js, ct).ConfigureAwait(false);
     }
 
-    public async Task<Park.Native.Bindings.HostLiveRecording> RenewLiveCaptureAsync(WorkItem work,string directory,CancellationToken ct)
+    public async Task<Park.Native.Bindings.HostLiveRecording> RenewLiveCaptureAsync(WorkItem work, Park.Native.Bindings.HostVideoLine selected, string directory, CancellationToken ct)
     {
         // A second explicit Start requires a new plugin grant. Never retry an expired signed URL in the background.
         var r=await VideoEntriesAsync(work.Source,work.Id,"_",ct).ConfigureAwait(false);
@@ -963,7 +967,9 @@ public sealed partial class SourceManager
             using var request=new Park.Native.Bindings.Request();using var hook=ct.Register(request.Cancel);ct.ThrowIfCancellationRequested();
             using var grant=Park.Native.Bindings.ParkFfiMethods.HostLiveLines(new(work.Source,work.Id,"_"),r.Manifest,r.Entries,AppPaths.CacheDir,HttpProxy.Instance,Park.Native.WindowsTrust.Roots(),AppSettings.Instance.SiteDnsFallback,_js,request);
             using var store=Park.Native.Bindings.ProgressStore.OpenWindowsDatabase(AppPaths.DatabaseFile);
-            return grant.CreateHostRecording(store,grant.PreferredIndex(),work.Title,directory,request);
+            var match = grant.HostOptions().FirstOrDefault(line => line.Label == selected.Label && line.Quality == selected.Quality)
+                ?? throw new InvalidOperationException();
+            return grant.CreateHostRecording(store, match.Indices[0], work.Title, directory, request);
         },ct).ConfigureAwait(false);
     }
 
@@ -1264,13 +1270,23 @@ public sealed partial class SourceManager
         }
         var script = rec.ScriptSha256;
         string code;
-        if (expectedScript is null) code = await File.ReadAllTextAsync(rec.ScriptPath, Encoding.UTF8, ct);
+        if (expectedScript is null)
+        {
+            if (_scriptCache.TryGetValue(rec.ScriptPath, out var cached) && cached.Hash == script)
+                code = cached.Code;
+            else
+            {
+                code = await File.ReadAllTextAsync(rec.ScriptPath, Encoding.UTF8, ct).ConfigureAwait(false);
+                _scriptCache[rec.ScriptPath] = (script, code);
+            }
+        }
         else
         {
-            var bytes = await File.ReadAllBytesAsync(rec.ScriptPath, ct);
+            var bytes = await File.ReadAllBytesAsync(rec.ScriptPath, ct).ConfigureAwait(false);
             if (!rec.Enabled || rec.ScriptSha256 != expectedScript || Convert.ToHexStringLower(SHA256.HashData(bytes)) != expectedScript)
                 throw new SourceError("CONFIG", "站点脚本已更改，请重新打开资源");
             code = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+            _scriptCache[rec.ScriptPath] = (expectedScript, code);
         }
         var pluginOptions = PluginSettings(rec.Key);
         pluginOptions.Remove("siteRequestHeaders");
@@ -1291,7 +1307,7 @@ public sealed partial class SourceManager
         try
         {
             return await _js.InvokeAsync(rec.Key, code, state, method, args, HostWindowHandle, ct, OnLoaded, expectedScript is not null,
-                resume, manualVerification || review != null, firstBatch);
+                resume, manualVerification || review != null, firstBatch).ConfigureAwait(false);
         }
         catch (SourceError error) when (!manualVerification && review != null && resume == null &&
             error.Verification is { } verification)

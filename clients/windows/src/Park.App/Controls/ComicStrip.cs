@@ -33,11 +33,7 @@ internal sealed class ComicStrip : ListView
         requested=page;
         SelectionMode=ListViewSelectionMode.None;
         HorizontalContentAlignment=HorizontalAlignment.Stretch;
-        ItemTemplate=(DataTemplate)XamlReader.Load("""
-            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                <Grid MinHeight="320" MaxWidth="980" />
-            </DataTemplate>
-            """);
+        ItemTemplate = Park.App.Theme.ParkKit.ComicStripSlotTemplate;
         ContainerContentChanging+=BindPage;
         AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, args) =>
         {

@@ -41,7 +41,7 @@ internal static class VerificationView
             var current = AppHost.Instance.Sources.GetSource(verification.Source);
             if (current == null || !verification.CanOpen(current.Key, current.ScriptSha256, current.Enabled, AppSettings.Instance.AdultConfirmed))
             {
-                button.Content = L.Tr("无法打开原站，请稍后重试");
+                ParkKit.SetTonalButtonLabel(button, L.Tr("无法打开原站，请稍后重试"));
                 return;
             }
             button.IsEnabled = false;
@@ -61,7 +61,7 @@ internal static class VerificationView
                 else
                 {
                     verifiedHome = true;
-                    button.Content = L.Tr("重试");
+                    ParkKit.SetTonalButtonLabel(button, L.Tr("重试"));
                 }
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -99,16 +99,34 @@ internal static class VerificationView
         if (window.Content is not Grid root || source is not { Enabled: true }) return false;
         var token = lifetime.Token;
         var page = verification.Page;
-        var panel = new Grid { Background = ParkTheme.Current.Workspace, Padding = new Thickness(16), RowSpacing = 8 };
+        var panel = new Grid { Background = ParkTheme.Current.Workspace, Padding = new Thickness(24, 14, 24, 18), RowSpacing = 8 };
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition());
-        var heading = new TextBlock { Text = source.Manifest.Name + " · " + page.IdnHost, TextWrapping = TextWrapping.Wrap };
-        var notice = new TextBlock { Text = L.Tr("正在加载"), TextWrapping = TextWrapping.Wrap };
+        var heading = new TextBlock
+        {
+            Text = source.Manifest.Name + " · " + page.IdnHost,
+            FontFamily = ParkTheme.SansFont,
+            FontSize = 16,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = ParkTheme.Current.OnSurface,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var notice = new TextBlock
+        {
+            Text = L.Tr("正在加载"),
+            FontFamily = ParkTheme.SansFont,
+            FontSize = 12.5,
+            Foreground = ParkTheme.Current.OnSurfaceVariant,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        notice.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
+            notice.Visibility = string.IsNullOrWhiteSpace(notice.Text) ? Visibility.Collapsed : Visibility.Visible);
         var finish = ParkKit.PrimaryButton(verification.CanResume ? L.Tr("完成并重试") : L.Tr("完成"));
         finish.IsEnabled = false;
         var cancel = ParkKit.TonalButton(L.Tr(browseOnly ? "关闭" : "取消"));
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         if (!browseOnly) buttons.Children.Add(finish);
         buttons.Children.Add(cancel);
         var bar = new Grid { ColumnSpacing = 12 };

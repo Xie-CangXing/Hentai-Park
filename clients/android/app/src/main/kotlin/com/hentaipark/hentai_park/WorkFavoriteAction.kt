@@ -19,7 +19,6 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
     val scope = rememberCoroutineScope()
     val undo = LocalWorkUndo.current
     var saving by remember {mutableStateOf(false)}
-    var saveFailed by remember {mutableStateOf(false)}
     var choosingCategory by rememberSaveable(source,id) { mutableStateOf(false) }
     var similarWork by rememberSaveable(source,id) { mutableStateOf<String?>(null) }
     suspend fun save(categories: List<Long>? = null) {
@@ -33,7 +32,6 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
     if (choosingCategory) FavoriteCategories(store,prefs,source,id,{choosingCategory=false;cancelled()},"收藏到") { categories ->
         save(categories)
         choosingCategory = false
-        saveFailed = false
     }
     fun changeFavorite(checkSimilar: Boolean) {
         val snapshot = summary
@@ -51,9 +49,8 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
                         choosingCategory = true
                     else -> save()
                 }
-                saveFailed = false
             } catch (cancel: CancellationException) { throw cancel }
-            catch (_: StorageException) { saveFailed = true }
+            catch (_: StorageException) { undo.notice("保存失败，请重试") }
             finally { saving = false }
         }
     }
@@ -71,5 +68,4 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
             } })
     }
     trigger(!saving) { changeFavorite(true) }
-    if (saveFailed) Text(prefs.tr("保存失败，请重试"))
 }

@@ -717,7 +717,7 @@ internal sealed class IsolatedSourceRuntime : IAsyncDisposable
                     if (resume != null && scope.Requests != 1) throw new SourceError("BLOCKED", "访问受限");
                     if (envelope["json"]?.GetValue<string>() is not { } encoded)
                         throw new SourceError("PARSE", "站点返回了无效结果");
-                    try { return JsonNode.Parse(encoded); }
+                    try { return await Task.Run(() => JsonNode.Parse(encoded), operation.Token); }
                     catch (JsonException) { throw new SourceError("PARSE", "站点返回了无效结果"); }
                 }
                 using var errDoc = JsonDocument.Parse(envelope["error"]?.ToJsonString() ?? "{}");

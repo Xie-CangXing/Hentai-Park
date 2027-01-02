@@ -18,6 +18,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -258,51 +260,84 @@ internal fun DownloadTaskMenu(store: ProgressStore, row: LibraryWork, info: Down
             catch(_:StorageException) { loadFailed=true }
         }
     }
-    ModalBottomSheet(onDismissRequest={menu=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+    AdaptiveSheet(
+        onDismiss = { menu = false },
+        prefs = prefs,
+    ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            ListItem(headlineContent={Text(row.title,style=MaterialTheme.typography.titleMedium)})
-            val task=loaded
-            if(task==null) {
-                if(loadFailed) Failure("加载失败",prefs::tr) { attempt++ } else LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(
+                text = row.title,
+                modifier = Modifier.padding(horizontal = ParkGap.page, vertical = ParkGap.xs),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val task = loaded
+            if (task == null) {
+                if (loadFailed) Failure("加载失败", prefs::tr) { attempt++ } else LinearProgressIndicator(Modifier.fillMaxWidth())
                 return@Column
             }
-            if(task.chapters.size>1) ListItem(headlineContent={Text(prefs.tr(if(row.media=="video") "管理分集" else "管理章节"))},
-                modifier=Modifier.clickable { menu=false;chapters() })
-            ListItem(headlineContent={Text(prefs.tr("分类"))},modifier=Modifier.clickable { menu=false;categories=true })
-            if(row.media=="comic" && task.completed.isNotEmpty()) ComicExports(row,prefs) { menu=false }
-            if(row.media=="video") {
-                val missing=task.chapters.filter { it.id !in task.completed }
-                if(missing.isNotEmpty()) {
-                    val book=DownloadBook(row.source,row.workId,row.title,row.media,row.contentDomain ?: row.media,null,null)
-                    WorkDownload(store,book,missing,prefs,selectedOnly=true,buttonLabel="选择下载线路") { menu=false;changed() }
+            ParkSheetSection(prefs.tr("管理"))
+            if (task.chapters.size > 1) {
+                ParkSheetAction(
+                    prefs.tr(if (row.media == "video") "管理分集" else "管理章节"),
+                    R.drawable.list_action,
+                ) { menu = false; chapters() }
+            }
+            ParkSheetAction(prefs.tr("分类"), R.drawable.category_action) { menu = false; categories = true }
+
+            if (row.media == "comic" && task.completed.isNotEmpty()) {
+                ParkSheetSection(prefs.tr("导出"), showDivider = true)
+                ComicExports(row, prefs) { menu = false }
+            }
+            if (row.media == "video") {
+                val missing = task.chapters.filter { it.id !in task.completed }
+                val chapter = task.chapters.singleOrNull()?.takeIf { it.id in task.completed }
+                if (missing.isNotEmpty() || chapter != null) {
+                    ParkSheetSection(prefs.tr(if (chapter != null) "导出" else "下载"), showDivider = true)
                 }
-                val chapter=task.chapters.singleOrNull()?.takeIf { it.id in task.completed }
-                if(chapter!=null) {
-                    ListItem(headlineContent={Text(prefs.tr("导出视频文件"))},modifier=Modifier.clickable(enabled=!videoBusy) {
-                        videoError=false
-                        video=VideoExport(chapter.id,task.videoQuality?.toInt() ?: 0)
-                    })
-                    ListItem(headlineContent={Text(prefs.tr("分享"))},modifier=Modifier.clickable(enabled=!videoBusy) {
-                        videoError=false;sharing=true
+                if (missing.isNotEmpty()) {
+                    val book = DownloadBook(row.source, row.workId, row.title, row.media, row.contentDomain ?: row.media, null, null)
+                    WorkDownload(
+                        store, book, missing, prefs,
+                        selectedOnly = true,
+                        buttonLabel = "选择下载线路",
+                        triggerStyle = WorkDownloadTrigger.Sheet,
+                    ) { menu = false; changed() }
+                }
+                if (chapter != null) {
+                    ParkSheetAction(prefs.tr("导出视频文件"), R.drawable.save_action, enabled = !videoBusy) {
+                        videoError = false
+                        video = VideoExport(chapter.id, task.videoQuality?.toInt() ?: 0)
+                    }
+                    ParkSheetAction(prefs.tr("分享"), R.drawable.share_action, enabled = !videoBusy) {
+                        videoError = false; sharing = true
                         scope.launch {
                             try {
-                                val uri=withContext(Dispatchers.IO) {
-                                    ExportFileProvider.grantVideo(context,store,ChapterKey(row.source,row.workId,chapter.id))
+                                val uri = withContext(Dispatchers.IO) {
+                                    ExportFileProvider.grantVideo(context, store, ChapterKey(row.source, row.workId, chapter.id))
                                 }
-                                val share=Intent(Intent.ACTION_SEND).setType(context.contentResolver.getType(uri))
-                                    .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                context.startActivity(Intent.createChooser(share,prefs.tr("分享")))
-                                menu=false
-                            } catch(e:CancellationException) { throw e }
-                            catch(_:Exception) { videoError=true }
-                            finally { sharing=false }
+                                val share = Intent(Intent.ACTION_SEND).setType(context.contentResolver.getType(uri))
+                                    .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                context.startActivity(Intent.createChooser(share, prefs.tr("分享")))
+                                menu = false
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { videoError = true }
+                            finally { sharing = false }
                         }
-                    })
-                    if(videoBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if(videoError) Text(prefs.tr("导出失败，请重试"))
+                    }
+                    if (videoBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page))
+                    if (videoError) Text(
+                        prefs.tr("导出失败，请重试"),
+                        Modifier.padding(horizontal = ParkGap.page, vertical = ParkGap.xs),
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
-            ListItem(headlineContent={Text(prefs.tr("删除"))},modifier=Modifier.clickable { menu=false;delete() })
+            ParkSheetSection(showDivider = true)
+            ParkSheetAction(prefs.tr("删除"), R.drawable.delete_action, destructive = true) { menu = false; delete() }
+            Spacer(Modifier.height(ParkGap.s))
         }
     }
 }

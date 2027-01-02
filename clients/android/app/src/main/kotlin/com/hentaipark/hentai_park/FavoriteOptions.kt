@@ -127,7 +127,7 @@ internal fun FavoriteOptions(prefs: ReaderPreferences, rows: List<LibraryWork>, 
         } catch (e:CancellationException){throw e}
         catch (_:Exception){siteFailure=true}
     }
-    ModalBottomSheet(onDismissRequest={writes.leave(dismiss)}, sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+    AdaptiveSheet(onDismiss = { writes.leave(dismiss) }, prefs = prefs) {
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).horizontalScroll(rememberScrollState()).selectableGroup()) {
             for ((i,label) in listOf("筛选","排序","徽标").withIndex()) ParkTab(prefs.tr(label), tab==i) { tab=i }
         }

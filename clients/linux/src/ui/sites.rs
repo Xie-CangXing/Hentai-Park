@@ -6,6 +6,14 @@ mod rankings;
 mod reverse;
 mod tools;
 
+pub(super) fn rankings_tab(shell: Rc<Shell>) {
+    rankings::open_from_sidebar(shell);
+}
+
+pub(super) fn reverse_tab(shell: Rc<Shell>) {
+    reverse::open_from_sidebar(shell);
+}
+
 pub(super) fn discover(shell: Rc<Shell>) {
     let p = shell.page(&shell.tr("发现"), true);
     loading(&p.body, &shell.app);
@@ -371,7 +379,12 @@ pub(super) fn manage(shell: Rc<Shell>) {
             bar.append(&button(&shell.tr("翻译包管理"), move || {
                 tools::packs(s.clone())
             }));
-            actions.append(&more_menu(&bar, &shell.tr("更多")));
+            let more = more_menu(&bar, &shell.tr("更多"));
+            let more_inner = row(4);
+            more_inner.append(&gtk::Label::new(Some(&shell.tr("更多"))));
+            more_inner.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
+            more.set_child(Some(&more_inner));
+            actions.append(&more);
             let list = column(6);
             let descriptions_for_filter = descriptions.clone();
             let build_shell = shell.clone();
@@ -445,12 +458,16 @@ pub(super) fn manage(shell: Rc<Shell>) {
                                             },
                                         );
                                     });
-                                    action.set_tooltip_text(Some(&build_shell.tr(if up { "上移" } else { "下移" })));
-                                    action.set_icon_name(if up {
+                                    let move_title = build_shell.tr(if up { "上移" } else { "下移" });
+                                    let move_inner = row(4);
+                                    move_inner.append(&gtk::Image::from_icon_name(if up {
                                         "go-up-symbolic"
                                     } else {
                                         "go-down-symbolic"
-                                    });
+                                    }));
+                                    move_inner.append(&gtk::Label::new(Some(&move_title)));
+                                    action.set_child(Some(&move_inner));
+                                    action.set_tooltip_text(Some(&move_title));
                                     action.add_css_class("flat");
                                     action.set_sensitive(false);
                                     line.append(&action);
@@ -675,6 +692,7 @@ fn review_then(
         .transient_for(&shell.window)
         .destroy_with_parent(true)
         .modal(true)
+        .use_header_bar(1)
         .build();
     dialog.add_button(&shell.tr("取消"), gtk::ResponseType::Cancel);
     let reset = data["resetPrivateState"] == true;
@@ -685,7 +703,7 @@ fn review_then(
     let area = dialog.content_area();
     margins(&area, 16);
     if reset {
-        accept.add_css_class("destructive-action");
+        accept.add_css_class("park-danger");
         area.append(&label(&string(m, "key")));
         area.append(&label(&shell.tr("无法核实文件来源。替换后将清除该站点的设置、登录信息、Cookie 和私有数据，需重新登录。书库、阅读进度和下载会保留。")));
     }

@@ -52,16 +52,17 @@ internal static class SiteAccountDialog
         var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
         var progress = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
-        var container = new StackPanel { Spacing = 8 };
+        var container = Park.App.Theme.ParkKit.Form(root);
         container.Children.Add(progress);
         container.Children.Add(message);
         container.Children.Add(panel);
-        var dialog = new ContentDialog { XamlRoot = root, Title = source.Manifest.Name + " · " + L.Tr("站点账号"),
-            CloseButtonText = L.Tr("关闭"), Content = container };
+        var dialog = Park.App.Theme.ParkKit.CreateDialog(root, source.Manifest.Name + " · " + L.Tr("站点账号"),
+            new ScrollViewer { Content = container, MaxHeight = 480 }, close: L.Tr("关闭"));
         using var lifetime = new CancellationTokenSource();
         void ClearSecrets()
         {
             foreach (var secret in panel.Children.OfType<PasswordBox>()) secret.Password = "";
+            foreach (var box in panel.Children.OfType<TextBox>()) box.Text = "";
         }
         dialog.Closed += (_, _) =>
         {
@@ -91,8 +92,15 @@ internal static class SiteAccountDialog
             string Caption(JsonNode? key) => L.TranslatePlugin(manifest.I18n, key?.ToString() ?? "");
             if (status["loggedIn"]!.GetValue<bool>())
             {
-                panel.Children.Add(new TextBlock { Text = status["name"]?.ToString() is { Length: > 0 } name ? name : L.Tr("已登录") });
-                var logout = new Button { Content = L.Tr("退出登录") };
+                panel.Children.Add(new TextBlock
+                {
+                    Text = status["name"]?.ToString() is { Length: > 0 } name ? name : L.Tr("已登录"),
+                    FontFamily = Park.App.Theme.ParkTheme.SansFont,
+                    FontSize = 15,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+                var logout = Park.App.Theme.ParkKit.DangerButton(L.Tr("退出登录"));
                 var confirm = new MenuFlyout();
                 var action = new MenuFlyoutItem { Text = L.Tr("确定") };
                 action.Click += async (_, _) => { confirm.Hide(); await Run(() => Update(null)); };
@@ -105,9 +113,23 @@ internal static class SiteAccountDialog
             }
             else if (form["fields"] is JsonArray fields && fields.Count > 0)
             {
-                panel.Children.Add(new TextBlock { Text = L.Tr("登录信息会发送给原站，登录会话会保存在本机。"), TextWrapping = TextWrapping.Wrap });
+                panel.Children.Add(new TextBlock
+                {
+                    Text = L.Tr("登录信息会发送给原站，登录会话会保存在本机。"),
+                    FontFamily = Park.App.Theme.ParkTheme.SansFont,
+                    FontSize = 12.5,
+                    Foreground = Park.App.Theme.ParkTheme.Current.OnSurfaceVariant,
+                    TextWrapping = TextWrapping.Wrap,
+                });
                 if (form["hint"]?.ToString() is { Length: > 0 } hint)
-                    panel.Children.Add(new TextBlock { Text = Caption(hint), TextWrapping = TextWrapping.Wrap });
+                    panel.Children.Add(new TextBlock
+                    {
+                        Text = Caption(hint),
+                        FontFamily = Park.App.Theme.ParkTheme.SansFont,
+                        FontSize = 12.5,
+                        Foreground = Park.App.Theme.ParkTheme.Current.OnSurfaceVariant,
+                        TextWrapping = TextWrapping.Wrap,
+                    });
                 var inputs = new Dictionary<string, Func<string>>();
                 var fieldsByKey = new Dictionary<string, Control>();
                 var required = new Dictionary<string,string>();
@@ -116,28 +138,26 @@ internal static class SiteAccountDialog
                     if (field["key"]?.ToString() is not { Length: > 0 } key) continue;
                     var label = Caption(field["label"] ?? field["key"]);
                     if (field["optional"]?.GetValue<bool>() != true) required[key] = label;
-                    if (field["secret"]?.GetValue<bool>() == true || form["type"]?.ToString() is "session" or "cookies")
+                    var isSession = form["type"]?.ToString() is "session" or "cookies";
+                    var text = new TextBox
                     {
-                        var secret = new PasswordBox { Header = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap } };
-                        fieldsByKey[key] = secret;
-                        panel.Children.Add(secret); inputs[key] = () => secret.Password;
-                    }
-                    else
-                    {
-                        var text = new TextBox { Header = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap } };
-                        fieldsByKey[key] = text;
-                        panel.Children.Add(text); inputs[key] = () => text.Text;
-                    }
+                        Header = new TextBlock { Text = label, FontFamily = Park.App.Theme.ParkTheme.SansFont, TextWrapping = TextWrapping.Wrap },
+                        FontFamily = isSession || field["secret"]?.GetValue<bool>() == true
+                            ? Park.App.Theme.ParkTheme.MonoFont : Park.App.Theme.ParkTheme.SansFont,
+                        AcceptsReturn = isSession,
+                        TextWrapping = isSession ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                        MaxHeight = isSession ? 120 : double.PositiveInfinity,
+                    };
+                    fieldsByKey[key] = text;
+                    panel.Children.Add(text); inputs[key] = () => text.Text;
                     AutomationProperties.SetName(fieldsByKey[key], label);
                     AutomationProperties.SetIsRequiredForForm(fieldsByKey[key], required.ContainsKey(key));
                 }
-                var login = new Button { Content = L.Tr("登录") };
+                var login = Park.App.Theme.ParkKit.PrimaryButton(L.Tr("登录"));
                 login.Click += async (_, _) =>
                 {
                     if (busy) return;
-                    var missing = required.Where(field => fieldsByKey[field.Key] is PasswordBox
-                        ? inputs[field.Key]().Length == 0
-                        : string.IsNullOrWhiteSpace(inputs[field.Key]())).ToArray();
+                    var missing = required.Where(field => string.IsNullOrWhiteSpace(inputs[field.Key]())).ToArray();
                     foreach (var field in fieldsByKey.Values) AutomationProperties.SetHelpText(field, "");
                     if (missing.Length > 0)
                     {
@@ -182,7 +202,7 @@ internal static class SiteAccountDialog
                 message.StartBringIntoView();
                 if (panel.Children.Count == 0)
                 {
-                    var retry = new Button { Content = L.Tr("重试") };
+                    var retry = Park.App.Theme.ParkKit.TonalButton(L.Tr("重试"), "\uE72C");
                     retry.Click += async (_, _) => await Run(() => ShowStatus());
                     panel.Children.Add(retry);
                 }

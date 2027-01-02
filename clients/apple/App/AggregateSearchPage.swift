@@ -76,7 +76,7 @@ import SwiftUI
   @State private var active: AggregateSearch?
   @State private var rows: [SiteSearchSection] = []
   @State private var group: String?
-  @State private var selected: (site: InstalledSite, item: SiteWork)?
+  @State private var selected: (site: InstalledSite, item: SiteWork, siblings: [SiteWork], page: Int, more: Bool)?
   @State private var suggestedRoute:(site:InstalledSite,word:String)?
   private struct WorkChoice:Identifiable{
     let site:InstalledSite
@@ -319,7 +319,7 @@ import SwiftUI
     ForEach(sections) { section in
       SearchResultSection(session: session, locale: locale, translationPage: translationPage, section: section.row, items: section.items,
         compact: group == nil && rows.count > 1, metadataOnly: metadataOnly, tr: tr,
-        open: { selected = (section.row.site, $0) },
+        open: { selected = (section.row.site, $0, section.items, section.row.page, section.row.hasNext) },
         expand: { group = section.id }, more: { requestMore(section.id) })
     }
     if group == nil {
@@ -409,9 +409,11 @@ import SwiftUI
       }else if let selected, let library = InstalledSources.library {
         if metadataOnly {
           ReferenceDetailPage(session: session, library: library, site: selected.site, id: selected.item.id, locale:locale,incognito:incognito,domain:domain,tr: tr) { self.selected = nil }
-        } else { SiteDetails(session: session, library: library, site: selected.site, workId: selected.item.id,
+        } else { SitePlaybackEntry(session: session, library: library, site: selected.site, workId: selected.item.id,
                     preview: selected.item, locale: locale, incognito: incognito, tr: tr,
-                    libraryPath: libraryDraft?.detail) {
+                    libraryPath: libraryDraft?.detail, siblings: selected.siblings,
+                    more: selected.more && active != nil, aggregate: active, searchPage: selected.page,
+                    hideSearchPreviews: hidePreviews && selected.site.previewContent) {
           libraryDraft?.closeWork()
           self.selected = nil
         } }

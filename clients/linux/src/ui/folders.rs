@@ -144,7 +144,7 @@ fn reload(shell: Rc<Shell>, page: Page, out: gtk::Box, action: Option<(PathBuf, 
                 link.set_hexpand(true);
                 line.append(&link);
                 let (s, p, target) = (shell.clone(), page.clone(), out.clone());
-                line.append(&button(&shell.tr("移除"), move || {
+                let remove_btn = button(&shell.tr("移除"), move || {
                     let (s, p, out, path) = (s.clone(), p.clone(), target.clone(), path.clone());
                     let token = p.scope.token();
                     glib::spawn_future_local(async move {
@@ -160,7 +160,9 @@ fn reload(shell: Rc<Shell>, page: Page, out: gtk::Box, action: Option<(PathBuf, 
                             reload(s, p, out, Some((path, false)));
                         }
                     });
-                }));
+                });
+                remove_btn.add_css_class("park-danger");
+                line.append(&remove_btn);
                 out.append(&line);
             }
         },
@@ -293,7 +295,8 @@ struct Book {
 fn read(shell: Rc<Shell>, root: String, name: String) {
     let page = shell.page(&name, false);
     let path = Path::new(&root).join(&name);
-    let bar = row(6);
+    let bar = row(8);
+    margins(&bar, 8);
     let b = Rc::new(Book {
         shell: shell.clone(),
         page: page.clone(),
@@ -314,15 +317,23 @@ fn read(shell: Rc<Shell>, root: String, name: String) {
         wide: RefCell::default(),
     });
     let retry = gtk::Button::with_label(&shell.tr("重试"));
-    bar.append(&b.prev);
+    let nav_group = row(0);
+    nav_group.add_css_class("linked");
+    nav_group.append(&b.prev);
+    nav_group.append(&b.next);
+    bar.append(&nav_group);
+    b.status.set_valign(gtk::Align::Center);
     bar.append(&b.status);
-    bar.append(&b.next);
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    bar.append(&spacer);
     bar.append(&retry);
     b.split.set_active(shell.app.pref_bool("readerSplitWide"));
     b.cover
         .set_active(shell.app.pref("readerCoverSingle") != false);
     b.cover.set_visible(false);
     for toggle in [&b.dual, &b.cover, &b.split] {
+        toggle.add_css_class("park-pill");
         bar.append(toggle);
         let owner = Rc::downgrade(&b);
         toggle.connect_toggled(move |_| {
@@ -333,6 +344,39 @@ fn read(shell: Rc<Shell>, root: String, name: String) {
             book.show(book.current.get());
         });
     }
+    let full_btn = gtk::Button::with_label(&shell.tr("全屏"));
+    full_btn.set_tooltip_text(Some("F11"));
+    {
+        let win = shell.window.downgrade();
+        full_btn.connect_clicked(move |_| {
+            if let Some(w) = win.upgrade() {
+                if w.is_fullscreen() {
+                    w.unfullscreen();
+                } else {
+                    w.fullscreen();
+                }
+            }
+        });
+    }
+    let full_ref = full_btn.downgrade();
+    let app_ref = shell.app.clone();
+    let full_sig = shell.window.connect_fullscreened_notify(move |w| {
+        if let Some(btn) = full_ref.upgrade() {
+            btn.set_label(&app_ref.tr(if w.is_fullscreen() {
+                "退出全屏"
+            } else {
+                "全屏"
+            }));
+        }
+    });
+    let win_for_cleanup = shell.window.downgrade();
+    let full_sig = RefCell::new(Some(full_sig));
+    page.body.connect_unrealize(move |_| {
+        if let (Some(w), Some(id)) = (win_for_cleanup.upgrade(), full_sig.take()) {
+            w.disconnect(id);
+        }
+    });
+    bar.append(&full_btn);
     page.body.append(&bar);
     let pages = row(4);
     pages.set_homogeneous(true);
@@ -387,7 +431,14 @@ fn read(shell: Rc<Shell>, root: String, name: String) {
         match key {
             gdk::Key::Right | gdk::Key::Page_Down => b.next.emit_clicked(),
             gdk::Key::Left | gdk::Key::Page_Up => b.prev.emit_clicked(),
-            gdk::Key::Escape => b.shell.pop(),
+            gdk::Key::F11 => {
+                if b.shell.window.is_fullscreen() {
+                    b.shell.window.unfullscreen();
+                } else {
+                    b.shell.window.fullscreen();
+                }
+            }
+            gdk::Key::Escape if b.shell.window.is_fullscreen() => b.shell.window.unfullscreen(),
             _ => return glib::Propagation::Proceed,
         }
         glib::Propagation::Stop

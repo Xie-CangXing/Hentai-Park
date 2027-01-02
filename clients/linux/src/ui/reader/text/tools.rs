@@ -9,8 +9,8 @@ fn dialog(view: &gtk::TextView, title: &str) -> Option<(gtk::Window, gtk::Box, S
         .transient_for(&parent)
         .modal(true)
         .destroy_with_parent(true)
-        .default_width(600)
-        .default_height(460)
+        .default_width((parent.width() * 2 / 3).clamp(420, 860))
+        .default_height((parent.height() - 96).clamp(320, 680))
         .build();
     window.set_titlebar(Some(&gtk::HeaderBar::new()));
     let body = column(8);
@@ -27,6 +27,7 @@ fn dialog(view: &gtk::TextView, title: &str) -> Option<(gtk::Window, gtk::Box, S
 }
 
 pub(super) fn add(
+    toolbar: &gtk::Box,
     bar: &gtk::Box,
     view: &gtk::TextView,
     app: Rc<App>,
@@ -57,7 +58,7 @@ pub(super) fn add(
         offsets.clone(),
         translation.clone(),
     );
-    bar.append(&button(&app.tr("书签与标注"), move || {
+    toolbar.append(&button(&app.tr("书签与标注"), move || {
         let Some((window, body, scope)) = dialog(&v, &a.tr("书签与标注")) else {
             return;
         };
@@ -75,7 +76,7 @@ pub(super) fn add(
         window.present();
     }));
     let v = view.clone();
-    bar.append(&button(&app.clone().tr("全文翻译"), move || {
+    toolbar.append(&button(&app.clone().tr("全文翻译"), move || {
         let Some((window, body, scope)) = dialog(&v, &app.tr("全文翻译")) else {
             return;
         };
@@ -276,7 +277,7 @@ impl Notes {
                     }));
                     for (del, caption) in [(false, "保存"), (true, "删除")] {
                         let (n, entry, edit) = (notes.clone(), entry.clone(), edit.clone());
-                        line.append(&button(&notes.app.tr(caption), move || {
+                        let act_btn = button(&notes.app.tr(caption), move || {
                             let note = NovelNote {
                                 id: entry.id.clone(),
                                 uid: entry.uid.clone(),
@@ -307,7 +308,11 @@ impl Notes {
                             } else {
                                 n.save(note, Some(entry.time), false);
                             }
-                        }));
+                        });
+                        if del {
+                            act_btn.add_css_class("park-danger");
+                        }
+                        line.append(&act_btn);
                     }
                 }
                 if count == 0 {

@@ -141,7 +141,7 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     }
     var confirmed by mutableStateOf(data.optBoolean("adultConfirmed"))
         private set
-    var mode by mutableIntStateOf(data.optInt("themeMode", 2))
+    var mode by mutableIntStateOf(data.optInt("themeMode", 0))
         private set
     suspend fun theme(value: Int) { save("themeMode", value); mode = value }
     var accentSeed by mutableLongStateOf(data.optLong("seedColor", 0xFFC96442))
@@ -211,6 +211,13 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
         require(value in 0..10)
         save("preloadPages", value)
         preloadPages = value
+    }
+    var verticalPlaybackMode by mutableStateOf(data.optString("verticalPlaybackMode")
+        .takeIf { it == "standard" || it == "immersive" } ?: "ask")
+        private set
+    suspend fun changeVerticalPlaybackMode(mode: String) {
+        save("verticalPlaybackMode", JSONObject.quote(mode))
+        verticalPlaybackMode = mode
     }
     var shortPreload by mutableIntStateOf(data.optInt("shortVideoPreloadCount",2).coerceIn(0,20))
         private set
@@ -948,11 +955,12 @@ class MainActivity : ComponentActivity() {
             val scheme = remember(dark, prefs.accentSeed) { parkColors(this@MainActivity, dark, prefs.accentSeed) }
             LaunchedEffect(dark, readerSystemBars, novelSystemBarLight, novelSystemBarColor, scheme.surface) {
                 val lightBackground = novelSystemBarLight ?: (!dark && !readerSystemBars)
+                val background = novelSystemBarColor ?: if (readerSystemBars) Color.Black else scheme.surface
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = lightBackground
                 controller.isAppearanceLightNavigationBars = lightBackground
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background.toArgb()))
                 if (android.os.Build.VERSION.SDK_INT < 35) {
-                    val background = novelSystemBarColor ?: if (readerSystemBars) Color.Black else scheme.surface
                     @Suppress("DEPRECATION")
                     window.statusBarColor = background.toArgb()
                     @Suppress("DEPRECATION")

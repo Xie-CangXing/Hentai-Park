@@ -59,11 +59,19 @@ struct ParkApp: App {
         return Color(parkRGB: seed)
     }
 
+    private var loadedThemeMode: Int? {
+        access.privacy.map { $0.themeMode ?? 0 }
+    }
+
     var body: some Scene {
         WindowGroup {
             ProtectedWindow(access: access).environmentObject(downloads).environmentObject(downloads.recordings)
                 .preferredColorScheme(access.colorScheme)
                 .tint(resolvedAccent)
+                .environment(\.parkSeedColor, access.privacy?.seedColor ?? 0)
+                .onChange(of: loadedThemeMode) { mode in
+                    if let mode { applySystemAppearance(mode) }
+                }
             #if os(macOS)
                 .environmentObject(desktop)
             #endif
@@ -83,32 +91,446 @@ struct ParkApp: App {
                 .environmentObject(downloads.recordings)
                 .preferredColorScheme(access.colorScheme)
                 .tint(resolvedAccent)
+                .environment(\.parkSeedColor, access.privacy?.seedColor ?? 0)
+                .onChange(of: loadedThemeMode) { mode in
+                    if let mode { applySystemAppearance(mode) }
+                }
+        }
+        #endif
+    }
+}
+
+@MainActor private func applySystemAppearance(_ themeMode: Int) {
+    // SwiftUI's .preferredColorScheme(nil) can leave UIHostingController/UIWindow/NSWindow stuck on a previous override.
+    DispatchQueue.main.async {
+        #if os(iOS)
+        let style: UIUserInterfaceStyle
+        switch themeMode {
+        case 1: style = .light
+        case 2: style = .dark
+        default: style = .unspecified
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                if window.overrideUserInterfaceStyle != style {
+                    window.overrideUserInterfaceStyle = style
+                }
+                if style == .unspecified,
+                   let root = window.rootViewController,
+                   root.overrideUserInterfaceStyle != .unspecified {
+                    root.overrideUserInterfaceStyle = .unspecified
+                }
+            }
+        }
+        #elseif os(macOS)
+        let appearance: NSAppearance?
+        switch themeMode {
+        case 1: appearance = NSAppearance(named: .aqua)
+        case 2: appearance = NSAppearance(named: .darkAqua)
+        default: appearance = nil
+        }
+        if NSApplication.shared.appearance?.name != appearance?.name {
+            NSApplication.shared.appearance = appearance
+        }
+        if appearance == nil {
+            for window in NSApplication.shared.windows where window.appearance != nil {
+                window.appearance = nil
+            }
         }
         #endif
     }
 }
 
 #if os(macOS)
+@MainActor private final class MainWindowCloseInterceptor: NSObject, NSWindowDelegate {
+    private weak var host: DesktopActivation?
+    nonisolated(unsafe) private weak var originalDelegate: NSWindowDelegate?
+
+    init(host: DesktopActivation, original: NSWindowDelegate?) {
+        self.host = host
+        self.originalDelegate = original
+        super.init()
+    }
+
+    nonisolated override func responds(to aSelector: Selector!) -> Bool {
+        if super.responds(to: aSelector) { return true }
+        guard let original = originalDelegate as NSObjectProtocol? else { return false }
+        return original.responds(to: aSelector)
+    }
+
+    nonisolated override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        if let original = originalDelegate as NSObjectProtocol?, original.responds(to: aSelector) {
+            return original
+        }
+        return super.forwardingTarget(for: aSelector)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let host else { return originalDelegate?.windowShouldClose?(sender) ?? true }
+        return host.handleWindowShouldClose(sender, original: originalDelegate)
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        host?.cancelPendingHide(window)
+        originalDelegate?.windowDidFailToExitFullScreen?(window)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        originalDelegate?.windowWillClose?(notification)
+        if let window = notification.object as? NSWindow {
+            host?.unregisterMainWindow(window)
+        }
+    }
+}
+
 @MainActor private final class DesktopActivation: NSObject, NSApplicationDelegate, ObservableObject {
     @Published private(set) var active = false
+    private weak var access: LibraryAccess?
+    private weak var downloads: DownloadQueue?
+    private let mainWindows = NSHashTable<NSWindow>.weakObjects()
+    private let hiddenWindows = NSHashTable<NSWindow>.weakObjects()
+    private let pendingHideAlpha = NSMapTable<NSWindow, NSNumber>.weakToStrongObjects()
+    private let interceptors = NSMapTable<NSWindow, MainWindowCloseInterceptor>.weakToStrongObjects()
+    private var statusItem: NSStatusItem?
+    private var isTerminating = false
+    private var closePromptOpen = false
+
+    func bind(access: LibraryAccess, downloads: DownloadQueue) {
+        self.access = access
+        self.downloads = downloads
+        syncMenuBar()
+        refreshMenuBarLabels()
+    }
+
+    func registerMainWindow(_ window: NSWindow) {
+        let inserted = !mainWindows.contains(window)
+        mainWindows.add(window)
+        ensureInterceptor(for: window)
+        if inserted {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(windowDidExitFullScreen(_:)),
+                name: NSWindow.didExitFullScreenNotification,
+                object: window
+            )
+        }
+        // SwiftUI may install its window delegate right after viewDidMoveToWindow.
+        Task { @MainActor [weak self, weak window] in
+            guard let self, let window, self.mainWindows.contains(window) else { return }
+            self.ensureInterceptor(for: window)
+        }
+        syncMenuBar()
+    }
+
+    private func ensureInterceptor(for window: NSWindow) {
+        if window.delegate is MainWindowCloseInterceptor { return }
+        let interceptor = MainWindowCloseInterceptor(host: self, original: window.delegate)
+        interceptors.setObject(interceptor, forKey: window)
+        window.delegate = interceptor
+    }
+
+    func unregisterMainWindow(_ window: NSWindow) {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: window)
+        mainWindows.remove(window)
+        hiddenWindows.remove(window)
+        pendingHideAlpha.removeObject(forKey: window)
+        interceptors.removeObject(forKey: window)
+        syncMenuBar()
+    }
 
     func applicationDidBecomeActive(_ notification: Notification) { active = true }
     func applicationWillResignActive(_ notification: Notification) { active = false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !hiddenWindows.allObjects.isEmpty {
+            restoreFromMenuBar()
+            return false
+        }
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        isTerminating = true
+        for window in mainWindows.allObjects {
+            if let sheet = window.attachedSheet {
+                window.endSheet(sheet, returnCode: .abort)
+            }
+        }
+        return .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self)
+        downloads?.recordings.stopAll()
+        removeStatusItem()
+    }
+
+    func handleWindowShouldClose(_ window: NSWindow, original: NSWindowDelegate?) -> Bool {
+        if isTerminating {
+            return original?.windowShouldClose?(window) ?? true
+        }
+        let liveMainWindows = mainWindows.allObjects
+        if liveMainWindows.count > 1 {
+            return original?.windowShouldClose?(window) ?? true
+        }
+        guard let access,
+              let privacy = access.privacy,
+              privacy.adultConfirmed == true,
+              privacy.onboarded == true else {
+            terminateApplication()
+            return false
+        }
+        let action = privacy.resolvedCloseAction
+        if access.locked {
+            if action == .tray {
+                hideToMenuBar(window)
+            } else {
+                terminateApplication()
+            }
+            return false
+        }
+        switch action {
+        case .tray:
+            hideToMenuBar(window)
+            return false
+        case .exit:
+            terminateApplication()
+            return false
+        case .ask:
+            if !closePromptOpen {
+                presentClosePrompt(for: window)
+            }
+            return false
+        }
+    }
+
+    func syncMenuBar() {
+        guard !isTerminating else {
+            removeStatusItem()
+            return
+        }
+        let ready = access?.privacy?.adultConfirmed == true && access?.privacy?.onboarded == true
+        let keepItem = !hiddenWindows.allObjects.isEmpty
+            || (ready && access?.privacy?.resolvedCloseAction == .tray)
+        if keepItem {
+            ensureStatusItem()
+        } else {
+            removeStatusItem()
+        }
+    }
+
+    func refreshMenuBarLabels() {
+        rebuildStatusMenu()
+    }
+
+    private func ensureStatusItem() {
+        if statusItem != nil {
+            rebuildStatusMenu()
+            return
+        }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            if let symbol = NSImage(systemSymbolName: "books.vertical.fill", accessibilityDescription: "HentaiPark") {
+                symbol.isTemplate = true
+                button.image = symbol
+            } else {
+                let fallbackIcon: NSImage? = NSApp.applicationIconImage
+                if let appIcon = fallbackIcon?.copy() as? NSImage {
+                    appIcon.size = NSSize(width: 18, height: 18)
+                    button.image = appIcon
+                }
+            }
+            button.toolTip = "HentaiPark"
+        }
+        statusItem = item
+        rebuildStatusMenu()
+    }
+
+    private func removeStatusItem() {
+        guard let item = statusItem else { return }
+        NSStatusBar.system.removeStatusItem(item)
+        statusItem = nil
+    }
+
+    private func rebuildStatusMenu() {
+        guard let statusItem else { return }
+        let tr: (String) -> String = { key in self.access?.tr(key) ?? key }
+        let menu = NSMenu()
+        let showItem = NSMenuItem(title: tr("显示主窗口"), action: #selector(restoreFromMenuBar), keyEquivalent: "")
+        showItem.target = self
+        menu.addItem(showItem)
+        menu.addItem(.separator())
+        let quitItem = NSMenuItem(title: tr("退出"), action: #selector(quitFromMenuBar), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+        statusItem.menu = menu
+    }
+
+    private func hideToMenuBar(_ window: NSWindow) {
+        guard !isTerminating, !hiddenWindows.contains(window) else { return }
+        hiddenWindows.add(window)
+        ensureStatusItem()
+        if window.styleMask.contains(.fullScreen) {
+            // Let AppKit dismantle the full-screen Space without exposing the
+            // window at its previous desktop size, or hiding other windows.
+            pendingHideAlpha.setObject(NSNumber(value: Double(window.alphaValue)), forKey: window)
+            window.alphaValue = 0
+            window.toggleFullScreen(nil)
+            return
+        }
+        window.orderOut(nil)
+    }
+
+    @objc private func windowDidExitFullScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              pendingHideAlpha.object(forKey: window) != nil else { return }
+        window.orderOut(nil)
+        restoreWindowAlpha(window)
+    }
+
+    private func restoreWindowAlpha(_ window: NSWindow) {
+        guard let alpha = pendingHideAlpha.object(forKey: window) else { return }
+        pendingHideAlpha.removeObject(forKey: window)
+        window.alphaValue = CGFloat(alpha.doubleValue)
+    }
+
+    func cancelPendingHide(_ window: NSWindow) {
+        guard pendingHideAlpha.object(forKey: window) != nil, !isTerminating else { return }
+        hiddenWindows.remove(window)
+        restoreWindowAlpha(window)
+        syncMenuBar()
+    }
+
+    @objc private func restoreFromMenuBar() {
+        guard !isTerminating else { return }
+        let targets = hiddenWindows.allObjects
+        hiddenWindows.removeAllObjects()
+        let windowsToShow = targets.isEmpty ? mainWindows.allObjects : targets
+        for window in windowsToShow {
+            restoreWindowAlpha(window)
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        syncMenuBar()
+    }
+
+    @objc private func quitFromMenuBar() {
+        terminateApplication()
+    }
+
+    @objc private func closeOptionSelected(_ sender: NSButton) {}
+
+    private func terminateApplication() {
+        isTerminating = true
+        NSApp.terminate(nil)
+    }
+
+    private func presentClosePrompt(for window: NSWindow) {
+        closePromptOpen = true
+        let tr: (String) -> String = { key in self.access?.tr(key) ?? key }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = tr("关闭主窗口")
+        alert.informativeText = tr("选择点击关闭按钮时的操作。可随时在设置中更改。")
+
+        let trayButton = NSButton(radioButtonWithTitle: tr("隐藏到菜单栏"), target: self, action: #selector(closeOptionSelected(_:)))
+        trayButton.state = .on
+        let exitButton = NSButton(radioButtonWithTitle: tr("直接退出"), target: self, action: #selector(closeOptionSelected(_:)))
+        exitButton.state = .off
+
+        let stack = NSStackView(views: [trayButton, exitButton])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.layoutSubtreeIfNeeded()
+        stack.setFrameSize(NSSize(width: max(260, stack.fittingSize.width), height: stack.fittingSize.height))
+        alert.accessoryView = stack
+
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = tr("记住我的选择，不再询问")
+        alert.suppressionButton?.state = .off
+
+        let confirm = alert.addButton(withTitle: tr("确定"))
+        confirm.keyEquivalent = "\r"
+        let cancel = alert.addButton(withTitle: tr("取消"))
+        cancel.keyEquivalent = "\u{1b}"
+
+        if window.attachedSheet == nil {
+            alert.beginSheetModal(for: window) { [weak self, weak window] response in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let chosen: WindowCloseAction = trayButton.state == .on ? .tray : .exit
+                    let remember = alert.suppressionButton?.state == .on
+                    self.completeClosePrompt(response: response, chosen: chosen, remember: remember, window: window)
+                }
+            }
+        } else {
+            let response = alert.runModal()
+            let chosen: WindowCloseAction = trayButton.state == .on ? .tray : .exit
+            let remember = alert.suppressionButton?.state == .on
+            completeClosePrompt(response: response, chosen: chosen, remember: remember, window: window)
+        }
+    }
+
+    private func completeClosePrompt(response: NSApplication.ModalResponse,
+                                     chosen: WindowCloseAction,
+                                     remember: Bool,
+                                     window: NSWindow?) {
+        if isTerminating || response != .alertFirstButtonReturn {
+            closePromptOpen = false
+            return
+        }
+        if remember {
+            Task { @MainActor [weak self, weak window] in
+                guard let self else { return }
+                await self.access?.saveCloseAction(chosen)
+                self.closePromptOpen = false
+                guard !self.isTerminating else { return }
+                self.syncMenuBar()
+                switch chosen {
+                case .tray:
+                    if let window { self.hideToMenuBar(window) }
+                case .exit:
+                    self.terminateApplication()
+                case .ask:
+                    break
+                }
+            }
+        } else {
+            closePromptOpen = false
+            switch chosen {
+            case .tray:
+                if let window { hideToMenuBar(window) }
+            case .exit:
+                terminateApplication()
+            case .ask:
+                break
+            }
+        }
+    }
 }
 
 @MainActor private struct DesktopWindowActivity: NSViewRepresentable {
     @Binding var main: Bool
+    var onWindow: ((NSWindow) -> Void)? = nil
 
     func makeNSView(context: Context) -> Monitor {
         let monitor = Monitor()
         monitor.changed = { main = $0 }
+        monitor.onWindow = onWindow
         return monitor
     }
 
-    func updateNSView(_ view: Monitor, context: Context) {}
+    func updateNSView(_ view: Monitor, context: Context) {
+        view.changed = { main = $0 }
+        view.onWindow = onWindow
+    }
 
     final class Monitor: NSView {
         var changed: ((Bool) -> Void)?
+        var onWindow: ((NSWindow) -> Void)?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -117,6 +539,7 @@ struct ParkApp: App {
             let center = NotificationCenter.default
             center.removeObserver(self)
             guard let window else { return }
+            onWindow?(window)
             for name in [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
                 center.addObserver(self, selector: #selector(updateActivity(_:)), name: name, object: window)
             }
@@ -257,6 +680,15 @@ struct ParkApp: App {
             await session.close()
         } catch { failed = true }
     }
+
+    #if os(macOS)
+    func saveCloseAction(_ action: WindowCloseAction) async {
+        while busy {
+            do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
+        }
+        await updatePreference("closeAction", json: "\"\(action.rawValue)\"")
+    }
+    #endif
 
     func finishOnboarding(categories: Set<String>, secureScreen: Bool, blurCovers: Bool) async {
         guard !busy else { return }
@@ -482,18 +914,27 @@ extension View {
             } else { ParkPageLoading() }
         }
         #if os(macOS)
-        .background(DesktopWindowActivity(main: $mainWindow))
+        .background(DesktopWindowActivity(main: $mainWindow, onWindow: { desktop.registerMainWindow($0) }))
+        .onChange(of: access.privacy?.resolvedCloseAction) { _ in desktop.syncMenuBar() }
+        .onChange(of: access.privacy?.onboarded) { _ in desktop.syncMenuBar() }
+        .onChange(of: access.locale) { _ in desktop.refreshMenuBarLabels() }
         #else
         .environment(\.windowSceneIdentifier, sceneIdentifier)
         .background(ScreenCapture(captured: $captured, sceneIdentifier: $sceneIdentifier)
             .allowsHitTesting(false).accessibilityHidden(true))
         #endif
         .onAppear {
+            #if os(macOS)
+            desktop.bind(access: access, downloads: downloads)
+            #endif
             if access.privacy?.adultConfirmed == true { downloads.attach(windowID) }
             Task { await access.load() }
         }
         .onChange(of: access.privacy?.adultConfirmed) { confirmed in
             if confirmed == true { downloads.attach(windowID) } else { downloads.detach(windowID) }
+            #if os(macOS)
+            desktop.syncMenuBar()
+            #endif
         }
         .onDisappear { downloads.detach(windowID) }
     }
@@ -605,6 +1046,7 @@ private extension FocusedValues {
 @MainActor private struct MacSettingsScene: View {
     @ObservedObject var access: LibraryAccess
     @EnvironmentObject private var desktop: DesktopActivation
+    @EnvironmentObject private var downloads: DownloadQueue
     @State private var mainWindow = false
     private var obscured: Bool {
         !access.locked && (!desktop.active || !mainWindow)
@@ -691,9 +1133,12 @@ private extension FocusedValues {
         .frame(minWidth: 680, minHeight: 480)
         .focusScope(settingsScope)
         .task {
+            desktop.bind(access: access, downloads: downloads)
             if access.privacy == nil { await access.load() }
             if session == nil { session = try? await ProgressSession.openApplicationLibrary() }
         }
+        .onChange(of: access.privacy?.resolvedCloseAction) { _ in desktop.syncMenuBar() }
+        .onChange(of: access.locale) { _ in desktop.refreshMenuBarLabels() }
         .onDisappear {
             let opened = session
             session = nil
@@ -811,8 +1256,14 @@ private enum AppleSettingsSection: String, Hashable, CaseIterable, Identifiable 
 
     private var labels: [String] {
         switch self {
-        case .appearance: return ["主题", "强调色", "界面语言", "首页兴趣", "屏幕刷新率", "每行预览数", "优先最新",
-                                  "每行封面数", "相册列数", "收起同一作品的媒体"]
+        case .appearance:
+            let base = ["主题", "强调色", "界面语言", "首页兴趣", "屏幕刷新率", "每行预览数", "优先最新",
+                        "每行封面数", "相册列数", "收起同一作品的媒体"]
+            #if os(macOS)
+            return base + ["窗口", "关闭主窗口时", "每次询问", "隐藏到菜单栏", "直接退出"]
+            #else
+            return base
+            #endif
         case .reading:
             let reading = [
                 "默认阅读模式", "预加载页数", "双页显示", "首页单独显示", "拆分宽页", "页间距", "翻页动画", "裁剪白边",
@@ -872,7 +1323,7 @@ private enum AppleSettingsSection: String, Hashable, CaseIterable, Identifiable 
 }
 
 private enum LibraryDestination {
-    case authorPlaylists, reverseImage
+    case authorPlaylists, reverseImage, history
     case tavernHistory(String)
     case sites, manageSites, localTavern, subscriptions, updates(Int64?), rankings, recordings, categories
     case settings(AppleSettingsSection)
@@ -1138,31 +1589,122 @@ extension View {
         }
     }
 
-    private var wideDetailCanvas: some View {
-        GeometryReader { pane in
-            detailCanvas(availableWidth: pane.size.width)
+    private enum SidebarDestination: Hashable {
+        case discover, rankings
+        case favorites, history, subscriptions, downloads
+        case reverseImage, tavern
+        case manageSites, settings
+    }
+
+    private var sidebarSelection: SidebarDestination {
+        switch destination {
+        case .rankings?: return .rankings
+        case .history?: return .history
+        case .subscriptions?: return .subscriptions
+        case .reverseImage?: return .reverseImage
+        case .localTavern?: return .tavern
+        case .manageSites?: return .manageSites
+        case .settings?: return .settings
+        default:
+            switch group {
+            case 1: return .favorites
+            case 2: return .downloads
+            case 3: return .settings
+            default: return .discover
+            }
         }
     }
 
-    @ViewBuilder private func detailCanvas(availableWidth: CGFloat) -> some View {
-        // Measure the detail pane after the system sidebar has taken its share.
-        let indexWidth: CGFloat = textSize.isAccessibilityCategory ? 360 : min(300, max(248, availableWidth * 0.34))
-        let minimumDetail: CGFloat = textSize.isAccessibilityCategory ? 520 : 420
-        if group == 3 && availableWidth >= indexWidth + minimumDetail + 1 {
-            HStack(spacing: 0) {
-                section(3).frame(width: indexWidth)
-                Divider()
-                Group {
-                    if destination != nil {
-                        detail(showBack: false, hideSettingsHeader: true)
-                    } else {
-                        AppleSettingsPanel(access: access, section: .appearance, session: model.session,
-                                           backupStatus: access.backupStatus, hideHeader: true, back: {})
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private func selectSidebar(_ item: SidebarDestination) {
+        searchPresented = false
+        settingsQuery = ""
+        let targetGroup: Int
+        let targetRoute: LibraryDestination?
+        switch item {
+        case .discover: targetGroup = 0; targetRoute = nil
+        case .rankings: targetGroup = 0; targetRoute = .rankings
+        case .favorites: targetGroup = 1; targetRoute = nil
+        case .history: targetGroup = 1; targetRoute = .history
+        case .subscriptions: targetGroup = 1; targetRoute = .subscriptions
+        case .downloads: targetGroup = 2; targetRoute = nil
+        case .reverseImage: targetGroup = 0; targetRoute = .reverseImage
+        case .tavern: targetGroup = 3; targetRoute = .localTavern
+        case .manageSites: targetGroup = 3; targetRoute = .manageSites
+        case .settings: targetGroup = 3; targetRoute = nil
+        }
+        // Root items share the tab/keyboard restoration path. A direct shortcut
+        // must never inherit the previous reader's anchor or notification parent.
+        let switched = group != targetGroup
+        choose(targetGroup)
+        if targetRoute == nil && switched && sidebarSelection == item { return }
+        // Replacing a reader through a shortcut also invalidates its progress
+        // snapshot. Do not pop a notification parent while changing sections.
+        refreshAfterReading(destination)
+        if targetGroup == 1 { subscriptionParent = nil }
+        if targetGroup == 0, let domain = selectedDomain, access.privacy?.incognito == false {
+            returnDomain = domain
+        }
+        selectedDomain = nil
+        novelAnchor = nil
+        destination = targetRoute
+        if targetRoute == nil { restoreDomain() }
+    }
+
+    private var taggedSidebarSections: some View {
+        Group {
+            Section(header: Text(access.tr("浏览"))) {
+                Label(access.tr("发现"), systemImage: "safari").tag(SidebarDestination.discover)
+                Label(access.tr("排行榜"), systemImage: "chart.bar").tag(SidebarDestination.rankings)
             }
-        } else if destination != nil {
+            Section(header: Text(access.tr("书库"))) {
+                Label(access.tr("收藏"), systemImage: "heart").tag(SidebarDestination.favorites)
+                Label(access.tr("历史"), systemImage: "clock").tag(SidebarDestination.history)
+                Label(access.tr("订阅"), systemImage: "bell").tag(SidebarDestination.subscriptions)
+                Label(access.tr("下载"), systemImage: "arrow.down.circle").tag(SidebarDestination.downloads)
+            }
+            Section(header: Text(access.tr("工具"))) {
+                Label(access.tr("图片反搜"), systemImage: "photo").tag(SidebarDestination.reverseImage)
+                Label(access.tr("酒馆"), systemImage: "person.text.rectangle").tag(SidebarDestination.tavern)
+            }
+            Section(header: Text(access.tr("管理"))) {
+                Label(access.tr("站点管理"), systemImage: "rectangle.stack").tag(SidebarDestination.manageSites)
+                Label(access.tr("设置"), systemImage: "gearshape").tag(SidebarDestination.settings)
+            }
+        }
+    }
+
+    private func legacySidebarButton(_ item: SidebarDestination, title: String, symbol: String) -> some View {
+        Button { selectSidebar(item) } label: {
+            Label(access.tr(title), systemImage: symbol)
+        }
+        .accessibilityAddTraits(sidebarSelection == item ? [.isSelected] : [])
+    }
+
+    private var legacySidebarSections: some View {
+        Group {
+            Section(header: Text(access.tr("浏览"))) {
+                legacySidebarButton(.discover, title: "发现", symbol: "safari")
+                legacySidebarButton(.rankings, title: "排行榜", symbol: "chart.bar")
+            }
+            Section(header: Text(access.tr("书库"))) {
+                legacySidebarButton(.favorites, title: "收藏", symbol: "heart")
+                legacySidebarButton(.history, title: "历史", symbol: "clock")
+                legacySidebarButton(.subscriptions, title: "订阅", symbol: "bell")
+                legacySidebarButton(.downloads, title: "下载", symbol: "arrow.down.circle")
+            }
+            Section(header: Text(access.tr("工具"))) {
+                legacySidebarButton(.reverseImage, title: "图片反搜", symbol: "photo")
+                legacySidebarButton(.tavern, title: "酒馆", symbol: "person.text.rectangle")
+            }
+            Section(header: Text(access.tr("管理"))) {
+                legacySidebarButton(.manageSites, title: "站点管理", symbol: "rectangle.stack")
+                legacySidebarButton(.settings, title: "设置", symbol: "gearshape")
+            }
+        }
+    }
+
+    @ViewBuilder private var wideDetailCanvas: some View {
+        if destination != nil {
             detail(showBack: true).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             section(group).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1181,18 +1723,16 @@ extension View {
             if wide {
                 if #available(iOS 16.0, macOS 13.0, *) {
                     NavigationSplitView {
-                        List(selection: Binding<Int?>(
-                            get: { group },
-                            set: { if let value = $0 { choose(value) } }
+                        List(selection: Binding<SidebarDestination?>(
+                            get: { sidebarSelection },
+                            set: { if let value = $0 { selectSidebar(value) } }
                         )) {
-                            ForEach(labels.indices, id: \.self) { index in
-                                rootLabel(index).tag(index)
-                            }
+                            taggedSidebarSections
                         }
                         .listStyle(.sidebar)
                         .navigationTitle(Text(verbatim: "HentaiPark"))
                         #if os(macOS)
-                        .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 260)
+                        .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 270)
                         #endif
                     } detail: {
                         wideDetailCanvas
@@ -1200,11 +1740,8 @@ extension View {
                 } else {
                     HStack(spacing: 0) {
                         List {
-                            ForEach(labels.indices, id: \.self) { index in
-                                Button { choose(index) } label: { rootLabel(index) }
-                                    .accessibilityAddTraits(group == index ? [.isSelected] : [])
-                            }
-                        }.listStyle(.sidebar).frame(width: 190)
+                            legacySidebarSections
+                        }.listStyle(.sidebar).frame(width: 205)
                         Divider()
                         wideDetailCanvas
                     }
@@ -1252,28 +1789,23 @@ extension View {
                     .environment(\.librarySearchPanel, true)
                     .environmentObject(siteDisplayOrder)
                     .modifier(ParkToastHost(incognito: access.privacy?.incognito == true))
-                    .frame(minWidth: 540, minHeight: 420)
+                    .frame(minWidth: 760, idealWidth: 960, minHeight: 560, idealHeight: 720)
             }
         }
         #endif
         .parkSheet(item: $presentedHistory, onDismiss: restoreDomain) { scope in
-            if let session = model.session {
-                HistoryShelf(session: session, model: model, locale: access.locale, incognito: access.privacy?.incognito == true, tr: access.tr, scope: scope, resume: { work,chapter in
-                    historyNovelAnchor=nil
-                    historyReader = work.source=="tavern-session" ? .tavernHistory(work.workId) : .chapter(ChapterKey(source:work.source,workId:work.workId,chapterId:chapter))
-                })
-                .parkSheetDetents(false)
-                #if os(iOS)
-                .parkFullScreenCover(isPresented:historyReaderPresented){detail(showBack:true,history:true)}
-                #else
-                .parkSheet(isPresented:historyReaderPresented){detail(showBack:true,history:true)}
-                #endif
-            }
+            historyPage(scope: scope).parkSheetDetents(false)
+            #if os(macOS)
+            .frame(minWidth: 720, idealWidth: 900, minHeight: 520, idealHeight: 680)
+            #endif
         }
         .parkSheet(isPresented: $showServiceSettings) {
             if let session = model.session {
                 TavernServicePage(session: session, library: InstalledSources.library, tr: access.tr)
                     .parkSheetDetents()
+                    #if os(macOS)
+                    .frame(minWidth: 620, idealWidth: 740, minHeight: 560, idealHeight: 680)
+                    #endif
             }
         }
         .parkSheet(isPresented: $showingComicExports) {
@@ -1375,9 +1907,37 @@ extension View {
     }
 
     private var sectionPicker: some View {
-        Picker(access.tr("书库"), selection: selection) {
-            ForEach(labels.indices, id: \.self) { index in Text(access.tr(labels[index])).tag(index) }
-        }.pickerStyle(.segmented).labelsHidden().padding()
+        HStack(spacing: ParkGap.xs) {
+            ForEach(labels.indices, id: \.self) { index in
+                let active = group == index
+                Button {
+                    ParkHaptics.selection()
+                    choose(index)
+                } label: {
+                    Label(access.tr(labels[index]), systemImage: symbols[index])
+                        .font(.subheadline.weight(active ? .semibold : .medium))
+                        .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                        .foregroundColor(active ? ParkPalette.onAccent(scheme, seed: access.privacy?.seedColor ?? 0) : ParkPalette.onSurface(scheme))
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(active ? ParkPalette.defaultAccent(scheme, seed: access.privacy?.seedColor ?? 0) : Color.clear)
+                        )
+                        .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? [.isSelected] : [])
+            }
+        }
+        .padding(4)
+        .background(
+            Capsule(style: .continuous)
+                .fill(ParkPalette.surfaceHigh(scheme))
+        )
+        .padding(.horizontal, ParkGap.page)
+        .padding(.vertical, ParkGap.s)
     }
 
     @ViewBuilder private var compact: some View {
@@ -1437,7 +1997,7 @@ extension View {
         }
         #else
         if destination != nil { detail(showBack: true) }
-        else { VStack(alignment: .leading) { sectionPicker; section(group) } }
+        else { VStack(spacing: 0) { sectionPicker; Divider(); section(group) } }
         #endif
     }
 
@@ -1497,28 +2057,56 @@ extension View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: 0)
-                Button { destination = .search(nil, LibrarySearchDraft()) } label: {
-                    Label(access.tr("搜索"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
-                }.buttonStyle(ParkCircleGlassButtonStyle())
-                Button { destination = .subscriptions } label: {
-                    Label(access.tr("订阅"), systemImage: "bell").labelStyle(.iconOnly)
-                }.buttonStyle(ParkCircleGlassButtonStyle())
-                Menu {
-                    Button { destination = .manageSites } label: {
-                        Label(access.tr("站点管理"), systemImage: "slider.horizontal.3")
-                    }.accessibilityIdentifier("home-manage-sites")
-                    Button { destination = .rankings } label: { Label(access.tr("排行榜"), systemImage: "chart.bar") }
-                    Button { destination = .reverseImage } label: { Label(access.tr("图片反搜"), systemImage: "photo") }
-                        .accessibilityIdentifier("reverse-image")
-                    Button { destination = .sites } label: { Label(access.tr("全部站点"), systemImage: "square.grid.2x2") }
-                    Button { presentedHistory = .all } label: { Label(access.tr("浏览历史"), systemImage: "clock") }
-                    Button { homeRefresh += 1 } label: { Label(access.tr("刷新"), systemImage: "arrow.clockwise") }
-                } label: {
-                    Label(access.tr("更多"), systemImage: "ellipsis").labelStyle(.iconOnly)
-                }.buttonStyle(ParkCircleGlassButtonStyle())
+                if #available(iOS 16, macOS 13, *) {
+                    ViewThatFits(in: .horizontal) {
+                        discoveryActions(expanded: true).fixedSize(horizontal: true, vertical: false)
+                        discoveryActions(expanded: false)
+                    }
+                } else {
+                    discoveryActions(expanded: false)
+                }
             }
             .parkGlassGroup(spacing: 0)
         }.padding(.top, ParkGap.s)
+    }
+
+    private func discoveryActions(expanded: Bool) -> some View {
+        HStack(spacing: ParkGap.xs) {
+            let search = Button { destination = .search(nil, LibrarySearchDraft()) } label: {
+                Label(access.tr("搜索"), systemImage: "magnifyingglass")
+            }
+            let subscriptions = Button { destination = .subscriptions } label: {
+                Label(access.tr("订阅"), systemImage: "bell")
+            }
+            if expanded {
+                Group {
+                    search
+                    subscriptions
+                    Button { homeRefresh += 1 } label: { Label(access.tr("刷新"), systemImage: "arrow.clockwise") }
+                }
+                .labelStyle(.titleAndIcon)
+                .buttonStyle(ParkGlassPillButtonStyle())
+            } else {
+                Group { search; subscriptions }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(ParkCircleGlassButtonStyle())
+            }
+            Menu {
+                Button { destination = .manageSites } label: {
+                    Label(access.tr("站点管理"), systemImage: "slider.horizontal.3")
+                }.accessibilityIdentifier("home-manage-sites")
+                Button { destination = .rankings } label: { Label(access.tr("排行榜"), systemImage: "chart.bar") }
+                Button { destination = .reverseImage } label: { Label(access.tr("图片反搜"), systemImage: "photo") }
+                    .accessibilityIdentifier("reverse-image")
+                Button { destination = .sites } label: { Label(access.tr("全部站点"), systemImage: "square.grid.2x2") }
+                Button { presentedHistory = .all } label: { Label(access.tr("浏览历史"), systemImage: "clock") }
+                if !expanded {
+                    Button { homeRefresh += 1 } label: { Label(access.tr("刷新"), systemImage: "arrow.clockwise") }
+                }
+            } label: {
+                Label(access.tr("更多"), systemImage: "ellipsis").labelStyle(.iconOnly)
+            }.buttonStyle(ParkCircleGlassButtonStyle())
+        }
     }
 
     @ViewBuilder private func profileRow(icon: String, title: String, subtitle: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1680,10 +2268,15 @@ extension View {
             VStack(alignment: .leading, spacing: 0) {
                 if index == 1 && !shelf.selecting {
                     HStack(spacing: 12) {
-                        VStack(spacing: 4) {
-                            Text(access.tr("收藏")).font(.title2.bold())
-                            Capsule().fill(Color.accentColor).frame(width: 24, height: 3)
+                        Button {} label: {
+                            VStack(spacing: 4) {
+                                Text(access.tr("收藏")).font(.title2.bold())
+                                Capsule().fill(Color.accentColor).frame(width: 24, height: 3)
+                            }
+                            .frame(minHeight: 44).contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits([.isHeader, .isSelected])
                         Button { destination = .updates(shelf.category) } label: {
                             Text(access.tr("更新")).font(.title3.weight(.medium)).foregroundStyle(.secondary)
                                 .frame(minHeight: 44).contentShape(Rectangle())
@@ -1972,6 +2565,26 @@ extension View {
             }
         }
     }
+    @ViewBuilder private func historyPage(scope: HistoryShelf.Scope, close: (() -> Void)? = nil) -> some View {
+        if let session = model.session {
+            HistoryShelf(session: session, model: model, locale: access.locale,
+                         incognito: access.privacy?.incognito == true, tr: access.tr,
+                         scope: scope, close: close, resume: { work, chapter in
+                historyNovelAnchor = nil
+                historyReader = work.source == "tavern-session"
+                    ? .tavernHistory(work.workId)
+                    : .chapter(ChapterKey(source: work.source, workId: work.workId, chapterId: chapter))
+            })
+            .parkVideoCover(isPresented: historyReaderPresented) {
+                // Break the recursive view type while keeping the shelf and its filters alive.
+                AnyView(detail(showBack: true, history: true))
+                    #if os(macOS)
+                    .frame(minWidth: 720, idealWidth: 920, minHeight: 520, idealHeight: 700)
+                    #endif
+            }
+        }
+    }
+
     @ViewBuilder private func detail(showBack: Bool, history: Bool = false, hideSettingsHeader: Bool = false) -> some View {
         let route = history ? $historyReader : $destination
         let back: () -> Void = history ? {
@@ -1997,6 +2610,8 @@ extension View {
         } else if case .reverseImage? = route.wrappedValue, let session = model.session, let library = InstalledSources.library {
             ReverseImagePage(session: session, library: library, locale: access.locale,
                              incognito: access.privacy?.incognito == true, tr: access.tr, back: back)
+        } else if case .history? = route.wrappedValue, model.session != nil {
+            historyPage(scope: .all, close: back)
         } else if case .authorPlaylists? = route.wrappedValue, let session = model.session, let library = InstalledSources.library {
             SavedAuthorVideoLists(session: session, library: library, incognito: access.privacy?.incognito == true, tr: access.tr, back: back)
         } else if case .recordings? = route.wrappedValue, let session = model.session {
@@ -2027,7 +2642,8 @@ extension View {
         } else if case .work(let onlineWork, let path)? = route.wrappedValue, let session = model.session {
             StoredSiteDetails(session: session, source: onlineWork.source, workId: onlineWork.workId, title: onlineWork.title,
                 locale: access.locale, incognito: access.privacy?.incognito == true, tr: access.tr,
-                libraryPath: access.privacy?.incognito == false ? path : nil, back: back).id(ObjectIdentifier(path))
+                libraryPath: access.privacy?.incognito == false ? path : nil,
+                siblings: playbackRows, resume: playbackResume, back: back).id(ObjectIdentifier(path))
         } else if case .chapter(let key)? = route.wrappedValue, let session = model.session, let work = model.works?.first(where: {
             $0.source == key.source && $0.workId == key.workId
         }) {
@@ -2053,26 +2669,36 @@ extension View {
                              isLive: work.contentDomain == "live",
                              episodes: work.contentDomain == "live" ? [] : work.chapters,
                              verticalEpisodes: work.contentDomain == "aiDrama",
-                             selectEpisode: { route.wrappedValue = .chapter($0) })
+                             selectEpisode: { route.wrappedValue = .chapter($0) },
+                             verticalItem: ["aiDrama", "shortvideo"].contains(work.contentDomain ?? "") ?
+                                VerticalMovieItem(session: session, source: work.source, id: work.workId, locale: access.locale,
+                                    library: online, site: nil, summary: nil, stored: work) : nil)
                     .id(MovieReader.identity(key, sequence: work.contentDomain != "live"))
             } else {
                 PageReader(incognito:access.privacy?.incognito==true,tr:access.tr,session:session,key:key,work:work,showBack:showBack,back:back,library:online,changeChapter: { route.wrappedValue = .chapter($0) }).id(key)
             }
         } else if route.wrappedValue != nil {
-            VStack {
-                Button(access.tr("返回"), action: back)
+            VStack(spacing: 0) {
+                ParkSubpageHeader(title: "", backLabel: access.tr("返回"), back: back)
                 if model.session == nil && !model.failed {
                     ParkPageLoading()
                 } else {
-                    Text(access.tr("加载失败"))
-                    Button(access.tr("重试")) { retry += 1 }
+                    ParkEmptyStateView(icon: "exclamationmark.triangle", title: access.tr("加载失败"))
+                    Button(access.tr("重试")) { retry += 1 }.buttonStyle(ParkGlassPillButtonStyle())
                 }
             }
+            .parkPageSurface()
         } else { Text(access.tr("选择作品")).foregroundColor(.secondary) }
     }
 
     private var historyReaderPresented:Binding<Bool> {
-        Binding(get:{historyReader != nil},set:{shown in if !shown{historyReader=nil;historyNovelAnchor=nil}})
+        Binding(get: { historyReader != nil }, set: { shown in
+            if !shown {
+                refreshAfterReading(historyReader)
+                historyReader = nil
+                historyNovelAnchor = nil
+            }
+        })
     }
     private func refreshAfterReading(_ previous: LibraryDestination?) {
         switch previous {
@@ -2105,11 +2731,23 @@ extension View {
         restoreDomain()
     }
 
+    @State private var playbackResume: String?
+    private var playbackRows: [LibraryWork] {
+        let rows = model.works ?? []
+        return group == 1 ? shelf.rows(rows) : rows.filter { $0.historyMs != nil && !model.hiddenHistory.contains($0.libraryID) }
+    }
+
     private func showDetails(_ work:LibraryWork){
+        playbackResume = nil
         destination = work.source == "tavern-session" ? .tavernHistory(work.workId) : .work(work, LibraryDetailPath())
     }
     private func open(_ work: LibraryWork, _ chapter: String) {
         if work.source=="tavern-session"{destination = .tavernHistory(work.workId);return}
+        if !work.downloaded && (work.contentDomain == "shortvideo" || work.contentDomain == "aiDrama") {
+            showDetails(work)
+            playbackResume = chapter
+            return
+        }
         destination = .chapter(ChapterKey(source: work.source, workId: work.workId, chapterId: chapter))
     }
 }
@@ -3394,10 +4032,11 @@ private struct HomePreviewRetries {
                                         }
                                     }
                                 } label: {
-                                    Image(systemName: "slider.horizontal.3")
+                                    Image(systemName: "rectangle.stack")
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
                                 }
+                                .accessibilityLabel(Text(tr("选择展示站点")))
                             }
                             if rows.count > 1 {
                                 Button(tr(isExpanded ? "收起" : "展开")) {
@@ -3507,7 +4146,7 @@ private struct HomePreviewRetries {
         }
         #else
         .parkSheet(item: $selectedDomain, onDismiss: continueFromDomain) { option in
-            domainPage(for: option).frame(minWidth: 520, minHeight: 460)
+            domainPage(for: option).frame(minWidth: 760, idealWidth: 960, minHeight: 560, idealHeight: 720)
         }
         #endif
     }
@@ -3566,7 +4205,7 @@ private struct HomePreviewRetries {
                                 .accessibilityIdentifier("featured-site:" + site.key)
                             }
                         } label: {
-                            Label(tr("选择展示站点"), systemImage: "slider.horizontal.3")
+                            Label(tr("选择展示站点"), systemImage: "rectangle.stack")
                         }
                         .accessibilityIdentifier("choose-featured-site:" + option.id)
                     }
@@ -3866,8 +4505,9 @@ private struct HomePreviewRetries {
             }
         }.siteConfirmation(prompt, tr: tr)
         .parkSheet(item: $selected) { work in
-            SiteDetails(session: session, library: library, site: site, workId: work.id, preview: showingSnapshot ? nil : work, locale: locale,
-                        incognito: incognito, tr: tr, close: { selected = nil })
+            SitePlaybackEntry(session: session, library: library, site: site, workId: work.id, preview: showingSnapshot ? nil : work, locale: locale,
+                        incognito: incognito, tr: tr, siblings: works, homePage: showingSnapshot ? 0 : pageNumber,
+                        cursor: cursor, visited: cursorHistory, more: showingSnapshot || hasNext, close: { selected = nil })
             #if os(macOS)
             .frame(minWidth: 440, minHeight: 360)
             #endif
@@ -3897,7 +4537,8 @@ private struct MissingRestoredSite:Identifiable {
 
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
-            HStack{Text(tr("内置站点")).font(.headline);Spacer();Button(tr("返回"),action:close)}
+            ParkSubpageHeader(title: tr("内置站点"), backLabel: tr("返回"), back: close)
+                .padding(.horizontal, -16)
             Text(verbatim:item.id).font(.caption).textSelection(.enabled)
             ScrollView {VStack(alignment:.leading,spacing:10) {
                 if !loading, let review {reviewFields(review)}
@@ -4427,7 +5068,6 @@ private struct AppleSettingsForm<Content: View>: View {
     }
     @State private var dictionaries = false
     @State private var searchTranslationSettings=false
-    @State private var shortVideoSettings = false
     @State private var runtimeLog = false
     @State private var subscriptionSettings = false
     #if os(macOS)
@@ -4495,6 +5135,18 @@ private struct AppleSettingsForm<Content: View>: View {
             }
         }
         #if os(macOS)
+        Section(header: Text(access.tr("窗口"))) {
+            Picker(access.tr("关闭主窗口时"), selection: Binding(
+                get: { access.privacy?.resolvedCloseAction ?? .ask },
+                set: { action in
+                    Task { await access.updatePreference("closeAction", json: "\"\(action.rawValue)\"") }
+                }
+            )) {
+                Text(access.tr("每次询问")).tag(WindowCloseAction.ask)
+                Text(access.tr("隐藏到菜单栏")).tag(WindowCloseAction.tray)
+                Text(access.tr("直接退出")).tag(WindowCloseAction.exit)
+            }.pickerStyle(.menu).accessibilityIdentifier("settings-close-action")
+        }
         Section {
             Button(access.tr("屏幕刷新率")) {
                 guard let panel = FileManager.default.urls(for: .preferencePanesDirectory, in: .systemDomainMask).first else {
@@ -4671,10 +5323,8 @@ private struct AppleSettingsForm<Content: View>: View {
             if section == .searchTranslation, session != nil, InstalledSources.library != nil {
                 searchSettings
             }
-            if section == .shortVideo, session != nil, InstalledSources.library != nil {
-                Section(header: Text(access.tr("短视频"))) {
-                    Button(access.tr("短视频设置")) { shortVideoSettings = true }
-                }
+            if section == .shortVideo, let session, InstalledSources.library != nil {
+                ShortVideoLimitSection(session: session, tr: access.tr)
             }
             if section == .about {
                 Section(header: Text(access.tr("关于"))) {
@@ -4697,7 +5347,7 @@ private struct AppleSettingsForm<Content: View>: View {
                 SubscriptionPage(session: session, locale: access.locale, incognito: access.privacy?.incognito == true,
                     tr: access.tr, back: { subscriptionSettings = false }, fromSettings: true)
                 #if os(macOS)
-                .frame(minWidth: 460, minHeight: 390)
+                .frame(minWidth: 580, idealWidth: 700, minHeight: 460, idealHeight: 580)
                 #endif
             }
         }
@@ -4708,9 +5358,6 @@ private struct AppleSettingsForm<Content: View>: View {
             if let session, let library = InstalledSources.library {
                 AppleTagPacks(session: session, library: library, initialLocale: access.locale, tr: access.tr)
             }
-        }
-        .parkSheet(isPresented: $shortVideoSettings) {
-            if let session { ShortVideoSettings(session: session, tr: access.tr, close: { shortVideoSettings = false }) }
         }
         .parkSheet(isPresented: $runtimeLog) {
             if let session { AppleRuntimeLogPage(session: session, tr: access.tr) }

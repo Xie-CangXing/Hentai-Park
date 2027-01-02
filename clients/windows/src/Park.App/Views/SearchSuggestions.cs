@@ -28,7 +28,7 @@ internal static class SearchSuggestions
 
     internal static Expander ExclusionControl(string? category = null, bool metadataOnly = false, Action<int>? changed = null)
     {
-        var panel = new StackPanel { Spacing = 6 };
+        var panel = new StackPanel { Spacing = 8 };
         var control = new Expander { Header = L.Tr("参与搜索的站点"), Content = panel,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch };
         void Update()
@@ -43,20 +43,48 @@ internal static class SearchSuggestions
         {
             panel.Children.Clear();
             var settings = AppSettings.Instance;
-            var excluded = settings.AggregateExcluded.ToHashSet(StringComparer.Ordinal);
-            foreach (var source in Targets(category, metadataOnly, all: true))
+            var allSources = Targets(category, metadataOnly, all: true);
+            var checks = new List<(string Key, CheckBox Box)>(allSources.Count);
+            var toggleAll = Park.App.Theme.ParkKit.QuietButton(L.Tr("全选"));
+            void RefreshToggleLabel()
             {
-                var check = new CheckBox { Content = source.Manifest.Name, IsChecked = !excluded.Contains(source.Key) };
+                var allChecked = checks.Count > 0 && checks.All(c => c.Box.IsChecked == true);
+                Park.App.Theme.ParkKit.SetTonalButtonLabel(toggleAll, L.Tr(allChecked ? "取消全选" : "全选"));
+            }
+            toggleAll.Click += (_, _) =>
+            {
+                var selectAll = !checks.All(c => c.Box.IsChecked == true);
+                var current = settings.AggregateExcluded.ToHashSet(StringComparer.Ordinal);
+                foreach (var (key, box) in checks)
+                {
+                    box.IsChecked = selectAll;
+                    if (selectAll) current.Remove(key);
+                    else current.Add(key);
+                }
+                settings.AggregateExcluded = current.Order(StringComparer.Ordinal).ToArray();
+                RefreshToggleLabel();
+                Update();
+            };
+            panel.Children.Add(toggleAll);
+            var wrap = new Park.App.Controls.FlowWrapPanel { HorizontalSpacing = 12, VerticalSpacing = 6 };
+            var excluded = settings.AggregateExcluded.ToHashSet(StringComparer.Ordinal);
+            foreach (var source in allSources)
+            {
+                var check = new CheckBox { Content = source.Manifest.Name, IsChecked = !excluded.Contains(source.Key), MinWidth = 0 };
                 check.Click += (_, _) =>
                 {
                     var current = settings.AggregateExcluded.ToHashSet(StringComparer.Ordinal);
                     if (check.IsChecked == true) current.Remove(source.Key);
                     else current.Add(source.Key);
                     settings.AggregateExcluded = current.Order(StringComparer.Ordinal).ToArray();
+                    RefreshToggleLabel();
                     Update();
                 };
-                panel.Children.Add(check);
+                checks.Add((source.Key, check));
+                wrap.Children.Add(check);
             }
+            panel.Children.Add(wrap);
+            RefreshToggleLabel();
         };
         return control;
     }

@@ -92,11 +92,19 @@ async fn mount(
     stage.set_child(Some(&view));
     stage.set_vexpand(true);
     layout.append(&stage);
-    let scroll = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Automatic)
-        .vscrollbar_policy(gtk::PolicyType::Never)
+    let bar = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .row_spacing(4)
+        .column_spacing(6)
+        .min_children_per_line(1)
+        .max_children_per_line(4)
         .build();
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let add_action = |action: &gtk::Widget| {
+        bar.insert(action, -1);
+        if let Some(child) = action.parent().and_downcast::<gtk::FlowBoxChild>() {
+            child.set_focusable(false);
+        }
+    };
     let pad = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     let toggle = gtk::ToggleButton::with_label(&app.tr("显示虚拟按键"));
     pad.set_visible(false);
@@ -110,7 +118,7 @@ async fn mount(
             "显示虚拟按键"
         }));
     });
-    bar.append(&toggle);
+    add_action(toggle.upcast_ref());
     let overlay = gtk::ScrolledWindow::builder()
         .child(&pad)
         .vscrollbar_policy(gtk::PolicyType::Never)
@@ -133,7 +141,7 @@ async fn mount(
             }
         }
     });
-    bar.append(&full);
+    add_action(full.upcast_ref());
     let origin = url.origin().ascii_serialization();
     let ctrl = Rc::new(Cell::new(false));
     for (caption, key) in [
@@ -265,10 +273,9 @@ async fn mount(
                 row.set_sensitive(true);
             });
         });
-        bar.append(&b);
+        add_action(b.upcast_ref());
     }
-    scroll.set_child(Some(&bar));
-    layout.append(&scroll);
+    layout.append(&bar);
     window.set_child(Some(&layout));
     let weak = view.downgrade();
     window.connect_close_request(move |_| {

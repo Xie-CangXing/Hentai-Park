@@ -3,6 +3,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } fr
 import { confirmAction, showToast } from '@hentai-park/design-system';
 import { api, request, ApiError } from './api.js';
 import { t, useLanguage } from './i18n.js';
+import { useTavernLeaveCheck } from './tavern-leave.js';
 import { TavernMessages } from './tavern-messages.js';
 import { TavernComposer, type ComposerHandle } from './tavern-composer.js';
 // 读取实例的无痕状态，切换模式时销毁临时会话。
@@ -456,7 +457,7 @@ function ChatSession({
     }
   };
 
-  const hasUnsaved = () => !!pendingSave || composer.current?.flush() === false ||
+  const hasUnsaved = () => !!pendingSave || (privateSession && composer.current?.hasText()) || composer.current?.flush() === false ||
     (editing !== undefined && editText !== rows[editing]?.content) ||
     stableStringify(rows) !==
       stableStringify(conversation.messages ?? (initialGreeting ? [{ role: 'assistant', content: initialGreeting }] : [])) ||
@@ -572,15 +573,13 @@ function ChatSession({
   // Keep the conversation mounted on SPA navigation, including repeated browser backs.
   const warnPending = () => showToast(t('进度尚未保存'), 'warning');
   useBackDismissable(!!pendingSave, warnPending, true);
-  useEffect(() => {
-    if (!pendingSave) return;
-    const block = (event: Event) => {
-      event.preventDefault();
+  useTavernLeaveCheck('chat', () => {
+    if (pendingSave) {
       warnPending();
-    };
-    window.addEventListener('hp:before-navigate', block);
-    return () => window.removeEventListener('hp:before-navigate', block);
-  }, [pendingSave]);
+      return 'block';
+    }
+    return busy || hasUnsaved() ? 'confirm' : 'allow';
+  });
 
   const container = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -611,14 +610,28 @@ function ChatSession({
   }, []);
 
   const focusConnection = useRef(false);
+  const openedByUser = useRef(false);
   const connectionPanel = useRef<HTMLDetailsElement>(null);
   const followTail = useRef(true);
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const [sideBySide, setSideBySide] = useState(false);
+  const [toolsPreference, setToolsOpen] = useState<boolean>();
+  const toolsOpen = toolsPreference ?? sideBySide;
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      // Account for both navigation and the resource list before docking.
+      setSideBySide(!!entry && entry.contentRect.width >= 640 && innerWidth >= 840);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const settingsToggle = useRef<HTMLButtonElement>(null);
   const settingsClose = useRef<HTMLButtonElement>(null);
   const settingsDialog = useRef<HTMLDialogElement>(null);
   const settingsOpener = useRef<HTMLButtonElement | null>(null);
   const closeSettings = () => {
+    openedByUser.current = false;
     settingsDialog.current?.close();
     setToolsOpen(false);
     const opener = settingsOpener.current;
@@ -630,13 +643,14 @@ function ChatSession({
     const compact = matchMedia('(max-width: 839px)');
     const present = () => {
       const active = document.activeElement;
+      const shouldFocus = openedByUser.current && !focusConnection.current;
       const focused = active instanceof HTMLElement && dialog.contains(active) ? active : settingsClose.current;
       const top = dialog.scrollTop;
       if (dialog.open) dialog.close();
       if (compact.matches) dialog.showModal();
       else dialog.show();
       dialog.scrollTop = top;
-      if (!focusConnection.current) focused?.focus({ preventScroll: true });
+      if (shouldFocus) focused?.focus({ preventScroll: true });
     };
     present();
     compact.addEventListener('change', present);
@@ -656,7 +670,7 @@ function ChatSession({
   }, [toolsOpen]);
 
   return (
-    <section ref={container} className="section-block tavern-conversation">
+    <section ref={container} className="section-block tavern-conversation" data-split={sideBySide}>
       <header className="tavern-chat-header">
         <div>
           <h2>{name || t('会话')}</h2>
@@ -666,6 +680,7 @@ function ChatSession({
         <button ref={settingsToggle} className="chip" aria-expanded={toolsOpen} aria-haspopup="dialog" onClick={event => {
           if (toolsOpen) closeSettings();
           else {
+            openedByUser.current = true;
             settingsOpener.current = event.currentTarget;
             setToolsOpen(true);
           }
@@ -719,19 +734,19 @@ function ChatSession({
                   maxLength={100000}
                 />
                 <div className="action-row">
-                  <button type="submit" disabled={busy || !editText.trim()}>
+                  <button type="submit" className="primary-link" disabled={busy || !editText.trim()}>
                     {t('保存')}
                   </button>
-                  <button type="button" disabled={busy} onClick={() => { setEditing(undefined); setEditText(''); }}>
+                  <button type="button" className="chip" disabled={busy} onClick={() => { setEditing(undefined); setEditText(''); }}>
                     {t('取消')}
                   </button>
-                  <button type="button" onClick={async () => {
+                  <button type="button" className="chip" onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(editText);
                       showToast(t('已复制文字'), 'success');
                     } catch { showToast(t('复制失败，请重试'), 'danger'); }
                   }}>{t('复制')}</button>
-                  {conflict && <button type="button" disabled={busy} onClick={() => void checkLatest()}>{t('查看新版')}</button>}
+                  {conflict && <button type="button" className="secondary-link" disabled={busy} onClick={() => void checkLatest()}>{t('查看新版')}</button>}
                 </div>
                 {conflict && latest && <div role="status">
                   <strong>{t('服务端版本')}</strong>
@@ -813,9 +828,15 @@ function ChatSession({
             className="chip"
             aria-haspopup="dialog"
             onClick={event => {
+              openedByUser.current = true;
               settingsOpener.current = event.currentTarget;
-              focusConnection.current = true;
-              setToolsOpen(true);
+              if (toolsOpen && connectionPanel.current) {
+                connectionPanel.current.open = true;
+                connectionPanel.current.querySelector('summary')?.focus();
+              } else {
+                focusConnection.current = true;
+                setToolsOpen(true);
+              }
             }}
           >
             {t('AI连接设置')}

@@ -106,6 +106,7 @@ internal fun AggregateSearch(
     var settings by rememberSaveable{mutableStateOf(false)}
     var selectedSource by rememberSaveable{mutableStateOf<String?>(null)}
     var selectedId by rememberSaveable{mutableStateOf<String?>(null)}
+    var playback by remember { mutableStateOf<PlaybackSeed?>(null) }
     var fromGroup by rememberSaveable { mutableStateOf(false) }
     var siteQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var preview by remember{mutableStateOf<JSONObject?>(null)}
@@ -217,7 +218,7 @@ internal fun AggregateSearch(
         else { selectedSource=null;selectedId=null;siteQuery=null;fromGroup=false;preview=null }
     }
     val source=selectedSource
-    if(source!=null){key(source){SiteBrowser(store,prefs,source,selectedId,preview,initialSearch=siteQuery.orEmpty(),initialResults=if(fromGroup) active[source]?.value?.first else null,initialShowBlocked=fromGroup && showBlocked,initialHidePreviews=fromGroup && hidePreviews){preview=it;selectedId=it.optString("id")}};return}
+    if(source!=null){key(source){SiteBrowser(store,prefs,source,selectedId,preview,initialSearch=siteQuery.orEmpty(),playbackSeed=playback?.takeIf { selectedId != null && preview != null && it.rows.contains(preview) },initialResults=if(fromGroup) active[source]?.value?.first else null,initialShowBlocked=fromGroup && showBlocked,initialHidePreviews=fromGroup && hidePreviews){preview=it;selectedId=it.optString("id")}};return}
     var historyRevision by remember { mutableIntStateOf(0) }
     val undoRevision = workUndoRevision()
     var translation by rememberSaveable { mutableStateOf(PageTranslation.Default) }
@@ -386,12 +387,33 @@ internal fun AggregateSearch(
             HorizontalDivider(Modifier.padding(horizontal = ParkGap.page), color = MaterialTheme.colorScheme.outlineVariant)
             if(saveError)Text(prefs.tr("保存失败，请重试"))
         }
-        if(!metadataMode && refs.isNotEmpty()) item {
-            Text(prefs.tr("直达作品"),Modifier.padding(horizontal=16.dp, vertical = 4.dp),style=MaterialTheme.typography.titleMedium,fontFamily=FontFamily.Serif)
-            FlowRow(Modifier.padding(horizontal=16.dp), horizontalArrangement = Arrangement.spacedBy(ParkGap.s)) {
-                for(ref in refs) AssistChip(onClick={openRef(ref)},label={
-                    Text((referenceSites.firstOrNull{it.optString("key")==ref.source}?.optString("name") ?: ref.source)+"  "+ref.id)
-                })
+        if (!metadataMode && refs.isNotEmpty()) item {
+            Text(prefs.tr("直达作品"), Modifier.padding(horizontal = ParkGap.page, vertical = 4.dp), style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif)
+            FlowRow(
+                Modifier.padding(horizontal = ParkGap.page),
+                horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
+                verticalArrangement = Arrangement.spacedBy(ParkGap.s),
+            ) {
+                for (ref in refs) {
+                    Surface(
+                        onClick = { openRef(ref) },
+                        shape = MaterialTheme.shapes.extraSmall,
+                        color = MaterialTheme.colorScheme.controlFill,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ) {
+                        Row(
+                            Modifier.defaultMinSize(minHeight = 36.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ParkGap.xs),
+                        ) {
+                            Icon(painterResource(R.drawable.open_external), null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                (referenceSites.firstOrNull { it.optString("key") == ref.source }?.optString("name") ?: ref.source) + "  " + ref.id,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
             }
         }
         if(term.isBlank() && !prefs.incognito && history.isNotEmpty()) {
@@ -580,6 +602,7 @@ internal fun AggregateSearch(
                                 prefs = prefs,
                                 translated = translation.enabled(prefs),
                             ) { row ->
+                                playback=PlaybackSeed(rows.toList(), 1, more=state.first.document.optBoolean("hasNext"), search=state.first)
                                 preview=row;selectedId=row.getString("id");selectedSource=key
                             }
                         }

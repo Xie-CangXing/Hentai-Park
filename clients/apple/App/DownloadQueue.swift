@@ -651,19 +651,33 @@ struct DownloadRemoval {
     if let pending = work.pendingDeletion {
       Button(tr("重试")) { remove(pending) }.disabled(working)
     } else {
-      Menu(tr("更多")) {
-        if work.media == "video", videoInfo.map({ info in info.chapters.contains { !info.completed.contains($0.id) } }) ?? true {
-          Button(tr("选择下载线路")) { choosingLine = true }
+      let showLine = work.media == "video" && (videoInfo.map({ info in info.chapters.contains { !info.completed.contains($0.id) } }) ?? true)
+      let shareableChapter: OfflineChapter? = {
+        guard let info = videoInfo, info.chapters.count == 1, let chapter = info.chapters.first, info.completed.contains(chapter.id) else { return nil }
+        return chapter
+      }()
+      let showChapters = !work.chapters.isEmpty && work.media != "bundle"
+      let hasExtraActions = showLine || shareableChapter != nil || showChapters
+      Group {
+        if hasExtraActions {
+          Menu(tr("更多")) {
+            if showLine {
+              Button(tr("选择下载线路")) { choosingLine = true }
+            }
+            if let chapter = shareableChapter {
+              Button(tr("导出视频文件")) { shareEpisode = chapter }
+            }
+            if showChapters {
+              Button(tr("管理章节")) { editing = true }
+            }
+            Button(tr("删除下载"), role: .destructive) { confirming = true }
+          }
+          .accessibilityLabel(Text(tr("更多") + " · " + work.title))
+        } else {
+          Button(tr("删除下载"), role: .destructive) { confirming = true }
+            .accessibilityLabel(Text(tr("删除下载") + " · " + work.title))
         }
-        if let info = videoInfo, info.chapters.count == 1, let chapter = info.chapters.first, info.completed.contains(chapter.id) {
-          Button(tr("导出视频文件")) { shareEpisode = chapter }
-        }
-        if !work.chapters.isEmpty && work.media != "bundle" {
-          Button(tr("管理章节")) { editing = true }
-        }
-        Button(tr("删除下载"), role: .destructive) { confirming = true }
       }
-      .accessibilityLabel(Text(tr("更多") + " · " + work.title))
       .disabled(working)
       .onReceive(NotificationCenter.default.publisher(for: .parkDownloadsChanged)) { note in
         guard work.media == "video" else { return }
@@ -676,7 +690,7 @@ struct DownloadRemoval {
       .parkSheet(isPresented: $choosingLine) {
         DownloadLinePicker(session: session, work: work, tr: tr)
       }
-      .sheet(isPresented: Binding(get: { shareEpisode != nil }, set: { if !$0 { shareEpisode = nil } })) {
+      .parkSheet(isPresented: Binding(get: { shareEpisode != nil }, set: { if !$0 { shareEpisode = nil } })) {
         if let chapter = shareEpisode {
           VideoEpisodeShare(session: session, work: work, chapter: chapter, tr: tr)
         }
@@ -1415,18 +1429,21 @@ private struct FolderReference: Codable, Identifiable, Sendable {
 
   var body: some View {
     VStack(spacing: 12) {
-      HStack {
-        Button(tr("返回")) {
-          failed = false
-          if let selected, book != nil { load(selected, book: nil) }
-          else if selected != nil { selected = nil; names = [] }
-          else { dismiss() }
+      ParkSubpageHeader(title: book ?? tr("只读文件夹"), backLabel: tr("返回"), back: {
+        failed = false
+        if let selected, book != nil { load(selected, book: nil) }
+        else if selected != nil { selected = nil; names = [] }
+        else { dismiss() }
+      }) {
+        if let selected {
+          Button { load(selected, book: book) } label: {
+            Image(systemName: "arrow.clockwise")
+          }
+          .buttonStyle(ParkCircleGlassButtonStyle())
+          .accessibilityLabel(Text(tr("刷新")))
         }
-        Spacer()
-        Text(book ?? tr("只读文件夹")).font(.headline).lineLimit(1)
-        Spacer()
-        if let selected { Button(tr("刷新")) { load(selected, book: book) } }
       }
+      .padding(.horizontal, -16)
       if busy { ProgressView() }
       if unreadable || !invalidRows.isEmpty { Text(tr("部分文件夹记录无法读取，已保留原记录。")) }
       if failed { Text(tr("请重新选择文件夹以授予读取权限")) }
@@ -1470,6 +1487,9 @@ private struct FolderReference: Codable, Identifiable, Sendable {
       }
     }
     .padding().disabled(busy)
+    #if os(macOS)
+    .frame(minWidth: 680, idealWidth: 880, minHeight: 500, idealHeight: 680)
+    #endif
     .onAppear { readFolders() }
     .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
       do {

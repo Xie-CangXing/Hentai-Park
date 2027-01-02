@@ -22,25 +22,40 @@ internal static class GamePlayerView
 
     internal static FrameworkElement Create(WorkItem work, string digest, MainWindow window)
     {
-        var root = new Grid { RowSpacing = 8 };
+        var c = ParkTheme.Current;
+        var root = new ReaderSurface();
+        var backButton = ParkKit.TonalButton(L.Tr("返回"), "\uE72B", onClick: window.GoBack);
+        backButton.Visibility = Visibility.Collapsed;
+        var windowButton = ParkKit.TonalButton(L.Tr("窗口内全屏"), "\uE922");
+        var fullScreen = ParkKit.TonalButton(L.Tr("全屏"), "\uE740");
+        void SyncBack() => backButton.Visibility = window.ContentMode != MainWindow.DisplayMode.Normal && window.CanGoBack
+            ? Visibility.Visible : Visibility.Collapsed;
+        var labelModes = root.BindDisplayModes(window, windowButton, fullScreen, SyncBack);
+        root.RefreshLabels = () => { ParkKit.SetTonalButtonLabel(backButton, L.Tr("返回")); labelModes(); };
         root.RowDefinitions.Add(new RowDefinition());
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var frame = new Border { Child = ParkKit.PageLoading() };
-        // The web player is a child HWND. Keep controls outside its bounds and
-        // reserve the same twelve slots in both modes so games do not resize.
-        var bar = new FlowWrapPanel { HorizontalSpacing = 4, VerticalSpacing = 4 };
-        var dock = new StackPanel { Spacing = 4 };
+        // The web player is a child HWND. Keep controls outside its bounds.
+        var bar = new FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 6 };
+        var dock = new StackPanel { Spacing = 6, Padding = new Thickness(12, 8, 12, 8) };
         dock.Children.Add(bar);
         var scroller = new ScrollViewer
         {
-            Content = dock, MaxHeight = 188,
+            Content = dock, MaxHeight = 196,
             HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
-        Grid.SetRow(scroller, 1);
+        var dockFrame = new Border
+        {
+            Background = c.ContainerHigh,
+            BorderBrush = c.OutlineVariant,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Child = scroller,
+        };
+        Grid.SetRow(dockFrame, 1);
         root.Children.Add(frame);
-        root.Children.Add(scroller);
+        root.Children.Add(dockFrame);
         var lifetime = new CancellationTokenSource();
         var token = lifetime.Token;
         root.Unloaded += (_, _) => lifetime.Cancel();
@@ -59,7 +74,7 @@ internal static class GamePlayerView
                 {
                     clearControls?.Invoke();
                     bar.Children.Clear();
-                    var status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+                    var status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = c.OnSurfaceVariant };
                     AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
                     status.Visibility = Visibility.Collapsed;
                     status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
@@ -73,18 +88,15 @@ internal static class GamePlayerView
                     };
                     var title = new TextBlock
                     {
-                        Text = work.Title, TextTrimming = TextTrimming.CharacterEllipsis,
-                        VerticalAlignment = VerticalAlignment.Center, MaxLines = 1, Margin = new Thickness(8, 0, 0, 0),
+                        Text = work.Title, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        Foreground = c.OnSurface, VerticalAlignment = VerticalAlignment.Center, MaxLines = 1, Margin = new Thickness(6, 0, 0, 0),
                     };
+                    DiscoveryTitles.Shared.BindText(title);
                     ToolTipService.SetToolTip(title, work.Title);
                     void ArrangeDock()
                     {
                         if (bar.ActualWidth <= 0) return;
-                        var columns = Math.Max(1, (int)((bar.ActualWidth + 4) / 48));
-                        // The four directions wrap as one group.
-                        var rows = columns == 4 ? 4 : Math.Ceiling(12d / columns);
-                        bar.MinHeight = rows * 48 - 4;
-                        title.MaxWidth = Math.Max(0, bar.ActualWidth - 154);
+                        title.MaxWidth = Math.Max(0, bar.ActualWidth - 420);
                     }
                     void ResizeDock(object sender, SizeChangedEventArgs args) => ArrangeDock();
                     bar.SizeChanged += ResizeDock;
@@ -102,26 +114,11 @@ internal static class GamePlayerView
                         ToolTipService.SetToolTip(control, label);
                         AutomationProperties.SetName(control, label);
                     }
-                    var fullScreen = ParkKit.CompactIconButton("\uE740", L.Tr("全屏"), () => NativeWindowHelper.ToggleFullScreen(window));
-                    fullScreen.Width = fullScreen.Height = 44;
-                    void LabelFullScreen()
-                    {
-                        var full = window.AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
-                        var label = L.Tr(full ? "退出全屏" : "全屏");
-                        ((FontIcon)fullScreen.Content).Glyph = full ? "\uE73F" : "\uE740";
-                        Label(fullScreen, label);
-                    }
-                    void WindowChanged(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
-                    {
-                        if (args.DidPresenterChange) LabelFullScreen();
-                    }
-                    LabelFullScreen();
-                    window.AppWindow.Changed += WindowChanged;
                     window.Activated += Activation;
                     clearControls = () =>
                     {
-                        window.AppWindow.Changed -= WindowChanged;
                         window.Activated -= Activation;
+                        if (fullScreen.Parent is Panel modes) modes.Children.Clear();
                         ReleaseKeys();
                         bar.SizeChanged -= ResizeDock;
                         dock.Children.Remove(status);
@@ -138,12 +135,13 @@ internal static class GamePlayerView
                     {
                         var button = new Button
                         {
+                            Style = ParkTheme.SharedStyle("ParkTonalButtonStyle"),
                             Content = new TextBlock
                             {
-                                Text = name, FontSize = name.Length > 1 ? 13 : 16,
+                                Text = name, FontSize = name.Length > 1 ? 12.5 : 14, FontFamily = ParkTheme.MonoFont,
                                 FlowDirection = FlowDirection.LeftToRight, TextTrimming = TextTrimming.CharacterEllipsis,
                             },
-                            Width = 44, Height = 44, Padding = new Thickness(1),
+                            MinWidth = 40, MinHeight = 34, Padding = new Thickness(8, 4, 8, 4),
                             Visibility = Visibility.Collapsed,
                         };
                         var label = key switch
@@ -177,16 +175,15 @@ internal static class GamePlayerView
                         if (key.StartsWith("Arrow", StringComparison.Ordinal)) arrows.Children.Add(button);
                         keys.Add(button);
                     }
-                    var toggle = new ToggleButton
-                    {
-                        Width = 44, Height = 44, Padding = new Thickness(0),
-                        Content = new FontIcon { Glyph = "\uE765", FontSize = 18 },
-                    };
+                    var toggle = ParkKit.TonalToggleButton(L.Tr("显示虚拟按键"), "\uE765");
                     Label(toggle, L.Tr("显示虚拟按键"));
                     void ShowKeys(bool show)
                     {
                         if (!show) ReleaseKeys();
-                        Label(toggle, L.Tr(show ? "隐藏虚拟按键" : "显示虚拟按键"));
+                        var text = L.Tr(show ? "隐藏虚拟按键" : "显示虚拟按键");
+                        Label(toggle, text);
+                        if (toggle.Content is StackPanel sp && sp.Children.OfType<TextBlock>().FirstOrDefault() is { } tb)
+                            tb.Text = text;
                         title.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
                         arrows.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
                         foreach (var button in keys)
@@ -232,15 +229,9 @@ internal static class GamePlayerView
                                     save.origin != origin || save.localStorage == null || save.localStorage.Values.Any(v => v == null)) throw new InvalidDataException();
                                 var previous = await web.ExecuteScriptAsync("JSON.stringify(Object.entries(localStorage))");
                                 if (!Current() || previous == "null") return;
-                                var confirm = new ContentDialog
-                                {
-                                    XamlRoot = root.XamlRoot,
-                                    Title = L.Tr("导入游戏存档"),
-                                    Content = file.Name,
-                                    PrimaryButtonText = L.Tr("导入"),
-                                    CloseButtonText = L.Tr("取消"),
-                                    DefaultButton = ContentDialogButton.Close
-                                };
+                                var confirm = ParkKit.CreateDialog(root.XamlRoot, L.Tr("导入游戏存档"),
+                                    new TextBlock { Text = file.Name, TextWrapping = TextWrapping.Wrap },
+                                    primary: L.Tr("导入"), close: L.Tr("取消"), defaultButton: ContentDialogButton.Close);
                                 frame.Visibility = Visibility.Collapsed;
                                 var decision = await confirm.ShowAsync();
                                 frame.Visibility = Visibility.Visible;
@@ -266,10 +257,10 @@ internal static class GamePlayerView
                     importSave.Click += async (_, _) => await Save(true);
                     saves.Items.Add(exportSave);
                     saves.Items.Add(importSave);
-                    var manage = ParkKit.CompactIconButton("\uE74E", L.Tr("游戏存档"));
-                    manage.Width = manage.Height = 44;
-                    manage.Flyout = saves;
-                    bar.Children.Add(ParkKit.ToolGroup(4, fullScreen, manage, toggle));
+                    var manage = ParkKit.DropDownButton(L.Tr("游戏存档"), saves, "\uE74E");
+                    SyncBack();
+                    bar.Children.Add(ParkKit.ToolGroup(6, backButton, root.FullScreenTranslation(window), windowButton, fullScreen));
+                    bar.Children.Add(ParkKit.ToolGroup(6, manage, toggle));
                     bar.Children.Add(title);
                     foreach (var button in keys)
                     {
@@ -280,7 +271,7 @@ internal static class GamePlayerView
                 active = false;
                 bar.Children.Clear();
             }
-            catch { if (!token.IsCancellationRequested) frame.Child = new TextBlock { Text = L.Tr("游戏加载失败") }; }
+            catch { if (!token.IsCancellationRequested) frame.Child = ParkKit.EmptyState("\uE783", L.Tr("游戏加载失败"), work.Title); }
             finally { clearControls?.Invoke(); }
         };
         return root;

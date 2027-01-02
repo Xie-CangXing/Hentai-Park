@@ -262,6 +262,15 @@ fn open_category_works(shell: Rc<Shell>, name: String) {
                 .build();
             let mut cover_jobs = Vec::new();
             let data_saving = s.app.data_saving();
+            let mut playback = std::collections::HashMap::<String, browse::ShortList>::new();
+            for (work, _, stored) in &works {
+                if matches!(work.content_domain.as_deref(), Some("shortvideo" | "aiDrama")) {
+                    let mut item = if stored.is_object() { stored.clone() } else { json!({}) };
+                    item["id"] = json!(work.work_id);
+                    item["title"] = json!(work.title);
+                    playback.entry(work.source.clone()).or_default().borrow_mut().0.push(item);
+                }
+            }
             for (work, cover, stored) in works {
                 let card = column(6);
                 let domain = work.content_domain.as_deref().unwrap_or("");
@@ -302,7 +311,18 @@ fn open_category_works(shell: Rc<Shell>, name: String) {
                     let s2 = s.clone();
                     let src = work.source.clone();
                     let wid = work.work_id.clone();
-                    Rc::new(move || browse::stored(s2.clone(), &src, &wid))
+                    let feed = playback.get(&src).cloned();
+                    let site = Rc::new(json!({"key":src,"category":domain}));
+                    Rc::new(move || {
+                        if let Some(feed) = &feed {
+                            let item = feed.borrow().0.iter().find(|row| row["id"] == wid).cloned();
+                            if let Some(item) = item {
+                                browse::open_from_list(s2.clone(), site.clone(), item, feed.clone());
+                                return;
+                            }
+                        }
+                        browse::stored(s2.clone(), &src, &wid)
+                    })
                 };
                 {
                     let f = open_action.clone();

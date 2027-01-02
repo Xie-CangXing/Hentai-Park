@@ -34,7 +34,9 @@ internal sealed class DeferredPanel : StackPanel
         _queued = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             _queued = false;
-            if (_near && IsLoaded) Materialize();
+            if (!_near || !IsLoaded || !Pending) return;
+            ScrollAnchoring.PreserveBottomForLayout(this);
+            Materialize();
         });
     }
 

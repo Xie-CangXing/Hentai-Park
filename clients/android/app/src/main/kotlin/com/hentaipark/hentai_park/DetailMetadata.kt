@@ -50,15 +50,33 @@ internal fun DetailVersions(detail: JSONObject, site: JSONObject, prefs: ReaderP
     val phone = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp < 600
     Text(prefs.tr("其他版本"), modifier=if(phone) Modifier.padding(top=4.dp) else Modifier,
         style=if(phone) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
-    FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        for (variant in variants) {
-            val label = variant.optJSONArray("editions").strings().joinToString(" · ") { copy.text(it,emptyMap()) }
-            AssistChip(onClick={ open(variant) },label={ Text(label.ifBlank { variant.optString("title",variant.getString("id")) }) })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.s), verticalArrangement = Arrangement.spacedBy(ParkGap.s)) {
+        @Composable
+        fun VersionPill(text: String, icon: Int? = null, onClick: () -> Unit) {
+            Surface(
+                onClick = onClick,
+                shape = MaterialTheme.shapes.extraSmall,
+                color = MaterialTheme.colorScheme.controlFill,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Row(
+                    Modifier.defaultMinSize(minHeight = 36.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(ParkGap.xs),
+                ) {
+                    if (icon != null) Icon(painterResource(icon), null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(text, style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
-        if (code.isNotBlank() && site.optJSONObject("capabilities")?.optBoolean("search")==true)
-            AssistChip(onClick={ navigate(searchDestination(code)) },label={ Text(prefs.tr("站内查找版本")) })
+        for (variant in variants) {
+            val label = variant.optJSONArray("editions").strings().joinToString(" · ") { copy.text(it, emptyMap()) }
+            VersionPill(label.ifBlank { variant.optString("title", variant.getString("id")) }) { open(variant) }
+        }
+        if (code.isNotBlank() && site.optJSONObject("capabilities")?.optBoolean("search") == true)
+            VersionPill(prefs.tr("站内查找版本"), R.drawable.search_action) { navigate(searchDestination(code)) }
         if (code.isNotBlank())
-            AssistChip(onClick={ navigate(JSONObject().put("type","domain").put("keyword",code)) },label={ Text(prefs.tr("跨站查找版本")) })
+            VersionPill(prefs.tr("跨站查找版本"), R.drawable.search_action) { navigate(JSONObject().put("type", "domain").put("keyword", code)) }
     }
 }
 

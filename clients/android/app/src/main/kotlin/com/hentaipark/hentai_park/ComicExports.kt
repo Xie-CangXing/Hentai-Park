@@ -169,7 +169,7 @@ internal fun ExportLibrary(prefs:ReaderPreferences, back:()->Unit) {
                     } catch(e:CancellationException){throw e}
                     catch(_:Exception){failed=true}
                 }
-            }){Text(prefs.tr("删除"))}})
+            }){Text(prefs.tr("删除"), color = MaterialTheme.colorScheme.error)}})
     }
 }
 
@@ -189,8 +189,17 @@ internal fun ComicExports(work: LibraryWork, prefs: ReaderPreferences, menuDone:
         menuDone?.invoke()
     }
     if (menuDone != null) {
-        ListItem(headlineContent={Text(prefs.tr("导出为 CBZ"))}, modifier=Modifier.clickable(enabled=jobs.none { it.key.format==ComicFormat.CBZ && it.value==null }) { run(ComicFormat.CBZ,0) })
-        ListItem(headlineContent={Text(prefs.tr("导出为 PDF"))}, supportingContent={Text(prefs.tr("按已完成章节导出，动图仅保留第一帧"))}, modifier=Modifier.clickable(enabled=jobs.none { it.key.format==ComicFormat.PDF && it.value==null }) { choosePages=true })
+        ParkSheetAction(
+            label = prefs.tr("导出为 CBZ"),
+            icon = R.drawable.save_action,
+            enabled = jobs.none { it.key.format == ComicFormat.CBZ && it.value == null },
+        ) { run(ComicFormat.CBZ, 0) }
+        ParkSheetAction(
+            label = prefs.tr("导出为 PDF"),
+            icon = R.drawable.save_action,
+            description = prefs.tr("按已完成章节导出，动图仅保留第一帧"),
+            enabled = jobs.none { it.key.format == ComicFormat.PDF && it.value == null },
+        ) { choosePages = true }
     } else {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Row {

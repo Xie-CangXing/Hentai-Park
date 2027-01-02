@@ -473,8 +473,19 @@ enum ReaderChapters {
         Text(displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
         Spacer(minLength: 0)
         if let document, view != nil {
+          if viewport.width >= 740 {
+            if #available(iOS 16, macOS 13, *) {
+              ViewThatFits(in: .horizontal) {
+                readingShortcuts(includeProgress: true).fixedSize(horizontal: true, vertical: false)
+                readingShortcuts(includeProgress: false).fixedSize(horizontal: true, vertical: false)
+                Color.clear.frame(width: 0, height: 0)
+              }
+            } else {
+              readingShortcuts(includeProgress: false)
+            }
+          }
           Menu {
-            navigationMenu(document)
+            navigationMenu
             displayMenu(document)
             NovelStyleFields(style: style, tr: tr, updateStyle: updateStyle)
             notesMenu(document)
@@ -509,19 +520,38 @@ enum ReaderChapters {
         .accessibilityIdentifier("novel-show-controls")
     }
   }
-  @ViewBuilder private func navigationMenu(_ document:NovelDocument) -> some View {
+  private var directoryAction: some View {
+    Button(tr("章节目录")) { showingDirectory = true }
+  }
+  private var searchAction: some View {
+    Button(tr("本章搜索")) { query = ""; searchingChapter = true }
+  }
+  private var progressAction: some View {
+    Button(tr("阅读进度")) {
+      guard let document else { return }
+      percent = min(100, max(0, Double(sourcePosition) * 100 / Double(max(1, (document.text as NSString).length))))
+      seeking = true
+    }
+  }
+  private func readingShortcuts(includeProgress: Bool) -> some View {
+    HStack(spacing: ParkGap.s) {
+      if changeChapter != nil { directoryAction }
+      searchAction
+      if includeProgress { progressAction }
+    }
+    .buttonStyle(ParkGlassPillButtonStyle())
+    .disabled(busy)
+  }
+  @ViewBuilder private var navigationMenu: some View {
     if changeChapter != nil {
-      Button(tr("章节目录")) { showingDirectory = true }
+      directoryAction
       if let current = chapterIndex {
         Button(tr("上一章")) { goToChapter(work.chapters[current - 1].id) }.disabled(current == 0)
         Button(tr("下一章")) { goToChapter(work.chapters[current + 1].id) }.disabled(current + 1 >= work.chapters.count)
       }
     }
-    Button(tr("本章搜索")) { query = ""; searchingChapter = true }
-    Button(tr("阅读进度")) {
-      percent=min(100,max(0,Double(sourcePosition)*100/Double(max(1,(document.text as NSString).length))))
-      seeking=true
-    }
+    searchAction
+    progressAction
     Menu(tr("阅读模式")){
       Button(tr("上下滚动")){updateStyle(.readingMode("scroll"))}
       Button(tr("左右翻页")){updateStyle(.readingMode("paged"))}
@@ -737,10 +767,16 @@ enum ReaderChapters {
         }.parkProminentAction().disabled(document == nil || busy)
       }.parkGlassGroup()
     }.padding()
+    #if os(macOS)
+    .frame(minWidth: 400, idealWidth: 560)
+    #endif
   }
   private var directorySheet: some View {
     ReaderChapterDirectory(chapters: work.chapters, current: key.chapterId, tr: tr,
                            cancel: { showingDirectory = false }, select: goToChapter)
+    #if os(macOS)
+      .frame(minWidth: 480, idealWidth: 680, minHeight: 360, idealHeight: 560)
+    #endif
   }
   @ViewBuilder private var searchSheet: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -760,7 +796,7 @@ enum ReaderChapters {
         .keyboardShortcut(.cancelAction).parkSecondaryAction()
     }.padding()
     #if os(macOS)
-      .frame(minWidth: 480, minHeight: 320)
+      .frame(minWidth: 480, idealWidth: 680, minHeight: 360, idealHeight: 560)
     #endif
   }
   @ViewBuilder private func notesSheet(_ panel:NovelNotePanel) -> some View {

@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState, StatusMessage, confirmAction, showToast } from '@hentai-park/design-system';
 import { api, historyScopeKey, type ApiWork, type HistoryEntry, type Source } from '../api.js';
 import { SourceCatalog, navigateClick } from '../app/app-context.js';
-import { FeatureIcon, NavigationIcon, categoryInScope, categoryLabels, domainHref, domainOrder } from '../browse-ui.js';
+import { FeatureIcon, NavigationIcon, categoryInScope, categoryLabels, discoveryScope, domainHref, domainOrder, homeDomain } from '../browse-ui.js';
 import { refreshBrowseSessions } from '../browse-session-cache.js';
 import { HomeSourcePicker, useHomePreferences } from '../home-preferences.js';
 import { siteResponseTimes } from '../site-speed.js';
@@ -33,20 +33,7 @@ export function DiscoverPage({
   const prefs = usePreferences();
   const historyVersion = useServerVersion(['chapter.progressed', 'work.updated', 'account.updated']);
   const params = new URLSearchParams(window.location.search);
-  const urlDim = params.get('dimension');
-  const urlMedia = params.get('media');
-  const savedDim = typeof prefs.settings.homeDimension === 'string' ? prefs.settings.homeDimension : 'all';
-  const savedMedia = typeof prefs.settings.homeMedia === 'string' ? prefs.settings.homeMedia : 'all';
-  const dimension = ['twoD', 'threeD'].includes(urlDim ?? '')
-    ? urlDim!
-    : ['twoD', 'threeD'].includes(savedDim)
-      ? savedDim
-      : 'all';
-  const media = ['image', 'video', 'voice', 'other'].includes(urlMedia ?? '')
-    ? urlMedia!
-    : ['image', 'video', 'voice', 'other'].includes(savedMedia)
-      ? savedMedia
-      : 'all';
+  const { dimension, media, orderedDomains } = discoveryScope(prefs.settings, params);
 
   const [mobilePanel, setMobilePanel] = useState<'tools' | 'search'>();
   const filters = useRef<HTMLDivElement>(null);
@@ -69,15 +56,9 @@ export function DiscoverPage({
     return () => observer.disconnect();
   }, [dimension, media, prefs.ready]);
 
-  const ordered = Array.isArray(prefs.settings.domainOrder) ? (prefs.settings.domainOrder as string[]) : [];
   const selected = Array.isArray(prefs.settings.homeCategories) ? (prefs.settings.homeCategories as string[]) : [];
-  const categories = [
-    ...ordered.filter((value) => domainOrder.includes(value)),
-    ...domainOrder.filter((value) => !ordered.includes(value)),
-  ].filter(
-    (value) =>
-      categoryInScope(value, dimension, media) &&
-      (category || sitesOnly || !selected.length || selected.includes(String(value))),
+  const categories = orderedDomains.filter(
+    (value) => category || sitesOnly || !selected.length || selected.includes(value),
   );
   const scopeCategories = !prefs.ready ? [] : category ? categories.filter((value) => value === category) : categories;
   const scope = scopeCategories.join(',');
@@ -165,6 +146,7 @@ export function DiscoverPage({
     !hiddenHistory.includes(historyScopeKey(entry)) && !(work && isWorkBlocked(work, prefs.settings)),
   );
 
+  const recentWorks = visibleHistory.flatMap(row => row.work ? [row.work] : []);
   const removeHistory = async (entry: HistoryEntry, title: string, trigger: HTMLButtonElement | null) => {
     if (removingHistory) return;
     const key = historyScopeKey(entry);
@@ -233,10 +215,7 @@ export function DiscoverPage({
   // Home grouping is a display preference. Do not alter the plugin or the work category.
   const rawSources = sources.data ?? knownSources;
   const grouping = prefs.settings.homeSourceDomains as Record<string, string> | undefined;
-  const categoryOf = (item: { source: string; manifest?: Record<string,unknown> }) => {
-    const group = grouping?.[item.source];
-    return group && domainOrder.includes(group) ? group : String(item.manifest?.category ?? 'other');
-  };
+  const categoryOf = (item: Source) => homeDomain(item, grouping);
   const enabled = useMemo(() => {
     const sourcePositions = new Map(homePreferences.order.map((source, index) => [source, index]));
     const responseTimes = siteResponseTimes();
@@ -629,6 +608,7 @@ export function DiscoverPage({
                 return work ? (
                   <WorkCard
                     key={historyKey}
+                    siblings={recentWorks}
                     work={work}
                     navigate={navigate}
                     cacheScope="cards"

@@ -175,6 +175,11 @@ fn more_menu(bar: &gtk::Box, title: &str) -> gtk::MenuButton {
 
 fn button(text: &str, action: impl Fn() + 'static) -> gtk::Button {
     let btn = gtk::Button::with_label(text);
+    if let Some(label) = btn.child().and_downcast::<gtk::Label>() {
+        label.set_xalign(0.5);
+        label.set_yalign(0.5);
+        label.set_justify(gtk::Justification::Center);
+    }
     btn.connect_clicked(move |_| action());
     btn
 }
@@ -349,14 +354,20 @@ impl Scope {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Tab {
     Discover,
+    Rankings,
     Library,
+    History,
+    Subscriptions,
     Downloads,
+    Reverse,
+    Tavern,
     Sites,
     More,
 }
 
 #[derive(Clone)]
 struct Page {
+    playback: Option<browse::ShortList>,
     body: gtk::Box,
     scroll: gtk::ScrolledWindow,
     title: String,
@@ -458,6 +469,7 @@ impl Shell {
             .build();
         scroll.add_css_class("park-workspace");
         let page = Page {
+            playback: None,
             body,
             scroll,
             scope: Scope::default(),
@@ -563,12 +575,17 @@ impl Shell {
         }
         match tab {
             Tab::Discover => sites::discover(self.clone()),
+            Tab::Rankings => sites::rankings_tab(self.clone()),
             Tab::Library => library::open(self.clone()),
+            Tab::History => library::open_history(self.clone()),
+            Tab::Subscriptions => collections::open_subscriptions(self.clone()),
             Tab::Downloads => {
                 let page = self.page(&self.tr("下载"), true);
                 page.scroll.set_vscrollbar_policy(gtk::PolicyType::Never);
                 crate::media::mount_downloads(&self.window, self.app.clone(), &page.body);
             }
+            Tab::Reverse => sites::reverse_tab(self.clone()),
+            Tab::Tavern => tavern::open_tab(self.clone()),
             Tab::Sites => sites::manage(self.clone()),
             Tab::More => collections::open(self.clone()),
         }
@@ -932,16 +949,14 @@ pub fn open(application: &gtk::Application, state: Rc<App>) {
     let workspace = column(0);
     let back = gtk::Button::new();
     back.add_css_class("flat");
-    back.set_halign(gtk::Align::Start);
-    back.set_margin_start(12);
-    back.set_margin_top(8);
     back.set_visible(false);
-    let back_label = row(6);
+    let back_label = row(4);
     back_label.append(&gtk::Image::from_icon_name("go-previous-symbolic"));
     back_label.append(&gtk::Label::new(Some(&state.tr("返回"))));
     back.set_child(Some(&back_label));
+    back.set_tooltip_text(Some(&format!("{} (Alt+Left)", state.tr("返回"))));
     back.update_property(&[gtk::accessible::Property::Label(&state.tr("返回"))]);
-    workspace.append(&back);
+    bar.pack_start(&back);
     let stack = gtk::Stack::new();
     stack.set_hexpand(true);
     stack.set_vexpand(true);
@@ -1194,19 +1209,22 @@ pub fn open(application: &gtk::Application, state: Rc<App>) {
     let s = shell.clone();
     back.connect_clicked(move |_| s.pop());
 
-    for (tab, key, icon) in [
-        (Tab::Discover, "发现", "view-grid-symbolic"),
-        (Tab::Library, "书库", "starred-symbolic"),
-        (Tab::Downloads, "下载", "folder-download-symbolic"),
-        (Tab::Sites, "站点管理", "preferences-system-network-symbolic"),
-        (Tab::More, "更多", "view-more-symbolic"),
-    ] {
+    let nav_list = column(2);
+    let nav_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .child(&nav_list)
+        .build();
+    sidebar.append(&nav_scroll);
+
+    let add_sidebar_tab = |target: &gtk::Box, tab: Tab, key: &str, icon: &str| {
         let s = shell.clone();
         let item = row(10);
         let img = gtk::Image::from_icon_name(icon);
         img.set_pixel_size(16);
         let text = gtk::Label::new(Some(&shell.tr(key)));
         text.set_xalign(0.0);
+        text.set_ellipsize(gtk::pango::EllipsizeMode::End);
         item.append(&img);
         item.append(&text);
         let btn = gtk::Button::builder().child(&item).build();
@@ -1215,13 +1233,54 @@ pub fn open(application: &gtk::Application, state: Rc<App>) {
         btn.add_css_class("park-sidebar-row");
         btn.connect_clicked(move |_| s.switch_tab(tab));
         shell.tab_buttons.borrow_mut().insert(tab, btn.clone());
-        sidebar.append(&btn);
+        target.append(&btn);
+    };
+
+    let groups: &[(&str, &[(Tab, &str, &str)])] = &[
+        (
+            "浏览",
+            &[
+                (Tab::Discover, "发现", "view-grid-symbolic"),
+                (Tab::Rankings, "排行榜", "view-sort-descending-symbolic"),
+            ],
+        ),
+        (
+            "书库",
+            &[
+                (Tab::Library, "收藏", "starred-symbolic"),
+                (Tab::History, "历史", "document-open-recent-symbolic"),
+                (Tab::Subscriptions, "订阅", "mail-unread-symbolic"),
+                (Tab::Downloads, "下载", "folder-download-symbolic"),
+            ],
+        ),
+        (
+            "工具",
+            &[
+                (Tab::Reverse, "图片反搜", "image-x-generic-symbolic"),
+                (Tab::Tavern, "酒馆", "face-smile-symbolic"),
+                (Tab::More, "更多", "view-more-symbolic"),
+            ],
+        ),
+    ];
+
+    for (gi, (group_key, items)) in groups.iter().enumerate() {
+        if gi > 0 {
+            let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+            sep.set_margin_top(6);
+            sep.set_margin_bottom(2);
+            nav_list.append(&sep);
+        }
+        let header = gtk::Label::new(Some(&shell.tr(group_key)));
+        header.set_xalign(0.0);
+        header.add_css_class("park-sidebar-section");
+        nav_list.append(&header);
+        for &(tab, key, icon) in *items {
+            add_sidebar_tab(&nav_list, tab, key, icon);
+        }
     }
 
-    let sidebar_spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    sidebar_spacer.set_vexpand(true);
-    sidebar.append(&sidebar_spacer);
     sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    add_sidebar_tab(&sidebar, Tab::Sites, "站点管理", "preferences-system-network-symbolic");
     {
         let s = shell.clone();
         let item = row(10);
@@ -1320,14 +1379,6 @@ pub fn open(application: &gtk::Application, state: Rc<App>) {
 
         if alt && key == gdk::Key::Left {
             s.pop();
-            return glib::Propagation::Stop;
-        }
-        if none && key == gdk::Key::F11 {
-            if s.window.is_fullscreen() {
-                s.window.unfullscreen();
-            } else {
-                s.window.fullscreen();
-            }
             return glib::Propagation::Stop;
         }
         if none && key == gdk::Key::Escape {

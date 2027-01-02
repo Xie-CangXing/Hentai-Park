@@ -591,6 +591,7 @@ impl Catalog {
 
     fn no_matches(self: &Rc<Self>) {
         clear(&self.empty_hint);
+        self.empty_hint.set_visible(false);
         if self.grid.borrow().is_some() || self.loaded.borrow().is_empty() {
             return;
         }
@@ -604,6 +605,7 @@ impl Catalog {
         } else {
             "暂无内容"
         })));
+        self.empty_hint.set_visible(true);
         let f = self.filters.borrow();
         if filtered && (f.hide_previews || !f.form.is_empty() || !f.language.is_empty()) {
             let weak = Rc::downgrade(self);
@@ -863,6 +865,7 @@ impl Catalog {
         bar.append(&jump);
         self.page.body.append(bar);
         self.page.body.append(&self.out);
+        self.empty_hint.set_visible(false);
         self.page.body.append(&self.empty_hint);
         self.resume_on_map();
         self.update_controls();
@@ -878,6 +881,7 @@ impl Catalog {
         clear(&self.footer);
         clear(&self.out);
         clear(&self.empty_hint);
+        self.empty_hint.set_visible(false);
         self.grid.take();
         self.context.set_visible(false);
         self.controls.set_visible(false);
@@ -1152,6 +1156,71 @@ pub(super) fn blocked(shell: &Shell, source: &str, item: &Value) -> bool {
     crate::media::is_blocked(&shell.app, source, item)
 }
 
+fn vertical_actions(shell: &Rc<Shell>, manifest: &Value) -> crate::media::VerticalActions {
+    let weak = Rc::downgrade(shell);
+    let manifest = Rc::new(manifest.clone());
+    Rc::new(move |rail, menu, key, summary| {
+        let Some(shell) = weak.upgrade() else { return };
+        if summary["id"] != key.work_id { return; }
+        let (source, work) = (key.source.clone(), key.work_id.clone());
+        let favorite = gtk::Button::with_label(&shell.tr("收藏"));
+        favorite.set_sensitive(false);
+        let state = Rc::new(Cell::new(false));
+        let (store, id, site, fav, value, s) = (shell.app.store.clone(), work.clone(), source.clone(),
+            favorite.downgrade(), state.clone(), shell.clone());
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || store.is_favorite(site, id)).await;
+            if let Some(button) = fav.upgrade() {
+                if let Ok(Ok(saved)) = result {
+                    value.set(saved);
+                    button.set_label(&s.tr(if saved { "已收藏" } else { "收藏" }));
+                    button.set_sensitive(true);
+                } else { s.toast(&s.tr("操作失败，请重试")); }
+            }
+        });
+        let (s, src, id, item) = (shell.clone(), source.clone(), work.clone(), summary.to_string());
+        favorite.connect_clicked(move |button| {
+            button.set_sensitive(false);
+            let (s, src, id, item, value, b) = (s.clone(), src.clone(), id.clone(), item.clone(), state.clone(), button.clone());
+            let (store, site, desired) = (s.app.store.clone(), src.clone(), !value.get());
+            glib::spawn_future_local(async move {
+                let result = gio::spawn_blocking(move || store.save_work_summary(site, item, Some(desired))).await;
+                b.set_sensitive(true);
+                if let Ok(Ok(saved)) = result {
+                    s.favorite_changed(&src, &id, saved);
+                    value.set(saved);
+                    b.set_label(&s.tr(if saved { "已收藏" } else { "收藏" }));
+                } else { s.toast(&s.tr("操作失败，请重试")); }
+            });
+        });
+        rail.append(&favorite);
+        if manifest["capabilities"]["comments"] == true && summary["commentsAvailable"] != false {
+            let (s, src, id) = (shell.clone(), source.clone(), work.clone());
+            rail.append(&button(&shell.tr("评论"), move || {
+                comments::open(s.clone(), src.clone(), id.clone(), Value::Null, json!({}));
+                s.window.present();
+            }));
+        }
+        if manifest["category"] == "aiDrama" {
+            let (s, m, item) = (shell.clone(), manifest.clone(), summary.clone());
+            menu.append(&button(&shell.tr("作品详情"), move || {
+                detail(s.clone(), m.clone(), item.clone());
+                s.window.present();
+            }));
+        }
+        if manifest["capabilities"]["videos"] == true && summary["presentation"] != "post" {
+            let (s, item, chapter, domain) = (shell.clone(), summary.clone(), key.chapter_id.clone(), string(&manifest, "category"));
+            menu.append(&button(&shell.tr("下载"), move || {
+                crate::media::enqueue(&s.window, s.app.clone(), DownloadBook {
+                    source: source.clone(), work: work.clone(), title: string(&item, "title"),
+                    media: "video".into(), domain: domain.clone(), cover: item["cover"].as_str().map(str::to_owned),
+                    single_chapter_id: item["singleChapterId"].as_str().map(str::to_owned),
+                }, OfflineChapter { id: chapter.clone(), title: string(&item, "title") });
+            }));
+        }
+    })
+}
+
 fn short_video_button(
     shell: &Rc<Shell>,
     out: &gtk::Box,
@@ -1166,10 +1235,11 @@ fn short_video_button(
         let s = shell.clone();
         let site = string(manifest, "key");
         let videos = queue.cloned().unwrap_or_else(|| Rc::new(RefCell::new((entries.to_vec(), next))));
+        let actions = vertical_actions(shell, manifest);
         let shorts = button(&shell.tr("短视频模式"), move || {
             let (items, next) = &*videos.borrow();
             crate::media::paged_short_videos(
-                &s.window, s.app.clone(), site.clone(), Rc::new(items.clone()), next.clone(), None,
+                &s.window, s.app.clone(), site.clone(), Rc::new(items.clone()), next.clone(), None, actions.clone(),
             )
         });
         shorts.set_halign(gtk::Align::Start);
@@ -1302,14 +1372,15 @@ pub(super) fn build_work_card(
     h: i32,
     list: bool,
     covers: &Covers,
+    clips: &ShortList,
 ) -> gtk::Button {
-    browse_card(shell, manifest, item, w, h, list, covers, None)
+    browse_card(shell, manifest, item, w, h, list, covers, Some(clips))
 }
 
-type ShortList = Rc<RefCell<(Vec<Value>, Option<Value>)>>;
+pub(super) type ShortList = Rc<RefCell<(Vec<Value>, Option<Value>)>>;
 
 fn is_short_list(manifest: &Value) -> bool {
-    manifest["category"] == "shortvideo" && manifest["capabilities"]["videos"] == true
+    matches!(manifest["category"].as_str(), Some("shortvideo" | "aiDrama")) && manifest["capabilities"]["videos"] == true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1344,8 +1415,9 @@ pub(super) fn work_card_with_title(
     h: i32,
     list: bool,
     covers: &Covers,
+    clips: &ShortList,
 ) -> (gtk::Button, gtk::Label, Option<CardFrame>) {
-    card_with_action(shell, manifest, item, w, h, list, covers, None)
+    card_with_action(shell, manifest, item, w, h, list, covers, Some(clips))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1472,12 +1544,11 @@ fn card_with_action(
     b.set_tooltip_text(item["title"].as_str());
     let (s, m, work) = (shell.clone(), manifest.clone(), item.clone());
     let open = Rc::new(move || detail(s.clone(), m.clone(), work.clone()));
-    if let Some(clips) = clips {
-        let (shell, feed, site, id) = (shell.clone(), clips.clone(), string(manifest, "key"), string(item, "id"));
+    if let Some(clips) = clips.filter(|_| matches!(manifest["category"].as_str(), Some("shortvideo" | "aiDrama"))) {
+        let (shell, feed) = (shell.clone(), clips.clone());
+        let (manifest, item) = (manifest.clone(), item.clone());
         b.connect_clicked(move |_| {
-            let (items, next) = &*feed.borrow();
-            crate::media::paged_short_videos(&shell.window, shell.app.clone(), site.clone(),
-                Rc::new(items.clone()), next.clone(), Some(&id));
+            open_from_list(shell.clone(), manifest.clone(), item.clone(), feed.clone());
         });
     } else {
         let action = open.clone();
@@ -1634,14 +1705,30 @@ pub(super) fn stored(shell: Rc<Shell>, source: &str, id: &str) {
 #[derive(Clone)]
 struct DetailSite(Rc<Value>);
 
+pub(super) fn open_from_list(shell: Rc<Shell>, site: Rc<Value>, item: Value, feed: ShortList) {
+    if site["category"] == "shortvideo" {
+        let source = string(&site, "key");
+        let (items, next) = &*feed.borrow();
+        crate::media::paged_short_videos(&shell.window, shell.app.clone(), source,
+            Rc::new(items.clone()), next.clone(), item["id"].as_str(), vertical_actions(&shell, &site));
+    } else {
+        detail_with_list(shell, site, item, Some(feed));
+    }
+}
+
 pub(super) fn detail(shell: Rc<Shell>, site: Rc<Value>, item: Value) {
+    detail_with_list(shell, site, item, None);
+}
+
+fn detail_with_list(shell: Rc<Shell>, site: Rc<Value>, item: Value, playback: Option<ShortList>) {
     let source = string(&site, "key");
     let title = if blocked(&shell, &source, &item) {
         shell.tr("作品详情")
     } else {
         string(&item, "title")
     };
-    let page = shell.page(&title, false);
+    let mut page = shell.page(&title, false);
+    page.playback = playback;
     if site["capabilities"].is_object() {
         load_detail(shell, page, DetailSite(site), item);
     } else {
@@ -1979,7 +2066,7 @@ fn render_detail(
             if item["mediaKind"] == "video" && !shell.app.incognito() {
                 let (s, source, url, name) =
                     (s.clone(), source.clone(), url.clone(), author.to_owned());
-                page.body.append(&button(&s.tr("作者视频"), move || {
+                actions.append(&button(&s.tr("作者视频"), move || {
                     author_lists::collect(s.clone(), source.clone(), url.clone(), name.clone())
                 }));
             }
@@ -2088,12 +2175,8 @@ fn render_detail(
                         translate_visible(&shell, &label);
                     }
                 }
-                let more = gtk::Button::from_icon_name("view-more-symbolic");
-                more.set_tooltip_text(Some(&format!("{} · {name}", shell.tr("更多"))));
-                more.add_css_class("flat");
-                chip.append(&more);
                 tag_menu(
-                    &button, &more,
+                    &button,
                     shell.clone(),
                     &page.scope,
                     name,
@@ -2200,8 +2283,17 @@ fn render_detail(
             chapters.push(json!({"id":item["singleChapterId"].as_str().filter(|s|!s.is_empty()).unwrap_or("_"),"title":item["title"]}));
         }
         let directory = Rc::new(chapters.iter().map(|ch| (string(ch,"id"), string(ch,"title"))).collect::<Vec<_>>());
-        let drama = (native && kind == "video" && m["category"] != "live" && chapters.len() > 1)
-            .then(|| crate::media::episodes(&site, &string(&item, "id"), &chapters, m["category"] == "aiDrama", shell.app.clone()));
+        let vertical = m["category"] == "aiDrama";
+        let works = page.playback.as_ref().filter(|_| vertical).map(|feed| {
+            let mut seen = HashSet::new();
+            feed.borrow().0.iter().filter(|row| {
+                row["id"].as_str().is_some_and(|id| !id.is_empty())
+                    && !blocked(&shell, &site, row) && seen.insert(row["id"].clone())
+            }).cloned().collect::<Vec<_>>()
+        }).unwrap_or_default();
+        let works = if vertical && works.is_empty() { vec![item.as_ref().clone()] } else { works };
+        let drama = (native && kind == "video" && m["category"] != "live" && (chapters.len() > 1 || vertical))
+            .then(|| crate::media::episodes(&site, &string(&item, "id"), &chapters, vertical, shell.app.clone(), Rc::new(works), vertical.then(|| vertical_actions(&shell, &m))));
         if let Some(target_ch) = last
             .as_ref()
             .and_then(|lid| chapters.iter().find(|c| string(c, "id") == *lid))
@@ -2251,6 +2343,7 @@ fn render_detail(
                     Some((site.clone(), string(&item, "id"))),
                 )
             });
+        let chapter_list = column(2);
         for ch in chapters {
             let id = string(&ch, "id");
             let title = string(&ch, "title");
@@ -2323,8 +2416,9 @@ fn render_detail(
                     )
                 }));
             }
-            page.body.append(&line);
+            chapter_list.append(&line);
         }
+        page.body.append(&chapter_list);
         if let Some(marks) = marks {
             marks.refresh();
         }
@@ -2387,7 +2481,6 @@ fn detail_flow() -> gtk::FlowBox {
 
 fn tag_menu(
     target: &gtk::Button,
-    more: &gtk::Button,
     shell: Rc<Shell>,
     scope: &Scope,
     name: &str,
@@ -2509,7 +2602,7 @@ fn tag_menu(
         if let Some(widget) = g.widget() { popup(widget); }
     });
     target.add_controller(gesture);
-    for trigger in [target, more] {
+    {
         let keys = gtk::EventControllerKey::new();
         let popup = show.clone();
         keys.connect_key_pressed(move |controller, key, _, modifiers| {
@@ -2520,7 +2613,7 @@ fn tag_menu(
             }
             glib::Propagation::Proceed
         });
-        trigger.add_controller(keys);
+        target.add_controller(keys);
     }
     let hold = gtk::GestureLongPress::new();
     hold.set_touch_only(true);
@@ -2532,7 +2625,6 @@ fn tag_menu(
         }
     });
     target.add_controller(hold);
-    more.connect_clicked(move |b| show(b.clone().upcast()));
 }
 
 fn tag_selection(

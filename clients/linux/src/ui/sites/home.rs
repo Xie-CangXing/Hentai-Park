@@ -199,6 +199,7 @@ pub(super) fn render(shell: &Rc<Shell>, page: &Page, sites: &[Value], body: &gtk
                 .build();
             content.append(&viewport);
             let status = row(6);
+            status.set_visible(false);
             content.append(&status);
             let shelf = Rc::new(Shelf {
                 titles: titles.clone(),
@@ -316,6 +317,7 @@ pub(super) fn render(shell: &Rc<Shell>, page: &Page, sites: &[Value], body: &gtk
                 let restore_x = shelf.viewport.hadjustment().value();
                 clear(&shelf.strip);
                 clear(&shelf.status);
+                shelf.status.set_visible(false);
                 *shelf.state.borrow_mut() = State {
                     restore_x,
                     ..Default::default()
@@ -366,6 +368,7 @@ pub(super) fn render(shell: &Rc<Shell>, page: &Page, sites: &[Value], body: &gtk
                     shelf.scope.cancel();
                     shelf.state.borrow_mut().started = None;
                     clear(&shelf.status);
+                    shelf.status.set_visible(false);
                     if visible {
                         shelf.pause(&s, "请求超时");
                     }
@@ -509,6 +512,7 @@ struct State {
     restore_x: f64,
     seen: HashSet<String>,
     items: Vec<Value>,
+    playback: browse::ShortList,
     cursors: Vec<Value>,
     size: Option<(i32, i32)>,
     fitted: Option<(i32, i32)>,
@@ -628,6 +632,11 @@ impl Shelf {
             st.cursors.push(Value::Null);
         }
         let restored_items = st.items.clone();
+        if matches!(self.site["category"].as_str(), Some("shortvideo" | "aiDrama")) {
+            *st.playback.borrow_mut() = (restored_items.clone(), (!st.finished).then(|| json!({
+                "method":"feed", "args":self.feed_args(shell, st.cursors.len(), None), "cursor":st.cursors.last()
+            })));
+        }
         let (w, h) = *st
             .size
             .get_or_insert_with(|| browse::card_dimensions(&self.site, items));
@@ -650,7 +659,7 @@ impl Shelf {
     ) {
         let (w, h) = state.fitted.unwrap_or((w, h));
         let (card, label, frame) =
-            browse::work_card_with_title(shell, &self.site, item, w, h, false, covers);
+            browse::work_card_with_title(shell, &self.site, item, w, h, false, covers, &state.playback);
         if let Some(frame) = frame {
             state.frames.push(frame);
         }
@@ -698,9 +707,23 @@ impl Shelf {
                     st.paused = false;
                     st.failures = 0;
                     clear(&shelf.status);
+                    shelf.status.set_visible(false);
                 }
             },
         ));
+        self.status.set_visible(true);
+    }
+
+    fn feed_args(&self, shell: &Shell, page: usize, cursor: Option<&Value>) -> Value {
+        let entry = if shell.app.pref("homePreferLatest") == true && self.site["latestFeed"].is_object() {
+            &self.site["latestFeed"]
+        } else {
+            &self.site["entryFeed"]
+        };
+        let options: serde_json::Map<String, Value> = rows(&entry["options"]).iter()
+            .filter_map(|v| Some((v["key"].as_str()?.to_owned(), v.get("default")?.clone()))).collect();
+        json!([entry["key"], {"page": page,
+            "cursor":cursor, "options":options, "common":{}}])
     }
 
     fn fetch(self: &Rc<Self>, shell: &Rc<Shell>, page: &Page) {
@@ -708,17 +731,10 @@ impl Shelf {
         let args = {
             let mut st = self.state.borrow_mut();
             st.started = Some(Instant::now());
-            let entry = if shell.app.pref("homePreferLatest") == true && self.site["latestFeed"].is_object() {
-                &self.site["latestFeed"]
-            } else {
-                &self.site["entryFeed"]
-            };
-            let options: serde_json::Map<String, Value> = rows(&entry["options"]).iter()
-                .filter_map(|v| Some((v["key"].as_str()?.to_owned(), v.get("default")?.clone()))).collect();
-            json!([entry["key"], {"page": st.cursors.len()+1,
-                "cursor":st.cursors.last(), "options":options, "common":{}}])
+            self.feed_args(shell, st.cursors.len()+1, st.cursors.last())
         };
         inline_loading(&self.status, &shell.app);
+        self.status.set_visible(true);
         let (s, shelf) = (shell.clone(), self.clone());
         let mut child = page.clone();
         child.scope = self.scope.clone();
@@ -730,13 +746,14 @@ impl Shelf {
             child,
             source.clone(),
             park_ffi::BrowseMethod::Feed,
-            args,
+            args.clone(),
             false,
             move |response| {
                 if !parent.current(&token) || revision != s.app.filter_revision() {
                     return;
                 }
                 clear(&shelf.status);
+                shelf.status.set_visible(false);
                 let mut st = shelf.state.borrow_mut();
                 st.started = None;
                 let data = match response {
@@ -748,6 +765,7 @@ impl Shelf {
                             );
                             st.failures += 1;
                             inline_loading(&shelf.status, &s.app);
+                            shelf.status.set_visible(true);
                             return;
                         }
                         if matches!(
@@ -785,11 +803,17 @@ impl Shelf {
                     .chain(rows(&data["items"]));
                 let items = visible_items(&s, &source, entries, &mut st.seen);
                 st.items.extend(items.iter().cloned());
+                if matches!(shelf.site["category"].as_str(), Some("shortvideo" | "aiDrama")) {
+                    let mut feed = st.playback.borrow_mut();
+                    feed.0.extend_from_slice(&items);
+                    feed.1 = (!st.finished).then(|| json!({"method":"feed","args":args,"cursor":data["cursor"]}));
+                }
                 snapshot::publish(&s.app, &source, &st);
                 if items.is_empty() {
                     st.empty += 1;
                     if st.finished && st.seen.is_empty() {
                         shelf.status.append(&dim_label(&s.tr("暂无内容")));
+                    shelf.status.set_visible(true);
                     } else if !st.finished && st.empty >= 3 {
                         drop(st);
                         shelf.pause(&s, "");

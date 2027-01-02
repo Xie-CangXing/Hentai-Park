@@ -13,8 +13,8 @@ public static partial class LibraryAndSettingsViews
 {
     private sealed class SiteFilters
     {
-        private readonly TextBox search = new() { PlaceholderText = L.Tr("搜索站点") };
-        private readonly ComboBox category = new() { MaxWidth = 160 };
+        private readonly TextBox search = new() { PlaceholderText = L.Tr("搜索站点"), VerticalAlignment = VerticalAlignment.Center };
+        private readonly ComboBox category = new() { MinWidth = 140, MaxWidth = 240, VerticalAlignment = VerticalAlignment.Center };
         public Grid Bar { get; } = new() { ColumnSpacing = 8 };
         public bool Active => category.SelectedIndex > 0 || !string.IsNullOrWhiteSpace(search.Text);
         public event Action? Changed;
@@ -61,14 +61,17 @@ public static partial class LibraryAndSettingsViews
             Matches(site.Key, site.Manifest.Name, site.Manifest.Category, site.Manifest.Description);
     }
 
-    private static FrameworkElement RepositoryActions(TextBlock status, Action refresh, SiteFilters filters)
+    private static FrameworkElement RepositoryActions(TextBlock status, Action refresh, SiteFilters filters, Button batch, FrameworkElement? lifecycleOwner = null)
     {
         var manager = AppHost.Instance.Sources;
         var tools = new FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
         var lifetime = new CancellationTokenSource();
-        var updates = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        var updates = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Foreground = ParkTheme.Current.Primary, Visibility = Visibility.Collapsed };
+        updates.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
+            updates.Visibility = string.IsNullOrEmpty(updates.Text) ? Visibility.Collapsed : Visibility.Visible);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
         var scanning = false;
+        var scannedOnce = false;
         async Task CountUpdates()
         {
             if (scanning || lifetime.IsCancellationRequested) return;
@@ -90,42 +93,57 @@ public static partial class LibraryAndSettingsViews
                     catch (Exception) { continue; }
                 }
                 if (!token.IsCancellationRequested)
+                {
+                    scannedOnce = true;
                     updates.Text = count > 0 ? L.Tr("更新全部") + $" ({count})" : "";
+                }
             }
             finally { scanning = false; }
         }
         timer.Tick += async (_, _) => await CountUpdates();
-        tools.Loaded += async (_, _) =>
+        async void Activate()
         {
             if (lifetime.IsCancellationRequested) lifetime = new CancellationTokenSource();
             timer.Start();
-            await CountUpdates();
-        };
-        tools.Unloaded += (_, _) => { timer.Stop(); lifetime.Cancel(); };
-        var buttons = new List<Button>();
-        void AddAction(string label, Func<Task> run)
+            if (!scannedOnce) await CountUpdates();
+        }
+        void Deactivate()
         {
-            var button = ParkKit.TonalButton(L.Tr(label));
-            button.Content = new TextBlock
+            timer.Stop();
+            lifetime.Cancel();
+        }
+        tools.Loaded += (_, _) => { if (lifecycleOwner is null || SectionLifecycle.IsActive(lifecycleOwner)) Activate(); };
+        tools.Unloaded += (_, _) => Deactivate();
+        if (lifecycleOwner is not null)
+        {
+            SectionLifecycle.OnActivated(lifecycleOwner, Activate);
+            SectionLifecycle.OnDeactivated(lifecycleOwner, Deactivate);
+        }
+        var add = ParkKit.PrimaryButton(L.Tr("添加站点"), "\uE710");
+        var menu = new MenuFlyout();
+        var check = ParkKit.DropDownButton(L.Tr("检查更新"), menu, "\uE895");
+        tools.Children.Add(add);
+        tools.Children.Add(check);
+        tools.Children.Add(batch);
+        async Task RunAction(Func<Task> run)
+        {
+            if (!tools.IsLoaded || !add.IsEnabled) return;
+            add.IsEnabled = check.IsEnabled = batch.IsEnabled = false;
+            status.Visibility = Visibility.Collapsed;
+            try { await run(); }
+            catch (OperationCanceledException) { }
+            catch { ShowStatus("加载失败"); }
+            finally
             {
-                Text = L.Tr(label), TextWrapping = TextWrapping.Wrap,
-                TextAlignment = TextAlignment.Center, TextLineBounds = TextLineBounds.Tight,
-            };
-            buttons.Add(button);
-            tools.Children.Add(button);
-            button.Click += async (_, _) =>
-            {
-                foreach (var b in buttons) b.IsEnabled = false;
-                status.Visibility = Visibility.Collapsed;
-                try { await run(); }
-                catch (OperationCanceledException) { }
-                catch { ShowStatus("加载失败"); }
-                finally
-                {
-                    foreach (var b in buttons) b.IsEnabled = true;
-                    if (tools.IsLoaded) refresh();
-                }
-            };
+                add.IsEnabled = check.IsEnabled = batch.IsEnabled = true;
+                if (tools.IsLoaded) refresh();
+            }
+        }
+        void UpdateAction(string label, string glyph, Func<Task> run)
+        {
+            var item = new MenuFlyoutItem { Text = L.Tr(label), Icon = new FontIcon { Glyph = glyph } };
+            item.Click += async (_, _) => await RunAction(run);
+            menu.Items.Add(item);
         }
         void ShowStatus(string key)
         {
@@ -134,10 +152,8 @@ public static partial class LibraryAndSettingsViews
         }
         async Task<bool> Confirm(string title, UIElement body, string action)
         {
-            var dialog = new ContentDialog {
-                XamlRoot = tools.XamlRoot, Title = L.Tr(title), Content = body,
-                PrimaryButtonText = L.Tr(action), CloseButtonText = L.Tr("取消")
-            };
+            var dialog = ParkKit.CreateDialog(tools.XamlRoot, L.Tr(title), body,
+                primary: L.Tr(action), close: L.Tr("取消"));
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }
         async Task Browse(Uri? newIndex)
@@ -166,24 +182,24 @@ public static partial class LibraryAndSettingsViews
             var rows = new List<(RepositoryItem Item, CheckBox Check, bool Default)>();
             var filter = new SiteFilters();
             filter.Categories(entries.Select(item => item.Category));
-            var all = new CheckBox { Content = L.Tr("全选") };
-            var count = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+            var all = new CheckBox { Content = L.Tr("全选"), MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+            var count = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Foreground = ParkTheme.Current.OnSurfaceVariant };
             var only = ParkKit.TonalButton(L.Tr("仅选当前结果"));
-            var empty = new TextBlock { Text = L.Tr("没有找到") };
+            var empty = new TextBlock { Text = L.Tr("没有找到"), Foreground = ParkTheme.Current.OnSurfaceVariant };
             var content = new StackPanel { Spacing = 8 };
             if (newIndex != null) content.Children.Add(new TextBlock {
-                Text = L.Tr("新站点默认全选，安装后启用。"), TextWrapping = TextWrapping.Wrap
+                Text = L.Tr("新站点默认全选，安装后启用。"), TextWrapping = TextWrapping.Wrap,
+                FontSize = 12.5, Foreground = ParkTheme.Current.OnSurfaceVariant
             });
             content.Children.Add(filter.Bar);
-            content.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { all, count } });
-            content.Children.Add(only);
+            content.Children.Add(new FlowWrapPanel { HorizontalSpacing = 12, VerticalSpacing = 6, Children = { all, count, only } });
             content.Children.Add(empty);
-            content.Children.Add(new ScrollViewer { MaxHeight = 320, Content = items });
-            var dialog = new ContentDialog {
-                XamlRoot = tools.XamlRoot, Title = L.Tr(newIndex == null ? "第三方站点更新" : "选择要安装的站点"),
-                Content = content, PrimaryButtonText = L.Tr(newIndex == null ? "更新全部" : "安装"),
-                CloseButtonText = L.Tr("取消")
-            };
+            content.Children.Add(new ScrollViewer { MaxHeight = 360, Content = items });
+            var dialog = ParkKit.CreateDialog(tools.XamlRoot,
+                L.Tr(newIndex == null ? "第三方站点更新" : "选择要安装的站点"),
+                content,
+                primary: L.Tr(newIndex == null ? "更新全部" : "安装"),
+                close: L.Tr("取消"));
             static string TypeLabel(string? type) => type switch
             {
                 "video" => L.Tr("视频"),
@@ -227,7 +243,7 @@ public static partial class LibraryAndSettingsViews
                 }
                 var initial = newIndex == null || !manager.IsRegistered(item.Key);
                 if (!initial) box.Children.Add(new TextBlock { Text = L.Tr("已安装") });
-                var check = new CheckBox { Content = box, IsChecked = initial, HorizontalAlignment = HorizontalAlignment.Stretch };
+                var check = new CheckBox { Content = box, IsChecked = initial, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
                 check.Click += (_, _) => Sync();
                 rows.Add((item, check, initial));
                 items.Children.Add(check);
@@ -275,15 +291,15 @@ public static partial class LibraryAndSettingsViews
             if (failures) ShowStatus("部分站点更新失败");
             if (selected.Count > 0) await CountUpdates();
         }
-        AddAction("添加站点", async () =>
+        add.Click += async (_, _) => await RunAction(async () =>
         {
             var address = new TextBox { PlaceholderText = "https://…/index.json" };
             if (await Confirm("添加站点", address, "确定"))
                 await Browse(new Uri(address.Text.Trim(), UriKind.Absolute));
         });
-        AddAction("检查官方插件更新", () => ReviewOfficialUpdates(tools, false, lifetime.Token, ShowStatus));
-        AddAction("第三方站点更新", () => Browse(null));
-        AddAction("批量操作", async () =>
+        UpdateAction("检查官方插件更新", "\uE72C", () => ReviewOfficialUpdates(tools, false, lifetime.Token, ShowStatus));
+        UpdateAction("第三方站点更新", "\uE895", () => Browse(null));
+        batch.Click += async (_, _) => await RunAction(async () =>
         {
             var available = manager.AllSources.Where(filters.Matches).ToList();
             if (available.Count == 0) { ShowStatus("没有找到"); return; }
@@ -298,14 +314,13 @@ public static partial class LibraryAndSettingsViews
                 ItemsSource = new[] { L.Tr("使用站点默认") }.Concat(domains.Select(x => L.DomainDisplayName(x))).ToArray(),
                 SelectedIndex = 0, Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            var all = new CheckBox { Content = L.Tr("全选") };
-            var count = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
-            var selection = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { all, count } };
+            var all = new CheckBox { Content = L.Tr("全选"), MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+            var count = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Foreground = ParkTheme.Current.OnSurfaceVariant };
+            var selection = new FlowWrapPanel { HorizontalSpacing = 12, VerticalSpacing = 6, Children = { all, count } };
             var content = new StackPanel { Spacing = 8, Children = { operation, picker, selection, list } };
-            var confirm = new ContentDialog {
-                XamlRoot = tools.XamlRoot, Title = L.Tr("批量操作"), Content = content,
-                PrimaryButtonText = L.Tr("确定"), CloseButtonText = L.Tr("取消"), IsPrimaryButtonEnabled = false
-            };
+            var confirm = ParkKit.CreateDialog(tools.XamlRoot, L.Tr("批量操作"), content,
+                primary: L.Tr("确定"), close: L.Tr("取消"));
+            confirm.IsPrimaryButtonEnabled = false;
             string? Override() => picker.SelectedIndex > 0 ? domains[picker.SelectedIndex - 1] : null;
             HashSet<string> Targets() => list.SelectedItems.Select(row => available[list.Items.IndexOf(row)])
                 .Where(site => operation.SelectedIndex switch {

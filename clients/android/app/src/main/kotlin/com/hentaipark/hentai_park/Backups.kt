@@ -101,7 +101,34 @@ private fun File.backupProtection(): Int? = runCatching {
     }
 }.getOrNull()
 
-internal fun backupDirectory(context: Context) = File(context.getExternalFilesDir(null) ?: context.filesDir, "backups")
+// 新归档在内部文件系统完成同步和无覆盖重命名。旧目录只用于访问已有备份。
+internal fun backupDirectory(context: Context) = File(context.filesDir, "backups")
+
+private fun legacyBackupDirectory(context: Context): File? = try {
+    context.getExternalFilesDir(null)?.let { File(it, "backups") }
+} catch (_: SecurityException) { null }
+
+internal fun checkedBackup(context: Context, file: File): File {
+    val parent = requireNotNull(file.parentFile)
+    require(parent == backupDirectory(context) || parent == legacyBackupDirectory(context))
+    require(file.isBackupIn(parent))
+    return file
+}
+
+private fun File.isBackupIn(directory: File) = extension == "parkbak" && isFile &&
+    canonicalFile == File(File(requireNotNull(directory.parentFile).canonicalFile, "backups"), name)
+
+internal fun storedBackups(context: Context, legacyOnly: Boolean = false, unavailable: () -> Unit): List<File> {
+    val current = backupDirectory(context)
+    val legacy = legacyBackupDirectory(context)?.takeUnless { it == current }
+    return listOfNotNull(current.takeUnless { legacyOnly }, legacy).flatMap { directory ->
+        if (!directory.exists()) return@flatMap emptyList()
+        val entries = try { directory.listFiles() } catch (_: SecurityException) { null }
+        if (entries == null) unavailable()
+        entries.orEmpty().filter { runCatching { it.isBackupIn(directory) }.getOrDefault(false) }
+    }
+}
+
 internal fun backupTimestamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
 
 @Composable
@@ -216,9 +243,9 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
     var files by remember { mutableStateOf(emptyList<BackupRow>()) }
     LaunchedEffect(revision,dir,prefs.backupRevision) {
         files = withContext(Dispatchers.IO) {
-            if (!dir.exists()) emptyList() else dir.listFiles { f -> f.isFile && f.extension == "parkbak" }
-                ?.map { BackupRow(it, it.lastModified(), it.length(), it.backupProtection()) }
-                ?.sortedByDescending { it.modified } ?: emptyList<BackupRow>().also { error = "加载失败" }
+            storedBackups(context) { error = "加载失败" }
+                .map { BackupRow(it, it.lastModified(), it.length(), it.backupProtection()) }
+                .sortedByDescending { it.modified }
         }
     }
     val embedded = LocalEmbeddedSettingsPane.current
@@ -262,9 +289,9 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
                 color = MaterialTheme.colorScheme.error)
             SettingsGroup { StoragePathRow(prefs,"备份目录",dir.absolutePath) }
             } }
-            items(files, key = { it.file.name }) { (file, modified, bytes, protection) ->
+            items(files, key = { it.file.path }) { (file, modified, bytes, protection) ->
                 var menu by remember { mutableStateOf(false) }
-                ListItem(modifier=Modifier.clickable(enabled=active==null && !deleting){restoreFile=file.name},headlineContent={
+                ListItem(modifier=Modifier.clickable(enabled=active==null && !deleting){restoreFile=file.path},headlineContent={
                     Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
                         .format(Date(modified)) + " · " + android.text.format.Formatter.formatShortFileSize(context, bytes))
                 }, supportingContent = {
@@ -274,42 +301,47 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
                             1 -> "可换机恢复，需备份密码"
                             else -> "未识别备份类型"
                         }))
-                        Text(file.name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
+                        Text(if (file.parentFile == dir) file.name else file.path,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
                     }
                 }, trailingContent={
                     Box {
                         IconButton(enabled=active==null && !deleting,onClick={menu=true}) {
                             Icon(painterResource(R.drawable.more_action), prefs.tr("更多") + " · " + file.name)
                         }
-                        DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
-                            DropdownMenuItem(text={Text(prefs.tr("复制"))},onClick={
-                                menu=false
+                        ParkDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            ParkMenuItem(prefs.tr("复制"), R.drawable.copy_action) {
+                                menu = false
                                 context.getSystemService(ClipboardManager::class.java)
                                     .setPrimaryClip(ClipData.newPlainText("", file.name))
-                            })
-                            DropdownMenuItem(text={Text(prefs.tr("保存"))},onClick={
-                                menu=false
+                                android.widget.Toast.makeText(context, prefs.tr("已复制"), android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                            ParkMenuItem(prefs.tr("保存"), R.drawable.save_action) {
+                                menu = false
                                 scope.launch {
                                     try {
-                                        val uri=withContext(Dispatchers.IO) { ExportFileProvider.grant(context,file) }
-                                        saver(uri,file.name,"application/octet-stream")
-                                    } catch(e:CancellationException) { throw e }
-                                    catch (_:Exception) { error="操作失败，请重试" }
+                                        val uri = withContext(Dispatchers.IO) { ExportFileProvider.grant(context, file) }
+                                        saver(uri, file.name, "application/octet-stream")
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { error = "操作失败，请重试" }
                                 }
-                            })
-                            DropdownMenuItem(text={Text(prefs.tr("分享"))},onClick={
-                                menu=false
+                            }
+                            ParkMenuItem(prefs.tr("分享"), R.drawable.share_action) {
+                                menu = false
                                 scope.launch {
                                     try {
-                                        val uri=withContext(Dispatchers.IO) { ExportFileProvider.grant(context,file) }
-                                        val send=Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM,uri)
+                                        val uri = withContext(Dispatchers.IO) { ExportFileProvider.grant(context, file) }
+                                        val send = Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM, uri)
                                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        context.startActivity(Intent.createChooser(send,prefs.tr("分享")))
-                                    } catch(e:CancellationException) { throw e }
-                                    catch (_:Exception) { error="操作失败，请重试" }
+                                        context.startActivity(Intent.createChooser(send, prefs.tr("分享")))
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { error = "操作失败，请重试" }
                                 }
-                            })
-                            DropdownMenuItem(text={Text(prefs.tr("删除"))},onClick={menu=false;deleteFile=file.name})
+                            }
+                            ParkMenuSection(showDivider = true)
+                            ParkMenuItem(prefs.tr("删除"), R.drawable.delete_action, destructive = true) {
+                                menu = false; deleteFile = file.path
+                            }
                         }
                     }
                 })
@@ -360,11 +392,11 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
             finally { call.close();active=null }
         }
     }) {Text(prefs.tr("创建"))}})
-    deleteFile?.let { name ->
+    deleteFile?.let { path ->
         AlertDialog(
             onDismissRequest={ if (!deleting) deleteFile=null },
             title={ Text(prefs.tr("删除备份？")) },
-            text={ Text(name) },
+            text={ Text(if (File(path).parentFile == dir) File(path).name else path) },
             dismissButton={TextButton(enabled=!deleting,onClick={deleteFile=null}){Text(prefs.tr("取消"))}},
             confirmButton={TextButton(enabled=!deleting,onClick={
                 deleting=true
@@ -372,9 +404,7 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
                 scope.launch {
                     try {
                         withContext(Dispatchers.IO) {
-                            val file=File(dir,name)
-                            require(file.canonicalFile==File(dir.canonicalFile,name) && file.name==name && file.extension=="parkbak")
-                            check(file.isFile && file.delete())
+                            check(checkedBackup(context, File(path)).delete())
                         }
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_:Exception) { error="删除失败，请重试" }
@@ -384,10 +414,10 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
         )
     }
     if (restoreFile!=null || external!=null) {
-        val local = files.firstOrNull { it.file.name == restoreFile }
+        val local = files.firstOrNull { it.file.path == restoreFile }
         val mode = local?.protection
         val size = local?.bytes ?: externalInfo?.second
-        val label = restoreFile ?: externalInfo?.first ?: external?.let { Uri.parse(it).lastPathSegment?.substringAfterLast('/') }
+        val label = restoreFile?.let { File(it).name } ?: externalInfo?.first ?: external?.let { Uri.parse(it).lastPathSegment?.substringAfterLast('/') }
         var previewError by remember(restoreFile, external) { mutableStateOf<String?>(null) }
         val busy = active != null
         fun dismiss() { restoreFile = null; external = null; password = "" }
@@ -416,7 +446,7 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
         }, confirmButton = { TextButton(enabled = !busy && (size ?: 0) <= MAX_BACKUP_BYTES && (mode != 1 || password.isNotEmpty()), onClick = {
             if (active != null) return@TextButton
             val secret = password.takeIf { mode != 2 && it.isNotEmpty() }
-            val name = restoreFile
+            val path = restoreFile
             val uri = external?.let(Uri::parse)
             val call = Request()
             active = call
@@ -433,7 +463,7 @@ internal fun Backups(store: ProgressStore, prefs: ReaderPreferences, restored: (
                                     temporary = f
                                     stageBackup(context, uri, f)
                                 }
-                            } else File(dir, requireNotNull(name)).canonicalFile.also { require(it.parentFile == dir.canonicalFile) }
+                            } else checkedBackup(context, File(requireNotNull(path)))
                             decoded = store.previewBackup(input.path, secret, call)
                         } finally { temporary?.delete() }
                     }

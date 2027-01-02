@@ -31,7 +31,11 @@ internal fun StoragePage(store: ProgressStore, prefs: ReaderPreferences, changed
     var selected by remember { mutableStateOf<JSONObject?>(null) }
     LaunchedEffect(revision) {
         try {
-            usage = withContext(Dispatchers.IO) { store.storageUsage(cache, backupDirectory(context).absolutePath) }
+            usage = withContext(Dispatchers.IO) {
+                val current = store.storageUsage(cache, backupDirectory(context).absolutePath)
+                val oldBytes = storedBackups(context, legacyOnly = true) { error = true }.sumOf { it.length().toULong() }
+                current.copy(backups = current.backups + oldBytes)
+            }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = true }
     }

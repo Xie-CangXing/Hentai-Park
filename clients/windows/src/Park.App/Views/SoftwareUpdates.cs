@@ -33,7 +33,7 @@ public static partial class LibraryAndSettingsViews
         var controls = new StackPanel { Spacing = 6 };
         void Option(string key, bool value, Action<bool> save)
         {
-            var toggle = new ToggleSwitch { IsOn = value, OnContent = "", OffContent = "" };
+            var toggle = new ToggleSwitch { IsOn = value, OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
             toggle.Toggled += (_, _) => save(toggle.IsOn);
             controls.Children.Add(MakeSettingRow(L.Tr(key), toggle));
         }
@@ -70,15 +70,14 @@ public static partial class LibraryAndSettingsViews
             var list = new StackPanel { Spacing = 6 };
             list.Children.Add(new TextBlock { Text = L.Tr("确认后下载并安装以下官方插件，保留登录状态与设置。"), TextWrapping = TextWrapping.Wrap });
             var rows = items.Select(item => (item, box: new CheckBox {
-                Content = $"{item.Name}   {manager.GetSource(item.Key)?.Manifest.Version} → {item.Version}", IsChecked = true
+                Content = new TextBlock { Text = $"{item.Name}   {manager.GetSource(item.Key)?.Manifest.Version} → {item.Version}", TextWrapping = TextWrapping.Wrap },
+                IsChecked = true, MinWidth = 0
             })).ToArray();
             foreach (var row in rows) list.Children.Add(row.box);
-            var review = new ContentDialog {
-                XamlRoot = owner.XamlRoot, Title = L.Tr("发现 {count} 个插件更新").Replace("{count}", items.Count.ToString()),
-                Content = new ScrollViewer { MaxHeight = 380, Content = list },
-                PrimaryButtonText = L.Tr("确认升级"), SecondaryButtonText = L.Tr("不再提醒"),
-                CloseButtonText = L.Tr("稍后")
-            };
+            var review = ParkKit.CreateDialog(owner.XamlRoot,
+                L.Tr("发现 {count} 个插件更新").Replace("{count}", items.Count.ToString()),
+                new ScrollViewer { MaxHeight = 380, Content = list },
+                primary: L.Tr("确认升级"), secondary: L.Tr("不再提醒"), close: L.Tr("稍后"));
             var action = await window.ShowPromptAsync(review, () => owner.IsLoaded &&
                 (automatic ? AppSettings.Instance.AutoSourceUpdates && !AppSettings.Instance.Incognito
                            : window.OwnsActivePage(owner)), token);
@@ -103,11 +102,17 @@ public static partial class LibraryAndSettingsViews
         finally { checkingPlugins = false; }
     }
 
-    private sealed class DownloadProgress(ProgressBar bar) : UpdateProgress
+    private sealed class DownloadProgress(ProgressBar bar, TextBlock label) : UpdateProgress
     {
         private readonly Microsoft.UI.Dispatching.DispatcherQueue queue = bar.DispatcherQueue;
         public void Received(ulong bytes, ulong total) =>
-            queue.TryEnqueue(() => bar.Value = 100d * bytes / total);
+            queue.TryEnqueue(() =>
+            {
+                bar.IsIndeterminate = false;
+                var percent = total == 0 ? 0d : Math.Clamp(100d * bytes / total, 0d, 100d);
+                bar.Value = percent;
+                label.Text = $"{percent:0}%";
+            });
     }
 
     private static async Task CheckSoftware(MainWindow window, FrameworkElement owner, bool automatic)
@@ -147,15 +152,13 @@ public static partial class LibraryAndSettingsViews
                     Text(L.Tr("此安装包未签名，请确认信任发布来源后继续。"));
                 if (name != null && !AppPaths.IsPortable) Text(L.Tr("确认后下载并校验安装包，打开系统安装程序并退出应用；请按安装程序提示完成升级。"));
                 if (AppPaths.IsPortable && name != null) Text(L.Tr("退出后更新便携版并重新启动，保留数据目录。"));
-                body.Children.Add(new HyperlinkButton { Content = L.Tr("官方发布页"), NavigateUri = new Uri(info["url"]!.ToString()) });
+                body.Children.Add(new HyperlinkButton { Content = L.Tr("官方发布页"), NavigateUri = new Uri(info["url"]!.ToString()), Padding = new Thickness(0) });
                 Text(info["notes"]!.ToString());
-                var dialog = new ContentDialog {
-                    XamlRoot = owner.XamlRoot, Title = L.Tr("发现软件新版本"),
-                    Content = new ScrollViewer { MaxHeight = 370, Content = body },
-                    PrimaryButtonText = name == null ? "" : L.Tr("下载并安装"),
-                    SecondaryButtonText = alternate != null ? L.Tr("切换版本") : L.Tr("不再提醒"),
-                    CloseButtonText = L.Tr("稍后")
-                };
+                var dialog = ParkKit.CreateDialog(owner.XamlRoot, L.Tr("发现软件新版本"),
+                    new ScrollViewer { MaxHeight = 370, Content = body },
+                    primary: name == null ? "" : L.Tr("下载并安装"),
+                    secondary: alternate != null ? L.Tr("切换版本") : L.Tr("不再提醒"),
+                    close: L.Tr("稍后"));
                 var result = await window.ShowPromptAsync(dialog, () => owner.IsLoaded &&
                     (automatic ? settings.AutoAppUpdates && !settings.Incognito && settings.IgnoredAppUpdate != version
                                : window.OwnsActivePage(owner)));
@@ -171,10 +174,11 @@ public static partial class LibraryAndSettingsViews
             automatic = false;
             if (!window.CanUpgrade) { window.ShowToast(L.Tr("请先关闭其他窗口")); return; }
             error = "无法下载或安装更新，请重试或前往官方发布页";
-            var bar = new ProgressBar { Maximum = 100 };
-            var progress = new DownloadProgress(bar);
-            var downloading = new ContentDialog { XamlRoot = owner.XamlRoot, Title = L.Tr("正在下载并校验安装包…"),
-                Content = bar, CloseButtonText = L.Tr("取消") };
+            var bar = new ProgressBar { Maximum = 100, IsIndeterminate = true };
+            var percentText = new TextBlock { FontFamily = ParkTheme.MonoFont, FontSize = 12, Foreground = ParkTheme.Current.OnSurfaceVariant, HorizontalAlignment = HorizontalAlignment.Right };
+            var progress = new DownloadProgress(bar, percentText);
+            var downloading = ParkKit.CreateDialog(owner.XamlRoot, L.Tr("正在下载并校验安装包…"),
+                new StackPanel { Spacing = 8, Children = { bar, percentText } }, close: L.Tr("取消"));
             var completed = false;
             var cancelled = false;
             downloading.Closing += (_, _) => { if (!completed) { cancelled = true; request.Cancel(); } };

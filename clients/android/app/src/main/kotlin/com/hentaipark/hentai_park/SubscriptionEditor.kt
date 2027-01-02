@@ -173,9 +173,12 @@ private fun SubscriptionChoice(
                 Text(value, Modifier.weight(1f))
                 Icon(painterResource(R.drawable.dropdown_arrow), null, Modifier.size(20.dp))
             }
-            DropdownMenu(expanded, { expanded = false }) {
+            ParkDropdownMenu(expanded, { expanded = false }) {
                 choices.forEach { (id, name) ->
-                    DropdownMenuItem(text = { Text(name) }, onClick = { expanded = false; choose(id) })
+                    ParkChoiceMenuItem(
+                        label = name,
+                        selected = name == value,
+                    ) { expanded = false; choose(id) }
                 }
             }
         }

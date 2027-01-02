@@ -45,10 +45,29 @@ internal fun parkColors(dark: Boolean, accent: Color): ColorScheme {
     }
     if (dark) primary = if (accent.toArgb()==0xFFC96442.toInt()) Color(0xFFD97757) else adjust(primary,.08f)
     fun contrast(a: Color, b: Color) = ColorUtils.calculateContrast(a.toArgb(), b.toArgb())
-    while (contrast(primary, contrastSurface) < 4.5) primary = adjust(primary,if (dark) 0.01f else -0.01f)
+    var steps = 0
+    while (contrast(primary, contrastSurface) < 4.5 && steps++ < 100) {
+        val next = adjust(primary, if (dark) 0.01f else -0.01f)
+        if (next == primary) break
+        primary = next
+    }
     val deep = Color(0xFF1A1714)
-    val onPrimary = if (contrast(primary, Color.White) >= contrast(primary, deep)) Color.White else deep
-    while (contrast(primary, onPrimary) < 4.5) primary = adjust(primary,if (onPrimary == deep) 0.02f else -0.02f)
+    var onPrimary = if (contrast(primary, Color.White) >= contrast(primary, deep)) Color.White else deep
+    steps = 0
+    while (contrast(primary, onPrimary) < 4.5 && steps++ < 50) {
+        val next = adjust(primary, if (onPrimary == deep) 0.02f else -0.02f)
+        if (next == primary) break
+        primary = next
+    }
+    if (contrast(primary, contrastSurface) < 4.5) {
+        steps = 0
+        while (contrast(primary, contrastSurface) < 4.5 && steps++ < 100) {
+            val next = adjust(primary, if (dark) 0.01f else -0.01f)
+            if (next == primary) break
+            primary = next
+        }
+        onPrimary = if (contrast(primary, Color.White) >= contrast(primary, deep)) Color.White else deep
+    }
     val selected = primary.copy(alpha = if (dark) 0.16f else 0.12f).compositeOver(tone(0xFF1C1B19,0xFFF5F3EF))
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(

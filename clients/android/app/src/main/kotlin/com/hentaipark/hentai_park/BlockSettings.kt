@@ -35,15 +35,15 @@ internal fun DetailBlockActions(prefs: ReaderPreferences, source: String, id: St
     var failed by remember { mutableStateOf(false) }
     val authors = remember(detail) { detail.filterAuthors() }
     var choosingAuthor by remember { mutableStateOf(false) }
-    HorizontalDivider()
-    ListItem(headlineContent = { Text(prefs.tr("屏蔽作品")) }, modifier = Modifier.clickable {
+    ParkSheetSection(prefs.tr("内容过滤"), showDivider = true)
+    ParkSheetAction(prefs.tr("屏蔽作品"), R.drawable.visibility_off, destructive = true) {
         pending = "blockedWorks" to detail.optString("title").ifBlank { id }
-    })
+    }
     if (authors.isNotEmpty()) {
-        ListItem(headlineContent = { Text(prefs.tr("屏蔽作者")) }, modifier = Modifier.clickable {
+        ParkSheetAction(prefs.tr("屏蔽作者"), R.drawable.visibility_off, destructive = true) {
             if (authors.size == 1) pending = "blockedAuthors" to authors.single()
             else choosingAuthor = true
-        })
+        }
     }
     if (choosingAuthor) {
         AlertDialog(onDismissRequest = { choosingAuthor = false }, title = { Text(prefs.tr("屏蔽作者")) },
